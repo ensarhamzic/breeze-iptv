@@ -399,7 +399,7 @@ suspend fun LibraryDao.removeRecent(playlistId: Long, type: ItemType, key: Strin
 suspend fun LibraryDao.setHidden(playlistId: Long, type: ItemType, categoryKey: String, hidden: Boolean)
 ```
 
-- [ ] **1.** Write the failing tests:
+- [x] **1.** Write the failing tests:
 ```kotlin
 @Test fun favorite_survives_refresh()
 @Test fun missing_favorite_is_skipped_and_returns()
@@ -413,13 +413,13 @@ suspend fun LibraryDao.setHidden(playlistId: Long, type: ItemType, categoryKey: 
 @Test fun remove_one_recent_keeps_others()
 @Test fun reopens_last_shelf()
 ```
-- [ ] **2.** Build the screen from the mockup: the title opens categories with search, with Favorites and Recently watched on top. Long press on a category offers "Hide category". At the bottom of the panel is "Hidden categories ({count})", where each can be brought back. Long press on a channel offers "Add to favorites" or "Remove from favorites". Pulling down refreshes.
-- [ ] **3.** Favorites: a "Reorder" button shows drag handles, "Done" saves. TalkBack gets "Move up" and "Move down" actions. Recently watched: every row has an X button (description "Remove from recently watched") and "Undo" after removal. Empty: "No favorites yet. Touch and hold a channel to add one." and "Nothing watched yet."
-- [ ] **4.** A channel enters Recently watched only after it has really played for at least 10 s, so quick zapping doesn't fill the list (connected in Task 12).
-- [ ] **5.** Guide data is requested only for visible rows and refreshed once a minute. Without it, a row shows just the name.
-- [ ] **6.** Failed refresh: a "Not updated since {time}" row with Retry. For `MuchSmaller`: "The new list has {after} items instead of {before}." with a "Use new list" button.
-- [ ] **7.** Run the tests, then scroll through 100k generated channels during a refresh. Expected: the list stays in place.
-- [ ] **8.** Commit: `Add live channels`
+- [x] **2.** Build the screen from the mockup: the title opens categories with search, with Favorites and Recently watched on top. Long press on a category offers "Hide category". At the bottom of the panel is "Hidden categories ({count})", where each can be brought back. Long press on a channel offers "Add to favorites" or "Remove from favorites". Pulling down refreshes.
+- [x] **3.** Favorites: a "Reorder" button shows drag handles, "Done" saves. TalkBack gets "Move up" and "Move down" actions. Recently watched: every row has an X button (description "Remove from recently watched") and "Undo" after removal. Empty: "No favorites yet. Touch and hold a channel to add one." and "Nothing watched yet."
+- [x] **4.** A channel enters Recently watched only after it has really played for at least 10 s, so quick zapping doesn't fill the list (connected in Task 12).
+- [x] **5.** Guide data is requested only for visible rows and refreshed once a minute. Without it, a row shows just the name.
+- [x] **6.** Failed refresh: a "Not updated since {time}" row with Retry. For `MuchSmaller`: "The new list has {after} items instead of {before}." with a "Use new list" button.
+- [x] **7.** Run the tests, then scroll through 100k generated channels during a refresh. Expected: the list stays in place.
+- [x] **8.** Commit: `Add live channels`
 
 ### Task 11: playback engine
 
