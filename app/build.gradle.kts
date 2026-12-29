@@ -69,6 +69,10 @@ dependencies {
     implementation(libs.coroutines.core)
     implementation(libs.datastore.preferences)
     implementation(libs.work.runtime)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.datasource.okhttp)
+    implementation(libs.media3.ffmpeg.decoder)
 
     // The empty activity that screen tests run in.
     debugImplementation(libs.compose.ui.test.manifest)

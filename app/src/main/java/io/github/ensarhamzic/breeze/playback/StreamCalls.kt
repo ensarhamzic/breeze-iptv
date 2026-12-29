@@ -1,0 +1,100 @@
+package io.github.ensarhamzic.breeze.playback
+
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import okhttp3.Call
+import okhttp3.ConnectionPool
+import okhttp3.Credentials
+import okhttp3.EventListener
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+
+private const val SNIFFED = 64L
+private const val PLAYLIST_START = "#EXTM3U"
+
+/**
+ * The settings for streams. A server that stops sending is noticed by [PlayerController] first; the
+ * read limit is for when nothing plays.
+ */
+internal fun OkHttpClient.forStreams(): OkHttpClient = newBuilder()
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(15, TimeUnit.SECONDS)
+    .followRedirects(true)
+    .followSslRedirects(true)
+    // Apart from the others, so that everything in it can be closed with the stream.
+    .connectionPool(ConnectionPool(1, 30, TimeUnit.SECONDS))
+    .build()
+
+/**
+ * All requests of one opening of a stream, so that they can be ended together. Media3 alone would wait
+ * for a silent server before it closes the connection.
+ *
+ * The login in front of the host in [address] is sent only to that server.
+ */
+internal class StreamCalls(http: OkHttpClient, address: String) : Call.Factory {
+    private val server: HttpUrl? = address.toHttpUrlOrNull()
+    private val login: String? = server?.takeIf { it.username.isNotEmpty() || it.password.isNotEmpty() }
+        ?.let { Credentials.basic(it.username, it.password, Charsets.UTF_8) }
+
+    private val calls = HashSet<Call>()
+    private var closed = false
+    private var sniffed = false
+
+    /** Whether the first answer began like a playlist. */
+    @Volatile var sawPlaylist = false
+        private set
+
+    val active: Int get() = synchronized(calls) { calls.size }
+
+    private val http = http.newBuilder()
+        .addInterceptor(Interceptor(::answer))
+        .eventListener(object : EventListener() {
+            override fun callEnd(call: Call) = forget(call)
+
+            override fun callFailed(call: Call, ioe: IOException) = forget(call)
+        })
+        .build()
+
+    override fun newCall(request: Request): Call {
+        val call = http.newCall(request)
+        synchronized(calls) {
+            if (closed) call.cancel() else calls += call
+        }
+        return call
+    }
+
+    /** Closes every connection at once. What is being read fails. */
+    fun close() {
+        val open = synchronized(calls) {
+            closed = true
+            calls.toList()
+        }
+        open.forEach { it.cancel() }
+        // Those that wait to be used again. Closing a secure one writes to the network.
+        http.dispatcher.executorService.execute { http.connectionPool.evictAll() }
+    }
+
+    private fun forget(call: Call) {
+        synchronized(calls) { calls -= call }
+    }
+
+    private fun answer(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        // OkHttp drops the header by itself when a redirect leads to another server.
+        val isSameServer = server != null && request.url.scheme == server.scheme &&
+            request.url.host == server.host && request.url.port == server.port
+        val response = chain.proceed(
+            if (login != null && isSameServer) request.newBuilder().header("Authorization", login).build() else request,
+        )
+        if (response.isSuccessful && !sniffed) {
+            sniffed = true
+            val start = response.peekBody(SNIFFED).string()
+            sawPlaylist = start.trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith(PLAYLIST_START)
+        }
+        return response
+    }
+}

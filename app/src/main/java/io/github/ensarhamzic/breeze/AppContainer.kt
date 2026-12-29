@@ -3,6 +3,7 @@ package io.github.ensarhamzic.breeze
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.SystemClock
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.work.WorkManager
 import coil3.ImageLoader
@@ -28,6 +29,9 @@ import io.github.ensarhamzic.breeze.data.refresh.RefreshState
 import io.github.ensarhamzic.breeze.data.refresh.followSettings
 import io.github.ensarhamzic.breeze.data.refresh.isOnline
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
+import io.github.ensarhamzic.breeze.playback.ExoStreamPlayer
+import io.github.ensarhamzic.breeze.playback.NetworkReturns
+import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import kotlin.time.Duration.Companion.seconds
@@ -89,6 +93,23 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
         }
     }
 
+    private val lazyPlayer = lazy {
+        val version = appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+        PlayerController(
+            ExoStreamPlayer(appContext, http, "Breeze/$version"),
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            // Stands still in deep sleep, like the delays on the main thread.
+            clock = SystemClock::uptimeMillis,
+        ).also { player ->
+            val manager = appContext.getSystemService(ConnectivityManager::class.java)
+            // Never taken back: it lives as long as the app.
+            manager.registerDefaultNetworkCallback(NetworkReturns(manager.activeNetwork, player::networkReturned))
+        }
+    }
+
+    /** The only player there is. Everything that plays goes through it. */
+    val player: PlayerController by lazyPlayer
+
     /** It never logs, because the addresses of pictures can hold a login. */
     private fun imageLoader(): ImageLoader {
         // With its own queue, so that a screen full of logos does not hold up a list or a stream.
@@ -111,7 +132,12 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
 
     /** Returns at once; the check goes on by itself. */
     fun appOpened() {
+        if (lazyPlayer.isInitialized()) player.appReturned()
         scope.launch { autoRefresh.checkActive() }
+    }
+
+    fun appLeft() {
+        if (lazyPlayer.isInitialized()) player.appLeft()
     }
 
     /**

@@ -183,7 +183,8 @@ class RefreshScheduleTest {
 
     @Test fun rotation_is_not_opening_the_app_but_coming_back_is() {
         var opened = 0
-        app.registerActivityLifecycleCallbacks(OpenWatcher { opened++ })
+        var left = 0
+        app.registerActivityLifecycleCallbacks(OpenWatcher(left = { left++ }) { opened++ })
         val activity = Robolectric.buildActivity(Activity::class.java)
 
         activity.setup()
@@ -192,7 +193,9 @@ class RefreshScheduleTest {
         landscape.orientation = Configuration.ORIENTATION_LANDSCAPE
         activity.configurationChange(landscape)
         assertEquals(1, opened)
+        assertEquals(0, left)
         activity.pause().stop()
+        assertEquals(1, left)
         activity.restart().start().resume()
         assertEquals(2, opened)
     }
