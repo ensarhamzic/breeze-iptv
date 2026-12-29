@@ -459,7 +459,7 @@ class RefreshServiceTest {
         oldItems(id, 10, MOVIE)
         reply("/list", channels(20) + movies(4))
 
-        assertEquals(MuchSmaller(20, 24), service.refresh(id))
+        assertEquals(MuchSmaller(10, 4), service.refresh(id))
 
         assertOldKept(10, LIVE)
         assertOldKept(10, MOVIE)
@@ -523,7 +523,7 @@ class RefreshServiceTest {
         oldItems(id, 100, LIVE)
         oldItems(id, 10, MOVIE)
         reply("/list", channels(49) + movies(10))
-        assertEquals(MuchSmaller(110, 59), service.refresh(id))
+        assertEquals(MuchSmaller(100, 49), service.refresh(id))
         reply("/list", channels(49))
 
         assertEquals(MuchSmaller(110, 49), service.refresh(id, acceptSmaller = true))

@@ -20,7 +20,11 @@ sealed interface RefreshState {
     /** The old list is still there. With Xtream, the types that arrived before are new. */
     data class Failed(val error: LoadError) : RefreshState
 
-    /** The new list has fewer than half as many items as the old one, which is still there. */
+    /**
+     * Some types have fewer than half as many items as before, so their old lists are still there;
+     * with M3U the others are too. The counts are of those types only, because growth in another one
+     * would hide the loss.
+     */
     data class MuchSmaller(val before: Int, val after: Int) : RefreshState
 }
 

@@ -420,7 +420,7 @@ class CatalogImporter(
                 if (turnedDown) {
                     // The accepted ones too: they are held back as well, and accepting these counts
                     // has to be enough the next time.
-                    return@withTransaction Smaller(before.values.sum(), after.values.sum(), smaller)
+                    return@withTransaction Smaller(before.filterKeys { it in smaller }, smaller)
                 }
                 for (type in types) {
                     staging.deleteItems(id, type)
@@ -449,8 +449,8 @@ class CatalogImporter(
                 RefreshResult(RefreshState.Idle)
             } else {
                 RefreshResult(
-                    RefreshState.MuchSmaller(smaller.before, smaller.after),
-                    TurnedDown(source, smaller.turnedDown),
+                    RefreshState.MuchSmaller(smaller.before.values.sum(), smaller.after.values.sum()),
+                    TurnedDown(source, smaller.after),
                 )
             }
 
@@ -462,10 +462,9 @@ class CatalogImporter(
 
 private fun isMuchSmaller(before: Int, after: Int) = after * 2 < before
 
-/** The counts of what was held back together, and the new ones of the types that would shrink. */
-private class Smaller(val before: Int, val after: Int, val turnedDown: Map<ItemType, Int>) {
-    operator fun plus(other: Smaller) =
-        Smaller(before + other.before, after + other.after, turnedDown + other.turnedDown)
+/** The old and new counts of the types that would become much smaller, and were held back. */
+private class Smaller(val before: Map<ItemType, Int>, val after: Map<ItemType, Int>) {
+    operator fun plus(other: Smaller) = Smaller(before + other.before, after + other.after)
 }
 
 /** What is written in one transaction. */
