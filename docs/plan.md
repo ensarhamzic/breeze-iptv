@@ -357,7 +357,7 @@ fun isStale(updatedAt: Long?, every: RefreshEvery, now: Long): Boolean
 
 **Interfaces:** Produces: routes `@Serializable Live, Movies, Series, Search, AddPlaylist(editId: Long?), PlaylistSettings, MovieDetail(key: String), SeriesDetail(key: String)`
 
-- [ ] **1.** Write the failing tests:
+- [x] **1.** Write the failing tests:
 ```kotlin
 @Test fun button_needs_all_fields()
 @Test fun shows_reason()           // every LoadError → its text from the table
@@ -374,10 +374,10 @@ fun isStale(updatedAt: Long?, every: RefreshEvery, now: Long): Boolean
 | `INTERRUPTED` | The connection dropped before the list finished loading. |
 | `STORAGE` | There isn't enough space on this device to save the list. |
 
-- [ ] **2.** Build the screen from the mockup. Without a playlist the app opens this screen. For `http`, the text below the field is "This server isn't encrypted, so your login travels unprotected."
-- [ ] **3.** Bottom menu: Live, Movies, Series, Search. From 840 dp wide it becomes a menu on the left. Until Tasks 13 and 14, Movies, Series and Search show "Not ready yet."
-- [ ] **4.** Run the tests, then compare an emulator screenshot with the mockup.
-- [ ] **5.** Commit: `Add app shell and playlist form`
+- [x] **2.** Build the screen from the mockup. Without a playlist the app opens this screen. For `http`, the text below the field is "This server isn't encrypted, so your login travels unprotected."
+- [x] **3.** Bottom menu: Live, Movies, Series, Search. From 840 dp wide it becomes a menu on the left. Until Tasks 13 and 14, Movies, Series and Search show "Not ready yet."
+- [x] **4.** Run the tests, then compare an emulator screenshot with the mockup.
+- [x] **5.** Commit: `Add app shell and playlist form`
 
 ### Task 10: live TV
 
