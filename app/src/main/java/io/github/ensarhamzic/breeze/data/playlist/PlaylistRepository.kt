@@ -1,0 +1,165 @@
+package io.github.ensarhamzic.breeze.data.playlist
+
+import com.squareup.moshi.JsonReader
+import com.squareup.moshi.JsonWriter
+import io.github.ensarhamzic.breeze.data.SettingsStore
+import io.github.ensarhamzic.breeze.data.db.CatalogDao
+import io.github.ensarhamzic.breeze.data.db.Playlist
+import io.github.ensarhamzic.breeze.data.db.PlaylistKind
+import io.github.ensarhamzic.breeze.data.m3u.M3uClient
+import io.github.ensarhamzic.breeze.data.xtream.Account
+import io.github.ensarhamzic.breeze.data.xtream.LoadException
+import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
+import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
+import io.github.ensarhamzic.breeze.data.xtream.normalizeServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import okio.Buffer
+
+/** The saved playlists. A source is stored sealed, never as plain text. */
+class PlaylistRepository(
+    private val dao: CatalogDao,
+    private val box: SecretBox,
+    private val settings: SettingsStore,
+    private val xtream: XtreamClient,
+    private val m3u: M3uClient,
+) {
+    val playlists: Flow<List<Playlist>> = dao.playlists()
+
+    /** The selected playlist, or the first one if the selected one is gone. */
+    val active: Flow<Playlist?> = combine(playlists, settings.settings) { all, current ->
+        all.firstOrNull { it.id == current.activePlaylist } ?: all.firstOrNull()
+    }
+
+    /**
+     * Checks [source] with its server, saves it and makes it active. Throws [LoadException], and
+     * then saves nothing.
+     */
+    suspend fun add(name: String, source: Source): Long {
+        val checked = normalized(source)
+        val account = check(checked)
+        val id = dao.insertPlaylist(row(0, name, checked, account))
+        select(id)
+        return id
+    }
+
+    /**
+     * A new source is checked like in [add], and nothing changes if that fails. It also marks the
+     * list as never refreshed. A new name alone does not contact the server.
+     */
+    suspend fun edit(id: Long, name: String, source: Source) {
+        val checked = normalized(source)
+        val old = try {
+            source(id)
+        } catch (e: SecretLostException) {
+            null
+        }
+        if (checked == old) {
+            dao.renamePlaylist(id, name)
+        } else {
+            val account = check(checked)
+            dao.updatePlaylist(row(id, name, checked, account))
+        }
+    }
+
+    suspend fun remove(id: Long) {
+        dao.deletePlaylist(id)
+        val next = dao.playlists().first().firstOrNull()?.id
+        settings.update { if (it.activePlaylist == id) it.copy(activePlaylist = next) else it }
+    }
+
+    suspend fun select(id: Long) = settings.update { it.copy(activePlaylist = id) }
+
+    /** Throws [SecretLostException] if the saved login can no longer be read. */
+    suspend fun source(id: Long): Source = secret(id).source
+
+    /** The links of a playlist. Throws like [source]. */
+    suspend fun streamUrls(id: Long): StreamUrls =
+        secret(id).let { StreamUrls(it.source, it.liveExt ?: "ts") }
+
+    private suspend fun secret(id: Long): Secret {
+        val playlist = requireNotNull(dao.playlist(id)) { "No playlist $id" }
+        val text = withContext(Dispatchers.IO) { box.open(playlist.secret) }
+        return readSecret(playlist.kind, text)
+    }
+
+    private fun normalized(source: Source): Source = when (source) {
+        is Source.Xtream ->
+            Source.Xtream(source.login.copy(server = normalizeServer(source.login.server)))
+        is Source.M3u -> Source.M3u(source.url.trim())
+    }
+
+    /** Returns the account of an Xtream source, and null for a link. */
+    private suspend fun check(source: Source): Account? = when (source) {
+        is Source.Xtream -> xtream.account(source.login)
+        is Source.M3u -> {
+            m3u.check(source.url)
+            null
+        }
+    }
+
+    /** A playlist that has not been refreshed yet. */
+    private suspend fun row(id: Long, name: String, source: Source, account: Account?): Playlist {
+        val text = writeSecret(Secret(source, account?.liveExt))
+        return Playlist(
+            id = id,
+            name = name,
+            kind = when (source) {
+                is Source.Xtream -> PlaylistKind.XTREAM
+                is Source.M3u -> PlaylistKind.M3U
+            },
+            secret = withContext(Dispatchers.IO) { box.seal(text) },
+            expiresAt = account?.expiresAt,
+            maxConnections = account?.maxConnections,
+            updatedAt = null,
+            guideUpdatedAt = null,
+            lastError = null,
+        )
+    }
+}
+
+/** What is sealed for a playlist. */
+private class Secret(val source: Source, val liveExt: String?) {
+    override fun toString() = "Secret(hidden)"
+}
+
+private fun writeSecret(secret: Secret): String {
+    val buffer = Buffer()
+    JsonWriter.of(buffer).use { json ->
+        json.beginObject()
+        when (val source = secret.source) {
+            is Source.Xtream -> {
+                json.name("server").value(source.login.server)
+                json.name("username").value(source.login.username)
+                json.name("password").value(source.login.password)
+            }
+            is Source.M3u -> json.name("url").value(source.url)
+        }
+        json.name("liveExt").value(secret.liveExt)
+        json.endObject()
+    }
+    return buffer.readUtf8()
+}
+
+private fun readSecret(kind: PlaylistKind, text: String): Secret {
+    val fields = HashMap<String, String>()
+    JsonReader.of(Buffer().writeUtf8(text)).use { json ->
+        json.beginObject()
+        while (json.hasNext()) fields[json.nextName()] = json.nextString()
+        json.endObject()
+    }
+    val source = when (kind) {
+        PlaylistKind.XTREAM -> Source.Xtream(
+            XtreamLogin(
+                fields.getValue("server"),
+                fields.getValue("username"),
+                fields.getValue("password"),
+            ),
+        )
+        PlaylistKind.M3U -> Source.M3u(fields.getValue("url"))
+    }
+    return Secret(source, fields["liveExt"])
+}

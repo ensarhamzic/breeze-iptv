@@ -4,28 +4,21 @@ import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.JsonEncodingException
 import com.squareup.moshi.JsonReader
 import io.github.ensarhamzic.breeze.data.db.ItemType
-import java.io.IOException
+import io.github.ensarhamzic.breeze.data.forLoading
+import io.github.ensarhamzic.breeze.data.load
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.toJavaDuration
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okio.Buffer
 import okio.BufferedSource
 import okio.ByteString.Companion.decodeHex
-import okio.ForwardingSource
 import okio.blackholeSink
-import okio.buffer
 
 private val scheme = Regex("""^[A-Za-z][A-Za-z0-9+.-]*://""")
 private val scripts = setOf("player_api.php", "get.php")
@@ -61,12 +54,7 @@ class XtreamClient(
     private val clock: () -> Long = System::currentTimeMillis,
     readTimeout: Duration = 60.seconds,
 ) {
-    private val http = http.newBuilder()
-        .connectTimeout(15.seconds.toJavaDuration())
-        .readTimeout(readTimeout.toJavaDuration())
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    private val http = http.forLoading(readTimeout)
 
     suspend fun account(login: XtreamLogin): Account =
         // Some servers answer a wrong password with 512.
@@ -144,72 +132,25 @@ class XtreamClient(
             .addQueryParameter("password", login.password)
         action?.let { url.addQueryParameter("action", it) }
         parameter?.let { url.addQueryParameter(it.first, it.second) }
-        val call = http.newCall(Request.Builder().url(url.build()).build())
-
-        // The result is carried out of withContext, which could otherwise hand on a copy of an
-        // exception instead of the one that was thrown.
-        return withContext(Dispatchers.IO) {
-            // Reading blocks its thread, so only closing the connection ends it early.
-            val canceller = launch(Dispatchers.Unconfined) {
-                try {
-                    awaitCancellation()
-                } finally {
-                    call.cancel()
-                }
-            }
-            try {
-                runCatching {
-                    val response = try {
-                        call.execute()
-                    } catch (e: IOException) {
-                        ensureActive()
-                        throw LoadException(LoadError.UNREACHABLE)
-                    }
-                    response.use {
-                        if (!it.isSuccessful) {
-                            throw LoadException(
-                                if (it.code in badLoginCodes) LoadError.BAD_LOGIN
-                                else LoadError.UNREACHABLE,
-                            )
-                        }
-                        read(it.body.source(), thrownByCaller, parse)
-                    }
-                }
-            } finally {
-                canceller.cancel()
-            }
-        }.getOrThrow()
-    }
-
-    private suspend fun <T> read(
-        body: BufferedSource,
-        thrownByCaller: () -> Throwable?,
-        parse: suspend (JsonReader) -> T,
-    ): T {
-        var ended = false
-        val source = object : ForwardingSource(body) {
-            override fun read(sink: Buffer, byteCount: Long): Long =
-                super.read(sink, byteCount).also { if (it == -1L) ended = true }
-        }.buffer()
-        try {
+        return http.load(
+            Request.Builder().url(url.build()).build(),
+            badLoginCodes,
+            thrownByCaller,
+            ::formatError,
+        ) { source ->
             skipToJson(source)
             val result = parse(JsonReader.of(source))
             // A response shorter than announced only shows when read to its end.
             source.readAll(blackholeSink())
-            return result
-        } catch (e: Exception) {
-            if (e === thrownByCaller() || e is CancellationException) throw e
-            currentCoroutineContext().ensureActive()
-            throw when (e) {
-                is LoadException -> e
-                // Also how an unfinished string or literal at the end of the body shows.
-                is JsonEncodingException ->
-                    LoadException(if (ended) LoadError.INTERRUPTED else LoadError.NOT_A_PLAYLIST)
-                is IOException -> LoadException(LoadError.INTERRUPTED)
-                is JsonDataException -> LoadException(LoadError.NOT_A_PLAYLIST)
-                else -> e
-            }
+            result
         }
+    }
+
+    private fun formatError(e: Exception, ended: Boolean): LoadError? = when (e) {
+        // Also how an unfinished string or literal at the end of the body shows.
+        is JsonEncodingException -> if (ended) LoadError.INTERRUPTED else LoadError.NOT_A_PLAYLIST
+        is JsonDataException -> LoadError.NOT_A_PLAYLIST
+        else -> null
     }
 
     private suspend fun readAccount(json: JsonReader): Account {

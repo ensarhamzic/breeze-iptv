@@ -5,7 +5,9 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.RoomRawQuery
+import androidx.room.Update
 import io.github.ensarhamzic.breeze.data.searchText
+import kotlinx.coroutines.flow.Flow
 
 private const val MAX_WORDS = 6
 private val whitespace = Regex("\\s+")
@@ -14,6 +16,19 @@ private val whitespace = Regex("\\s+")
 interface CatalogDao {
     @Insert
     suspend fun insertPlaylist(playlist: Playlist): Long
+
+    @Update
+    suspend fun updatePlaylist(playlist: Playlist)
+
+    @Query("UPDATE Playlist SET name = :name WHERE id = :id")
+    suspend fun renamePlaylist(id: Long, name: String)
+
+    /** In the order they were added. */
+    @Query("SELECT * FROM Playlist ORDER BY id")
+    fun playlists(): Flow<List<Playlist>>
+
+    @Query("SELECT * FROM Playlist WHERE id = :id")
+    suspend fun playlist(id: Long): Playlist?
 
     /** Also removes the playlist's items, categories and episodes. */
     @Query("DELETE FROM Playlist WHERE id = :id")
