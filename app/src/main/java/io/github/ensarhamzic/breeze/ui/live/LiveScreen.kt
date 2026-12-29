@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -85,9 +86,19 @@ import kotlinx.coroutines.flow.combine
 private val columnFrom = 840.dp
 private val columnWidth = 400.dp
 
-/** The channels of the active playlist. [onPlay] gets the one that was tapped. */
+/**
+ * The channels of the active playlist. [onPlay] gets the one that was tapped, and the list it is in.
+ * [playing] is marked, and [isCovered] says that its picture is over all of this.
+ */
 @Composable
-fun LiveScreen(live: LiveViewModel, pictures: Pictures, onPlay: (Item) -> Unit) {
+fun LiveScreen(
+    live: LiveViewModel,
+    pictures: Pictures,
+    onPlay: (Item, Shelf) -> Unit,
+    playing: Item? = null,
+    hasTitle: Boolean = true,
+    isCovered: Boolean = false,
+) {
     val state = live.state.collectAsStateWithLifecycle().value ?: return
     val reordering by live.reordering.collectAsStateWithLifecycle()
     val undo by live.undo.collectAsStateWithLifecycle()
@@ -107,7 +118,7 @@ fun LiveScreen(live: LiveViewModel, pictures: Pictures, onPlay: (Item) -> Unit) 
     val wide = LocalWindowInfo.current.containerDpSize.width >= columnFrom
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(if (wide) Modifier.widthIn(max = columnWidth) else Modifier) {
-            Header(state, reordering != null, live) { panelOpen = true }
+            if (hasTitle) Header(state, reordering != null, live) { panelOpen = true }
             // Without channels the reason is in the middle. A question is asked here all the same.
             val notice = state.notice.takeIf { state.hasChannels || it is Notice.Smaller }
             NoticeBar(notice, live.clock, live::refresh, live::useNewList, live::keepCurrentList)
@@ -116,7 +127,7 @@ fun LiveScreen(live: LiveViewModel, pictures: Pictures, onPlay: (Item) -> Unit) 
                 val list = rememberLazyListState()
                 val moving = reordering
                 if (moving == null) {
-                    Content(state, list, live, pictures, onPlay) { chosen = it }
+                    Content(state, list, live, pictures, playing, { onPlay(it, state.shelf) }) { chosen = it }
                 } else {
                     val urls by live.urls.collectAsStateWithLifecycle()
                     ReorderList(moving, list, live::move, live::saveOrder) { channel, handle ->
@@ -133,6 +144,8 @@ fun LiveScreen(live: LiveViewModel, pictures: Pictures, onPlay: (Item) -> Unit) 
         if (!panelOpen) Box(Modifier.align(Alignment.BottomCenter)) { snackbar() }
     }
 
+    // These are windows of their own, which would be over the picture.
+    if (isCovered) return
     if (panelOpen) {
         CategorySheet(state.shelves, state.shelf, live::open, live::hide, live::show, { panelOpen = false }, snackbar)
     }
@@ -262,6 +275,7 @@ private fun Content(
     list: LazyListState,
     live: LiveViewModel,
     pictures: Pictures,
+    playing: Item?,
     onPlay: (Item) -> Unit,
     onChoose: (Item) -> Unit,
 ) = PullToRefreshBox(
@@ -273,7 +287,7 @@ private fun Content(
 ) {
     when {
         !state.hasChannels -> NoList(state, live)
-        state.count > 0 -> Channels(state, list, live, pictures, onPlay, onChoose)
+        state.count > 0 -> Channels(state, list, live, pictures, playing, onPlay, onChoose)
         else -> Message(
             stringResource(
                 when (state.shelf) {
@@ -346,6 +360,7 @@ private fun Channels(
     list: LazyListState,
     live: LiveViewModel,
     pictures: Pictures,
+    playing: Item?,
     onPlay: (Item) -> Unit,
     onChoose: (Item) -> Unit,
 ) {
@@ -365,6 +380,7 @@ private fun Channels(
         combine(rows, loaded) { visible, now -> visible.mapNotNullTo(HashSet()) { now.items.getOrNull(it)?.epgId } }
             .collect(live::showing)
     }
+    KeepInSight(playing, list, channels) { live.placeOn(state.list, it) }
     val favorites by live.favorites.collectAsStateWithLifecycle()
     val urls by live.urls.collectAsStateWithLifecycle()
     val guide by live.guide.collectAsStateWithLifecycle()
@@ -377,6 +393,7 @@ private fun Channels(
                 return@items
             }
             val isFavorite = channel.key in favorites
+            val isPlaying = channel.key == playing?.key && channel.playlistId == playing.playlistId
             val favorite = stringResource(R.string.favorite)
             val change = stringResource(if (isFavorite) R.string.remove_from_favorites else R.string.add_to_favorites)
             val press = remember { RowPress() }
@@ -387,6 +404,7 @@ private fun Channels(
                 modifier = press.modifier
                     .semantics {
                         if (isFavorite) stateDescription = favorite
+                        if (isPlaying) selected = true
                         customActions = listOf(
                             CustomAccessibilityAction(change) { live.setFavorite(channel, !isFavorite); true },
                         )
@@ -403,6 +421,7 @@ private fun Channels(
                 programme = channel.epgId?.let { guide.programmes[it]?.now },
                 at = guide.at,
                 mayHaveGuide = channel.epgId != null,
+                isPlaying = isPlaying,
                 trailing = if (state.shelf == Shelf.Recent) ({ RemoveButton { live.removeRecent(channel) } }) else null,
             )
         }

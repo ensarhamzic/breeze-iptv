@@ -408,7 +408,7 @@ class LiveViewModelTest {
     // The guide
 
     /** Remembers what was asked for. */
-    private inner class CountingGuide(private val real: GuideDao = app.db.guideDao()) : GuideDao {
+    private inner class CountingGuide(private val real: GuideDao = app.db.guideDao()) : GuideDao by real {
         val asked = CopyOnWriteArrayList<Set<String>>()
 
         override fun around(playlistId: Long, epgIds: List<String>, at: Long): Flow<List<Programme>> {

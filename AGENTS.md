@@ -60,6 +60,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 | `ui/shell/` | routes, the menu and where Back leads |
 | `ui/add/` | the form for adding or editing a playlist |
 | `ui/live/` | live TV: channels, categories, favorites and recently watched |
+| `ui/player/` | the player over and next to the list: picture, controls, gestures, full screen, picture in picture |
 | `ui/LoadErrorText.kt` | the text for every loading error, for all screens |
 | `app/src/test/` | unit tests, Robolectric on SDK 35 |
 | `app/src/androidTest/` | device tests and benchmarks; `PlaybackDeviceCheck` needs `server/playback_server.py` running |

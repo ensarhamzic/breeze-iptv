@@ -37,6 +37,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -50,6 +52,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
@@ -65,6 +68,11 @@ import io.github.ensarhamzic.breeze.ui.add.AddPlaylistViewModel
 import io.github.ensarhamzic.breeze.ui.add.FormResult
 import io.github.ensarhamzic.breeze.ui.live.LiveScreen
 import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
+import io.github.ensarhamzic.breeze.ui.player.ChannelDetails
+import io.github.ensarhamzic.breeze.ui.player.PlayerPane
+import io.github.ensarhamzic.breeze.ui.player.PlayerViewModel
+import io.github.ensarhamzic.breeze.ui.player.PlayerWindow
+import io.github.ensarhamzic.breeze.ui.player.rememberSmallWindow
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 
@@ -99,13 +107,14 @@ private val railFrom = 840.dp
 
 /**
  * The menu and the screens. Every screen keeps clear of the system bars and the keyboard by itself;
- * what the menu already covers is taken off for it. [live] makes what is behind the Live tab, and [load]
- * starts loading a playlist in the background.
+ * what the menu already covers is taken off for it. [live] makes what is behind the Live tab, [watch]
+ * what is behind the player, and [load] starts loading a playlist in the background.
  */
 @Composable
 fun BreezeShell(
     playlists: PlaylistRepository,
     live: () -> LiveViewModel,
+    watch: () -> PlayerViewModel,
     pictures: Pictures,
     load: (playlistId: Long) -> Unit,
     navController: NavHostController = rememberNavController(),
@@ -117,28 +126,64 @@ fun BreezeShell(
     }
     val start: Any = if (startLive ?: return) Live else AddPlaylist()
 
+    val player = viewModel { watch() }
+    PlayerWindow(player)
+    val smallWindow = rememberSmallWindow(player)
+
     val destination = navController.currentBackStackEntryAsState().value?.destination
     val selected = Tab.entries.firstOrNull { destination?.hasRoute(it.route::class) == true }
     // The first frame does not have a destination yet.
     val menu = selected != null || (destination == null && start == Live)
-    val rail = LocalWindowInfo.current.containerDpSize.width >= railFrom
     val open = { tab: Tab -> navController.open(tab) }
 
-    Row(Modifier.fillMaxSize()) {
-        if (menu && rail) Rail(selected, open)
-        Column(Modifier.weight(1f)) {
-            val covered = when {
-                !menu -> WindowInsets()
-                rail -> WindowInsets.safeDrawing.only(WindowInsetsSides.Start)
-                else -> WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
+    // Nothing is watched, and nothing is heard, anywhere but in Live.
+    val channel = player.channel.collectAsStateWithLifecycle().value.takeIf { destination == null || selected == Tab.LIVE }
+    LaunchedEffect(destination) { if (destination != null && selected != Tab.LIVE) player.close() }
+    val isCovered = channel != null && with(player.screen) { fullScreen != null || isTurning || isPictureInPicture }
+    val window = LocalWindowInfo.current.containerDpSize
+    // What the picture covers stays as it was, so that the list is in its place when it is seen again.
+    val seen = remember { arrayOf(window) }
+    if (!isCovered) seen[0] = window
+    val size = seen[0]
+    val rail = size.width >= railFrom
+    val uncovered = when {
+        channel == null -> PicturePlace.NONE
+        rail || size.width > size.height -> PicturePlace.SIDE
+        else -> PicturePlace.TOP
+    }
+
+    ShellLayout(
+        place = if (isCovered) PicturePlace.WHOLE else uncovered,
+        rail = { if (menu && rail) Rail(selected, open) },
+        bar = { if (menu && !rail) BottomBar(selected, open) },
+        screen = {
+            val bar = if (menu && !rail) WindowInsets.navigationBars.only(WindowInsetsSides.Bottom) else WindowInsets()
+            val left = if (menu && rail) WindowInsets.safeDrawing.only(WindowInsetsSides.Start) else WindowInsets()
+            val picture = when (uncovered) {
+                PicturePlace.TOP -> WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
+                PicturePlace.SIDE -> WindowInsets.safeDrawing.only(WindowInsetsSides.End)
+                else -> WindowInsets()
             }
             Screens(
-                navController, start, playlists, live, pictures, load,
-                Modifier.weight(1f).consumeWindowInsets(covered),
-            )
-            if (menu && !rail) BottomBar(selected, open)
-        }
-    }
+                navController, start, playlists, live, load,
+                Modifier.fillMaxSize().consumeWindowInsets(bar.union(left).union(picture)),
+            ) { model ->
+                LiveScreen(
+                    model, pictures, player::open,
+                    playing = channel,
+                    // The picture takes its room, and says itself what is on.
+                    hasTitle = uncovered != PicturePlace.TOP,
+                    isCovered = isCovered,
+                )
+            }
+        },
+        details = { if (channel != null) ChannelDetails(player, channel, isBeside = uncovered == PicturePlace.SIDE) },
+        picture = {
+            if (channel != null) {
+                PlayerPane(player, channel, pictures, smallWindow) { navController.navigate(AddPlaylist(it)) }
+            }
+        },
+    )
 }
 
 @Composable
@@ -147,10 +192,12 @@ private fun Screens(
     start: Any,
     playlists: PlaylistRepository,
     live: () -> LiveViewModel,
-    pictures: Pictures,
     load: (playlistId: Long) -> Unit,
     modifier: Modifier,
+    liveScreen: @Composable (LiveViewModel) -> Unit,
 ) {
+    // The graph is made once, so it must not hold on to the first one of these.
+    val showLive by rememberUpdatedState(liveScreen)
     NavHost(
         navController,
         startDestination = start,
@@ -158,7 +205,7 @@ private fun Screens(
         enterTransition = { EnterTransition.None },
         exitTransition = { ExitTransition.None },
     ) {
-        composable<Live> { LiveScreen(viewModel { live() }, pictures, onPlay = {}) }
+        composable<Live> { showLive(viewModel { live() }) }
         composable<Movies> { NotReady(Tab.MOVIES, navController) }
         composable<Series> { NotReady(Tab.SERIES, navController) }
         composable<Search> { NotReady(Tab.SEARCH, navController) }

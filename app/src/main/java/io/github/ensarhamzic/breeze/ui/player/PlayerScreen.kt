@@ -1,0 +1,540 @@
+package io.github.ensarhamzic.breeze.ui.player
+
+import android.graphics.Rect
+import android.text.format.DateFormat
+import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.SubtitleView
+import io.github.ensarhamzic.breeze.R
+import io.github.ensarhamzic.breeze.data.Aspect
+import io.github.ensarhamzic.breeze.data.db.Item
+import io.github.ensarhamzic.breeze.playback.FailReason
+import io.github.ensarhamzic.breeze.playback.PictureSize
+import io.github.ensarhamzic.breeze.playback.PlayState
+import io.github.ensarhamzic.breeze.playback.PlayerController
+import io.github.ensarhamzic.breeze.playback.TrackKind
+import io.github.ensarhamzic.breeze.ui.shell.Logo
+import io.github.ensarhamzic.breeze.ui.shell.Pictures
+import io.github.ensarhamzic.breeze.ui.theme.BreezeTheme
+import io.github.ensarhamzic.breeze.ui.theme.DarkColors
+import java.util.Date
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+private const val CONTROLS_MS = 3_000L
+private const val SPINNER_AFTER_MS = 500L
+private const val LEVEL_MS = 800L
+private const val MESSAGE_MS = 3_000L
+
+private val fade = tween<Float>(120)
+
+/** How long sound may play before a missing picture means that there is none. */
+private const val NO_PICTURE_MS = 500L
+
+/**
+ * [channel] with its picture and everything that is shown over it. Fills the place it is given, and
+ * keeps the view it draws on for as long as something is watched.
+ */
+@Composable
+internal fun PlayerPane(
+    player: PlayerViewModel,
+    channel: Item,
+    pictures: Pictures,
+    smallWindow: SmallWindow?,
+    onEnterLogin: (playlistId: Long) -> Unit,
+) {
+    val screen = player.screen
+    val controller = player.controller
+    val state by controller.state.collectAsStateWithLifecycle()
+    val isLoginLost by player.isLoginLost.collectAsStateWithLifecycle()
+    val hasNoPicture = hasNoPicture(controller, channel)
+    var isTouched by remember { mutableStateOf(false) }
+    BackHandler { if (!screen.back()) player.close() }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clipToBounds()
+            .onGloballyPositioned {
+                val bounds = it.boundsInWindow()
+                smallWindow?.from = Rect(bounds.left.toInt(), bounds.top.toInt(), bounds.right.toInt(), bounds.bottom.toInt())
+            }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) isTouched = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                }
+            },
+    ) {
+        Picture(player, isOn = !isLoginLost && (state == PlayState.Playing || state is PlayState.Opening))
+        // What is over a picture looks the same in both themes.
+        BreezeTheme(dark = true) {
+            if (hasNoPicture) NoPicture(player, channel, pictures)
+            if (!screen.isPictureInPicture && !screen.isTurning) {
+                Over(player, channel, state, isLoginLost, isTouched, smallWindow) { onEnterLogin(channel.playlistId) }
+            }
+        }
+    }
+}
+
+/** True once a channel turns out to send only sound. */
+@Composable
+private fun hasNoPicture(controller: PlayerController, channel: Item): Boolean {
+    var result by remember(channel.playlistId, channel.key) { mutableStateOf(false) }
+    LaunchedEffect(channel.playlistId, channel.key) {
+        combine(controller.state, controller.picture, ::Pair).collectLatest { (state, picture) ->
+            if (picture != null) {
+                result = false
+            } else if (state == PlayState.Playing) {
+                delay(NO_PICTURE_MS)
+                result = true
+            }
+        }
+    }
+    return result
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun Picture(player: PlayerViewModel, isOn: Boolean) {
+    val controller = player.controller
+    val size by controller.picture.collectAsStateWithLifecycle()
+    val chosen by player.aspect.collectAsStateWithLifecycle()
+    val cues by controller.cues.collectAsStateWithLifecycle()
+    // The old picture stays until the next channel has one, and with it its shape.
+    var last by remember { mutableStateOf<PictureSize?>(null) }
+    LaunchedEffect(size) { size?.let { last = it } }
+    val shape = size ?: last
+    // The small window has the shape of the picture already.
+    val aspect = if (player.screen.isPictureInPicture) Aspect.FIT else chosen
+
+    AndroidView(
+        factory = { SurfaceView(it).also(controller::show) },
+        modifier = Modifier.sizedFor(shape, aspect, inside = false),
+        onRelease = controller::hide,
+        update = { it.keepScreenOn = isOn },
+    )
+    AndroidView(
+        factory = ::SubtitleView,
+        modifier = Modifier.sizedFor(shape, aspect, inside = true),
+        update = {
+            it.setUserDefaultStyle()
+            it.setUserDefaultTextSize()
+            it.setCues(cues)
+        },
+    )
+}
+
+/** In the middle, as large as the picture is drawn. With [inside] never larger than the space there is. */
+private fun Modifier.sizedFor(picture: PictureSize?, aspect: Aspect, inside: Boolean) = layout { measurable, constraints ->
+    val box = IntSize(constraints.maxWidth, constraints.maxHeight)
+    var size = pictureIn(box, picture, aspect)
+    if (inside) size = IntSize(minOf(size.width, box.width), minOf(size.height, box.height))
+    val placeable = measurable.measure(Constraints.fixed(size.width, size.height))
+    layout(box.width, box.height) { placeable.place((box.width - size.width) / 2, (box.height - size.height) / 2) }
+}
+
+/** The logo and the name, for radio. Also covers the last picture of the channel before. */
+@Composable
+private fun NoPicture(player: PlayerViewModel, channel: Item, pictures: Pictures) {
+    val logo by player.logo.collectAsStateWithLifecycle()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(DarkColors.background)
+            .padding(16.dp)
+            .clearAndSetSemantics { contentDescription = channel.name },
+        Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        Alignment.CenterHorizontally,
+    ) {
+        Logo(channel.name, logo, pictures, size = 72.dp)
+        Text(
+            channel.name,
+            color = DarkColors.onBackground,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleMedium,
+        )
+    }
+}
+
+/** Everything over the picture: what it has to say, the controls, and the gestures. */
+@Composable
+private fun Over(
+    player: PlayerViewModel,
+    channel: Item,
+    state: PlayState,
+    isLoginLost: Boolean,
+    isTouched: Boolean,
+    smallWindow: SmallWindow?,
+    onEnterLogin: () -> Unit,
+) {
+    val screen = player.screen
+    val controller = player.controller
+    val isFullScreen = screen.fullScreen != null
+    val levels = rememberLevels(isFullScreen)
+    val isFavorite by player.isFavorite.collectAsStateWithLifecycle()
+    val guide by player.guide.collectAsStateWithLifecycle()
+    val tracks by controller.tracks.collectAsStateWithLifecycle()
+    val hasScreenReader = hasScreenReader()
+    val isFailed = isLoginLost || state is PlayState.Failed
+    // A sheet has the picture to itself.
+    val isShown = (screen.isShown || hasScreenReader) && screen.sheet == null
+
+    HideControls(screen, isStill = !isTouched && !hasScreenReader && screen.sheet == null)
+    val zap = { step: Int ->
+        player.zap(step)
+        // Its name shows before its picture.
+        if (isFullScreen) screen.show()
+    }
+
+    val picture = stringResource(R.string.picture)
+    val showControls = stringResource(R.string.show_controls)
+    val next = stringResource(R.string.next_channel)
+    val previous = stringResource(R.string.previous_channel)
+    val gestures = if (screen.sheet == null) {
+        Modifier.playerGestures(isFullScreen, screen.isLocked, screen::tap, levels::start, levels::slide, zap)
+    } else {
+        Modifier
+    }
+    Box(Modifier.fillMaxSize().then(gestures)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .semantics {
+                    contentDescription = picture
+                    onClick(showControls) { screen.show(); true }
+                    if (!screen.isLocked) {
+                        customActions = listOf(
+                            CustomAccessibilityAction(next) { zap(1); true },
+                            CustomAccessibilityAction(previous) { zap(-1); true },
+                        )
+                    }
+                },
+        )
+        // Hardly anything of the last picture, which can be that of another channel.
+        if (isFailed) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)))
+
+        // Apart, so that one of them is never seen while the other one fades.
+        AnimatedVisibility(isShown && screen.isLocked, Modifier.fillMaxSize(), enter = fadeIn(fade), exit = fadeOut(fade)) {
+            Box(Modifier.fillMaxSize()) { UnlockButton(screen::unlock) }
+        }
+        AnimatedVisibility(isShown && !screen.isLocked, Modifier.fillMaxSize(), enter = fadeIn(fade), exit = fadeOut(fade)) {
+            val actions = PlayerActions(
+                channel.name, guide, isFavorite,
+                hasAudio = tracks.any { it.kind == TrackKind.AUDIO },
+                hasSubtitles = tracks.any { it.kind == TrackKind.TEXT },
+                onFavorite = { player.setFavorite(!isFavorite); screen.show() },
+                onPictureInPicture = smallWindow?.let {
+                    {
+                        screen.hide()
+                        it.enter()
+                    }
+                },
+                screen = screen,
+            )
+            if (isFullScreen) FullControls(actions) else SmallControls(actions)
+        }
+
+        if (isFailed) {
+            Failure(isLoginLost, (state as? PlayState.Failed)?.reason, screen.isLocked, controller::retry, { player.zap(1) }, onEnterLogin)
+        } else {
+            val isPaused = state == PlayState.Paused
+            val hasButton = !screen.isLocked && (isPaused || (isShown && state == PlayState.Playing))
+            AnimatedVisibility(hasButton, Modifier.fillMaxSize(), enter = fadeIn(fade), exit = fadeOut(fade)) {
+                Box(Modifier.fillMaxSize()) {
+                    BigPlayButton(!isPaused) {
+                        player.togglePlaying()
+                        screen.show()
+                    }
+                }
+            }
+            Waiting(controller, state, channel)
+        }
+        Pills(player, levels)
+    }
+
+    when (screen.sheet) {
+        PlayerSheet.AUDIO -> TrackSheet(TrackKind.AUDIO, tracks, { controller.choose(TrackKind.AUDIO, it) }, screen::closeSheet)
+        PlayerSheet.SUBTITLES -> TrackSheet(TrackKind.TEXT, tracks, { controller.choose(TrackKind.TEXT, it) }, screen::closeSheet)
+        PlayerSheet.ASPECT -> {
+            val aspect by player.aspect.collectAsStateWithLifecycle()
+            AspectSheet(aspect, player::setAspect, screen::closeSheet)
+        }
+        null -> Unit
+    }
+}
+
+/** Hides the controls after a while in which nothing happened. Only while [isStill]. */
+@Composable
+private fun HideControls(screen: PlayerScreenState, isStill: Boolean) {
+    // Longer for people who have asked Android for more time.
+    val time = LocalAccessibilityManager.current
+        ?.calculateRecommendedTimeoutMillis(CONTROLS_MS, containsIcons = true, containsText = true, containsControls = true)
+        ?: CONTROLS_MS
+    LaunchedEffect(screen.isShown, screen.touches, isStill, time) {
+        if (!screen.isShown || !isStill) return@LaunchedEffect
+        delay(time)
+        screen.hide()
+    }
+}
+
+/** While there is no moving picture yet, or not again. */
+@Composable
+private fun BoxScope.Waiting(controller: PlayerController, state: PlayState, channel: Item) {
+    val buffering by remember(controller) { controller.progress.map { it.buffering }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(false)
+    val isReconnecting = state is PlayState.Opening && state.attempt > 0
+    val isBusy = state == PlayState.Idle || state is PlayState.Opening || (state == PlayState.Playing && buffering)
+    var isLong by remember { mutableStateOf(false) }
+    LaunchedEffect(isBusy, channel.playlistId, channel.key) {
+        isLong = false
+        if (!isBusy) return@LaunchedEffect
+        delay(SPINNER_AFTER_MS)
+        isLong = true
+    }
+    if (isReconnecting) {
+        Pill(Modifier.align(Alignment.Center).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            PillText(stringResource(R.string.reconnecting))
+        }
+    } else if (isBusy && isLong) {
+        val opening = stringResource(R.string.opening)
+        CircularProgressIndicator(
+            Modifier.align(Alignment.Center).size(44.dp).semantics { contentDescription = opening },
+            color = Color.White,
+            trackColor = Color.Black.copy(alpha = 0.5f),
+        )
+    }
+}
+
+private val FailReason.text: Int
+    get() = when (this) {
+        FailReason.UNREACHABLE -> R.string.failed_unreachable
+        FailReason.REFUSED -> R.string.failed_refused
+        FailReason.UNSUPPORTED -> R.string.failed_unsupported
+        FailReason.LOST -> R.string.failed_lost
+    }
+
+/** Why nothing plays, and what can be done. While the picture is locked it only says why. */
+@kotlin.OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BoxScope.Failure(
+    isLoginLost: Boolean,
+    reason: FailReason?,
+    isLocked: Boolean,
+    onRetry: () -> Unit,
+    onNext: () -> Unit,
+    onEnterLogin: () -> Unit,
+) = Column(
+    // It scrolls where large text does not fit.
+    Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
+    Arrangement.spacedBy(12.dp),
+    Alignment.CenterHorizontally,
+) {
+    Column(
+        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            stringResource(if (isLoginLost) R.string.enter_login_again else R.string.channel_failed),
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        if (!isLoginLost && reason != null) {
+            Text(
+                stringResource(reason.text),
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+    if (!isLocked) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isLoginLost) {
+                MessageButton(stringResource(R.string.enter_login), isMain = true, onEnterLogin)
+            } else {
+                MessageButton(stringResource(R.string.retry), isMain = true, onRetry)
+                MessageButton(stringResource(R.string.next_channel), isMain = false, onNext)
+            }
+        }
+    }
+}
+
+/** What says something for a moment: how loud or bright it is now, or that a favorite was not saved. */
+@Composable
+private fun BoxScope.Pills(player: PlayerViewModel, levels: Levels) {
+    val notSaved by player.notSaved.collectAsStateWithLifecycle()
+    LaunchedEffect(notSaved) {
+        if (!notSaved) return@LaunchedEffect
+        delay(MESSAGE_MS)
+        player.notSavedShown()
+    }
+    LaunchedEffect(levels.shown) {
+        delay(LEVEL_MS)
+        levels.shown = null
+    }
+    val level = levels.shown
+    val text = when {
+        level != null -> stringResource(
+            if (level.action == DragAction.BRIGHTNESS) R.string.brightness_level else R.string.volume_level, level.percent,
+        )
+        notSaved -> stringResource(R.string.not_saved)
+        else -> return
+    }
+    Pill(
+        Modifier
+            .align(Alignment.TopCenter)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+            .padding(horizontal = 16.dp)
+            .padding(top = 16.dp)
+            .semantics(mergeDescendants = true) { if (notSaved) liveRegion = LiveRegionMode.Polite },
+    ) { PillText(text) }
+}
+
+/**
+ * The name of the channel, what is on, and what comes next, below the picture. [isBeside] is for the
+ * larger space next to the list, where more of the guide fits.
+ */
+@Composable
+internal fun ChannelDetails(player: PlayerViewModel, channel: Item, isBeside: Boolean) {
+    val guide by player.guide.collectAsStateWithLifecycle()
+    val format = DateFormat.getTimeFormat(LocalContext.current)
+    val time = { ms: Long -> format.format(Date(ms)) }
+    val colors = MaterialTheme.colorScheme
+    val now = guide?.now
+    val later = guide?.later.orEmpty()
+    val small = if (isBeside) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall
+    val lines = if (isBeside) 2 else 1
+
+    val space = if (isBeside) {
+        Modifier
+            .fillMaxSize()
+            .background(colors.surface)
+            .verticalScroll(rememberScrollState())
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
+            .padding(18.dp)
+    } else {
+        Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(start = 18.dp, top = 12.dp, end = 18.dp, bottom = 8.dp)
+    }
+    Column(space) {
+        Text(
+            channel.name,
+            Modifier.semantics { heading() },
+            maxLines = lines,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 20.sp, lineHeight = 23.sp),
+        )
+        if (now != null) {
+            Text(
+                stringResource(R.string.on_until, now.title, time(now.stop)),
+                Modifier.padding(top = if (isBeside) 6.dp else 2.dp),
+                color = colors.onSurfaceVariant,
+                // So that a long title does not push the time out.
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = small,
+            )
+        }
+        if (later.isEmpty()) return@Column
+        if (isBeside) {
+            Text(
+                stringResource(R.string.next),
+                Modifier.padding(top = 20.dp),
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            for (programme in later) {
+                Text(
+                    stringResource(R.string.at_time, time(programme.start), programme.title),
+                    color = colors.onSurfaceVariant,
+                    maxLines = lines,
+                    overflow = TextOverflow.Ellipsis,
+                    style = small,
+                )
+            }
+        } else {
+            Text(
+                stringResource(R.string.next_programme, later.first().title),
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = small,
+            )
+        }
+    }
+}

@@ -122,9 +122,16 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
         log += "choose $kind $id"
     }
 
-    override fun show(view: SurfaceView) = Unit
+    /** Where the picture was drawn, one after another. Null when it was taken away. */
+    val views = mutableListOf<SurfaceView?>()
 
-    override fun hide(view: SurfaceView) = Unit
+    override fun show(view: SurfaceView) {
+        views += view
+    }
+
+    override fun hide(view: SurfaceView) {
+        views += null
+    }
 
     fun ready() {
         settle()

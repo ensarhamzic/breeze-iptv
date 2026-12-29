@@ -62,6 +62,18 @@ class SettingsStoreTest {
         }
     }
 
+    @Test fun keeps_the_aspect_ratio() = runBlocking {
+        withStore { store, preferences ->
+            assertEquals(Aspect.FIT, store.aspect.first())
+            store.setAspect(Aspect.ZOOM)
+            store.update { it.copy(theme = ThemeMode.DARK) }
+            assertEquals(Aspect.ZOOM, store.aspect.first())
+
+            preferences.edit { it[stringPreferencesKey("aspect")] = "OVAL" }
+            assertEquals(Aspect.FIT, store.aspect.first())
+        }
+    }
+
     @Test fun unknown_saved_values_fall_back_to_the_defaults() = runBlocking {
         withStore { store, preferences ->
             preferences.edit {

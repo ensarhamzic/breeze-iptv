@@ -73,6 +73,8 @@ dependencies {
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.media3.ffmpeg.decoder)
+    // Only for drawing subtitles.
+    implementation(libs.media3.ui)
 
     // The empty activity that screen tests run in.
     debugImplementation(libs.compose.ui.test.manifest)

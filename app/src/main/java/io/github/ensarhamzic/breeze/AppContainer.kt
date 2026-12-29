@@ -35,6 +35,7 @@ import io.github.ensarhamzic.breeze.playback.ExoStreamPlayer
 import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.playback.watchFor
 import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
+import io.github.ensarhamzic.breeze.ui.player.PlayerViewModel
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -132,6 +133,8 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
         playlists, db.libraryDao(), db.guideDao(), settings, refresh,
         load = { id, acceptSmaller -> loadPlaylist(id, acceptSmaller) },
     )
+
+    fun playerViewModel() = PlayerViewModel(player, playlists, db.libraryDao(), db.guideDao(), settings)
 
     /** Returns at once; the check goes on by itself. */
     fun appOpened() {

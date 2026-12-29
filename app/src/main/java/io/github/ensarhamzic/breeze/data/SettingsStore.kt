@@ -27,6 +27,9 @@ enum class RefreshEvery(val hours: Int?) { H12(12), H24(24), H48(48), MANUAL(nul
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+/** How a picture is fitted to the screen: whole, stretched over all of it, or cut off at the edges. */
+enum class Aspect { FIT, FILL, ZOOM }
+
 data class Settings(
     val refreshEvery: RefreshEvery = RefreshEvery.H24,
     val theme: ThemeMode = ThemeMode.SYSTEM,
@@ -35,6 +38,7 @@ data class Settings(
 
 private val refreshEvery = stringPreferencesKey("refreshEvery")
 private val themeKey = stringPreferencesKey("theme")
+private val aspectKey = stringPreferencesKey("aspect")
 private val activePlaylist = longPreferencesKey("activePlaylist")
 
 private fun shelfKey(playlistId: Long) = stringPreferencesKey("liveShelf.$playlistId")
@@ -106,6 +110,12 @@ class SettingsStore(private val store: DataStore<Preferences>) {
 
     suspend fun setShelf(playlistId: Long, shelf: Shelf) {
         store.edit { it[shelfKey(playlistId)] = writeShelf(shelf) }
+    }
+
+    val aspect: Flow<Aspect> = store.data.map { named(it[aspectKey]) ?: Aspect.FIT }.distinctUntilChanged()
+
+    suspend fun setAspect(aspect: Aspect) {
+        store.edit { it[aspectKey] = aspect.name }
     }
 
     /** For a playlist that is removed. */

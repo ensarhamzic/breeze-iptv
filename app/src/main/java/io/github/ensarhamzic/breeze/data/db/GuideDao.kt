@@ -28,6 +28,12 @@ interface GuideDao {
             "WHERE playlistId = :playlistId AND epgId IN (:epgIds) AND start > :at GROUP BY epgId",
     )
     fun around(playlistId: Long, epgIds: List<String>, at: Long): Flow<List<Programme>>
+
+    @Query(
+        "SELECT * FROM Programme WHERE playlistId = :playlistId AND epgId = :epgId AND start > :at " +
+            "ORDER BY start LIMIT :count",
+    )
+    fun after(playlistId: Long, epgId: String, at: Long, count: Int): Flow<List<Programme>>
 }
 
 /**
@@ -47,3 +53,7 @@ fun GuideDao.nowNext(playlistId: Long, epgIds: List<String>, at: Long): Flow<Map
         }
     }.distinctUntilChanged()
 }
+
+/** The next [count] programs that start after [at], for one channel. */
+fun GuideDao.later(playlistId: Long, epgId: String, at: Long, count: Int): Flow<List<Programme>> =
+    after(playlistId, guideId(epgId).orEmpty(), at, count).distinctUntilChanged()

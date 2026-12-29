@@ -22,6 +22,7 @@ import io.github.ensarhamzic.breeze.data.db.Watch
 import io.github.ensarhamzic.breeze.data.db.items
 import io.github.ensarhamzic.breeze.data.db.nowNext
 import io.github.ensarhamzic.breeze.data.db.placeOf
+import io.github.ensarhamzic.breeze.data.db.placeOn
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
 import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
@@ -131,6 +132,15 @@ class CategoryNames(private val categories: List<CategoryCount>, private val pre
     }
 }
 
+/** The time now, and again whenever a minute begins. */
+internal fun minutes(clock: () -> Long): Flow<Long> = flow {
+    while (true) {
+        val now = clock()
+        emit(now)
+        delay(MINUTE - now % MINUTE)
+    }
+}
+
 /** [load] starts a refresh in the background; its second argument accepts a much smaller list. */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class LiveViewModel(
@@ -180,7 +190,7 @@ class LiveViewModel(
     private val visible = MutableStateFlow(emptySet<String>())
 
     /** Runs only while somebody looks. */
-    val guide: StateFlow<Guide> = combine(playlistId, visible.debounce(guideWait), minutes(), ::Triple)
+    val guide: StateFlow<Guide> = combine(playlistId, visible.debounce(guideWait), minutes(clock), ::Triple)
         .flatMapLatest { (id, epgIds, at) ->
             if (id == null) flowOf(Guide(at, emptyMap())) else guideDao.nowNext(id, epgIds.toList(), at).map { Guide(at, it) }
         }
@@ -209,14 +219,6 @@ class LiveViewModel(
     init {
         viewModelScope.launch {
             playlistId.collect { mutableReordering.value = null }
-        }
-    }
-
-    private fun minutes(): Flow<Long> = flow {
-        while (true) {
-            val now = clock()
-            emit(now)
-            delay(MINUTE - now % MINUTE)
         }
     }
 
@@ -280,6 +282,9 @@ class LiveViewModel(
     /** The place where the first of [keys] that is left is now, with its number among them. */
     suspend fun placeOf(list: ChannelList, keys: List<String>): Found? =
         library.placeOf(list.playlistId, LIVE, list.shelf, keys)
+
+    /** The place of the channel with [key], or null if it is not in the list. */
+    suspend fun placeOn(list: ChannelList, key: String): Int? = library.placeOn(list.playlistId, LIVE, list.shelf, key)
 
     fun open(shelf: Shelf) {
         val id = state.value?.playlist?.id ?: return

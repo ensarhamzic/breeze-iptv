@@ -10,12 +10,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.paging.ItemSnapshotList
 import androidx.paging.compose.LazyPagingItems
 import io.github.ensarhamzic.breeze.data.db.Found
 import io.github.ensarhamzic.breeze.data.db.Item
 import kotlin.math.abs
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** A lazy list looks for its first row only about this far from where it was. */
 private const val FOUND_BY_LIST = 60
@@ -117,4 +120,40 @@ private fun placeAfter(old: ItemSnapshotList<Item>, now: ItemSnapshotList<Item>,
     val found = now.find((first..first + visible).map { old.getOrNull(it)?.key }) ?: return null
     if (found.index == 0 && abs(found.place - first) <= FOUND_BY_LIST) return null
     return found.firstRow
+}
+
+/** How long the room for the list can take to change after a channel was opened. */
+private val settling = 500.milliseconds
+
+/**
+ * Moves the list when [playing] changes, but no more than it takes to see that channel. [find] gives
+ * the place of one that is not loaded.
+ */
+@Composable
+internal fun KeepInSight(
+    playing: Item?,
+    list: LazyListState,
+    channels: LazyPagingItems<Item>,
+    find: suspend (key: String) -> Int?,
+) = LaunchedEffect(list, playing?.playlistId, playing?.key) {
+    val key = playing?.key ?: return@LaunchedEffect
+    val place = channels.itemSnapshotList.find(listOf(key))?.place ?: find(key) ?: return@LaunchedEffect
+    // The picture above the list makes it shorter only with the next layout.
+    withTimeoutOrNull(settling) {
+        snapshotFlow { list.layoutInfo.viewportSize }.collect { list.showRow(place) }
+    }
+}
+
+private suspend fun LazyListState.showRow(index: Int) {
+    val rows = layoutInfo.visibleItemsInfo
+    val row = rows.firstOrNull { it.index == index }
+    val end = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+    when {
+        row != null && row.offset >= 0 && row.offset + row.size <= end -> Unit
+        index <= firstVisibleItemIndex -> scrollToItem(index)
+        else -> {
+            val height = (row ?: rows.lastOrNull())?.size ?: 0
+            scrollToItem(index, -(end - height).coerceAtLeast(0))
+        }
+    }
 }

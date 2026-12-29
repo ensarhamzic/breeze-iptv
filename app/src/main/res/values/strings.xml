@@ -65,6 +65,43 @@
     <string name="remove_recent">Remove from recently watched</string>
     <string name="recent_removed">%1$s was removed.</string>
 
+    <string name="picture">Picture</string>
+    <string name="show_controls">Show controls</string>
+    <string name="pause">Pause</string>
+    <string name="live">LIVE</string>
+    <string name="full_screen">Full screen</string>
+    <string name="exit_full_screen">Exit full screen</string>
+    <string name="picture_in_picture">Picture in picture</string>
+    <string name="audio">Audio</string>
+    <string name="subtitles">Subtitles</string>
+    <string name="aspect_ratio">Aspect ratio</string>
+    <string name="aspect_fit">Fit</string>
+    <string name="aspect_fill">Fill</string>
+    <string name="aspect_zoom">Zoom</string>
+    <string name="lock">Lock</string>
+    <string name="unlock">Unlock</string>
+    <string name="track">Track %1$d</string>
+    <string name="track_off">Off</string>
+    <string name="track_unavailable">This device can\'t play it.</string>
+    <string name="brightness_level">Brightness %1$d%%</string>
+    <string name="volume_level">Volume %1$d%%</string>
+    <string name="next_channel">Next channel</string>
+    <string name="previous_channel">Previous channel</string>
+    <!-- Example: Evening News · until 21:50 -->
+    <string name="on_until">%1$s · until %2$s</string>
+    <string name="next_programme">Next: %1$s</string>
+    <string name="next">Next</string>
+    <!-- Example: 21:50 Weather -->
+    <string name="at_time">%1$s %2$s</string>
+    <string name="opening">Opening</string>
+    <string name="reconnecting">Reconnecting\u2026</string>
+    <string name="channel_failed">This channel isn\'t working.</string>
+    <string name="failed_refused">The server refused it.</string>
+    <string name="failed_unreachable">The server isn\'t responding.</string>
+    <string name="failed_unsupported">This format isn\'t supported.</string>
+    <string name="failed_lost">The connection was lost.</string>
+    <string name="enter_login">Enter login</string>
+
     <string name="no_favorites">No favorites yet. Touch and hold a channel to add one.</string>
     <string name="no_recent">Nothing watched yet.</string>
     <string name="no_channels">This playlist has no channels.</string>

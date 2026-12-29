@@ -493,4 +493,60 @@ class LibraryTest {
             invalid.get(5, TimeUnit.SECONDS)
         }
     }
+
+    // The channel before and after
+
+    private suspend fun neighbor(shelf: Shelf, key: String, step: Int, lastPlace: Int = 0): String? =
+        library.neighbor(ID, LIVE, shelf, key, step, lastPlace)?.let { "${it.item.key}@${it.place}" }
+
+    @Test fun neighbors_are_those_of_the_same_list_and_go_around() = runBlocking {
+        refresh("a", "b", "c", "d", "e") { if (it in "bd") "sport" else "news" }
+        favorite("e", "a", "c")
+        watch("a", at = 1)
+        watch("d", at = 2)
+
+        assertEquals(listOf("b@1", "a@0"), listOf(neighbor(Shelf.All, "a", 1), neighbor(Shelf.All, "e", 1)))
+        assertEquals("e@4", neighbor(Shelf.All, "a", -1))
+        assertEquals("d@1", neighbor(Shelf.Of("sport"), "b", 1))
+        assertEquals("d@1", neighbor(Shelf.Of("sport"), "b", -1))
+        assertEquals("a@1", neighbor(Shelf.Favorites, "e", 1))
+        assertEquals("c@2", neighbor(Shelf.Favorites, "e", -1))
+        assertEquals("a@1", neighbor(Shelf.Recent, "d", 1))
+    }
+
+    @Test fun neighbors_skip_hidden_categories_in_all() = runBlocking {
+        refresh("a", "b", "c") { if (it == "b") "sport" else "news" }
+        hide("sport")
+
+        assertEquals("c@1", neighbor(Shelf.All, "a", 1))
+    }
+
+    @Test fun neighbors_are_found_far_beyond_a_page() = runBlocking {
+        refresh(*(0 until 2_000).map { "$it" }.toTypedArray())
+
+        assertEquals("1501@1501", neighbor(Shelf.All, "1500", 1))
+        assertEquals("1999@1999", neighbor(Shelf.All, "0", -1))
+    }
+
+    @Test fun a_channel_that_left_the_list_has_the_neighbors_it_had() = runBlocking {
+        refresh("a", "c", "d")
+        favorite("a", "c")
+
+        // Both were at place 1, between "a" and "c".
+        for (shelf in listOf(Shelf.All, Shelf.Favorites)) {
+            assertEquals("c@1", neighbor(shelf, "gone", 1, lastPlace = 1))
+            assertEquals("a@0", neighbor(shelf, "gone", -1, lastPlace = 1))
+        }
+        assertNull(library.placeOn(ID, LIVE, Shelf.All, "gone"))
+        assertNull(library.placeOn(ID, LIVE, Shelf.Of("sport"), "a"))
+        assertEquals(1, library.placeOn(ID, LIVE, Shelf.All, "c"))
+        assertEquals(1, library.placeOn(ID, LIVE, Shelf.Favorites, "c"))
+    }
+
+    @Test fun an_empty_list_has_no_neighbors() = runBlocking {
+        refresh("a")
+
+        assertNull(neighbor(Shelf.Favorites, "a", 1))
+        assertNull(neighbor(Shelf.Of("sport"), "a", 1))
+    }
 }

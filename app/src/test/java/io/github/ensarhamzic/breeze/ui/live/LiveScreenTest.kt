@@ -143,7 +143,7 @@ class LiveScreenTest {
                 val tabs = rememberSaveableStateHolder()
                 BreezeTheme(dark = true) {
                     if (onTab) {
-                        tabs.SaveableStateProvider("live") { LiveScreen(live, pictures, onPlay = { played += it.key }) }
+                        tabs.SaveableStateProvider("live") { LiveScreen(live, pictures, onPlay = { channel, _ -> played += channel.key }) }
                     }
                 }
             }

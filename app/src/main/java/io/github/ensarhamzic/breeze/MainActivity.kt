@@ -2,6 +2,7 @@ package io.github.ensarhamzic.breeze
 
 import android.app.UiModeManager
 import android.graphics.Color
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -30,6 +31,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Otherwise the volume keys change the ringer until something is heard.
+        volumeControlStream = AudioManager.STREAM_MUSIC
         val container = (application as BreezeApp).container
         setContent {
             val theme by remember { container.settings.theme }.collectAsState(initial = null)
@@ -54,7 +57,10 @@ class MainActivity : ComponentActivity() {
         }
         BreezeTheme(dark = dark) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                BreezeShell(container.playlists, container::liveViewModel, container.pictures, { container.loadPlaylist(it) })
+                BreezeShell(
+                    container.playlists, container::liveViewModel, container::playerViewModel, container.pictures,
+                    { container.loadPlaylist(it) },
+                )
             }
         }
     }

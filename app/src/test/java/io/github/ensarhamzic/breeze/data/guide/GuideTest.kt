@@ -9,6 +9,7 @@ import io.github.ensarhamzic.breeze.data.db.NowNext
 import io.github.ensarhamzic.breeze.data.db.Playlist
 import io.github.ensarhamzic.breeze.data.db.PlaylistKind
 import io.github.ensarhamzic.breeze.data.db.Programme
+import io.github.ensarhamzic.breeze.data.db.later
 import io.github.ensarhamzic.breeze.data.db.nowNext
 import io.github.ensarhamzic.breeze.data.db.openBreezeDb
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
@@ -276,6 +277,17 @@ class GuideTest {
         val found = nowNext(id, "HRT1.hr", "hrt1.hr")
         assertEquals("Name", found.getValue("HRT1.hr").now?.title)
         assertEquals("Name", found.getValue("hrt1.hr").now?.title)
+    }
+
+    @Test fun what_comes_later_is_in_order_and_limited() = runBlocking {
+        val id = addXtream("a")
+        insert(
+            Programme(id, "a", at(3.0), at(4.0), "Third"), Programme(id, "a", at(-1.0), at(1.0), "Now"),
+            Programme(id, "a", at(1.0), at(2.0), "First"), Programme(id, "a", at(2.0), at(3.0), "Second"),
+            Programme(id, "b", at(1.0), at(2.0), "Other"),
+        )
+
+        assertEquals(listOf("First", "Second"), db.guideDao().later(id, " A ", at(0.0), 2).first().map { it.title })
     }
 
     @Test fun reads_gzip() = runBlocking {

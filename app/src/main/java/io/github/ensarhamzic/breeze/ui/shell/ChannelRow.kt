@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -49,7 +50,7 @@ val rowShape = RoundedCornerShape(14.dp)
 /**
  * A channel in a list, with [programme] as of [at] if it is known. With [mayHaveGuide] there is room
  * for one, so that the row does not grow when it arrives. That only makes a difference with large
- * text: otherwise the logo is higher than the text. [trailing] is a button of 48 dp.
+ * text: otherwise the logo is higher than the text. [isPlaying] marks the one that is watched. [trailing] is a button of 48 dp.
  */
 @Composable
 fun ChannelRow(
@@ -60,12 +61,16 @@ fun ChannelRow(
     programme: Programme? = null,
     at: Long = 0,
     mayHaveGuide: Boolean = programme != null,
+    isPlaying: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val typography = MaterialTheme.typography
     val lines = lineHeight(typography.bodyMedium) + lineHeight(typography.bodySmall) + progressHeight
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 9.dp),
+        modifier
+            .fillMaxWidth()
+            .then(if (isPlaying) Modifier.background(MaterialTheme.colorScheme.surface, rowShape) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -77,6 +82,7 @@ fun ChannelRow(
         ) {
             Text(
                 name,
+                color = if (isPlaying) MaterialTheme.colorScheme.primary else Color.Unspecified,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -106,7 +112,8 @@ fun ChannelRowPlaceholder() = Box(Modifier.padding(horizontal = 8.dp, vertical =
     Box(Modifier.size(logoSize).background(MaterialTheme.colorScheme.surface, logoShape))
 }
 
-private fun progressOf(programme: Programme, at: Long): Float {
+/** From 0 to 1, how much of [programme] is over at [at]. */
+internal fun progressOf(programme: Programme, at: Long): Float {
     val length = programme.stop - programme.start
     return if (length <= 0) 0f else ((at - programme.start).toFloat() / length).coerceIn(0f, 1f)
 }
@@ -135,11 +142,11 @@ private fun Progress(done: Float) {
 
 /** The logo, or the first letter of the name if there is none or it cannot be loaded. */
 @Composable
-private fun Logo(name: String, address: String?, pictures: Pictures) {
+internal fun Logo(name: String, address: String?, pictures: Pictures, size: Dp = logoSize) {
     var failed by remember(address, pictures.chance) { mutableStateOf(address == null || pictures.isDead(address)) }
     Box(
         Modifier
-            .size(logoSize)
+            .size(size)
             // Not clipped, because the space around the picture keeps it inside the corners.
             .background(MaterialTheme.colorScheme.surfaceVariant, logoShape)
             // The name is read out already.
@@ -156,7 +163,7 @@ private fun Logo(name: String, address: String?, pictures: Pictures) {
             )
         } else {
             val context = LocalContext.current
-            val pixels = with(LocalDensity.current) { (logoSize - logoSpace * 2).roundToPx() }
+            val pixels = with(LocalDensity.current) { (size - logoSpace * 2).roundToPx() }
             AsyncImage(
                 model = remember(address, pixels) {
                     ImageRequest.Builder(context).data(address).size(pixels).build()

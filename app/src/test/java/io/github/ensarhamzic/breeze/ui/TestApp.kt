@@ -1,9 +1,11 @@
 package io.github.ensarhamzic.breeze.ui
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.room.withTransaction
@@ -26,7 +28,12 @@ import io.github.ensarhamzic.breeze.data.refresh.RefreshService
 import io.github.ensarhamzic.breeze.data.searchText
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
+import io.github.ensarhamzic.breeze.playback.FakeHeadphones
+import io.github.ensarhamzic.breeze.playback.FakePlayer
+import io.github.ensarhamzic.breeze.playback.FakeSound
+import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
+import io.github.ensarhamzic.breeze.ui.player.PlayerViewModel
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -128,7 +135,21 @@ class TestApp(folder: File) : AutoCloseable {
     fun live(guide: GuideDao = db.guideDao(), clock: () -> Long = { NOW }) =
         LiveViewModel(playlists, db.libraryDao(), guide, settings, refresh, ::load, clock).also { models += it }
 
-    private val models = CopyOnWriteArrayList<LiveViewModel>()
+    val stream = FakePlayer(SystemClock::uptimeMillis)
+
+    /** The one of the app. Its time is that of the main thread, which stands still unless a test moves it. */
+    val controller by lazy {
+        PlayerController(
+            stream, FakeSound(), FakeHeadphones(), CoroutineScope(SupervisorJob(scope.coroutineContext.job) + Dispatchers.Main.immediate),
+            SystemClock::uptimeMillis,
+        )
+    }
+
+    /** What the player works with. */
+    fun player(clock: () -> Long = { NOW }) =
+        PlayerViewModel(controller, playlists, db.libraryDao(), db.guideDao(), settings, clock).also { models += it }
+
+    private val models = CopyOnWriteArrayList<ViewModel>()
 
     /** A saved playlist that has these channels, as if a refresh had brought them. */
     fun playlistWith(channels: List<Item>, updatedAt: Long? = NOW - HOUR, lastError: String? = null): Long = runBlocking {

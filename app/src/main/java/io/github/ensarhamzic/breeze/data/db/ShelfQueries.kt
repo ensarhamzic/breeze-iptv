@@ -84,3 +84,9 @@ internal fun placeQuery(playlistId: Long, type: ItemType, shelf: Shelf, key: Str
         rows.arguments + playlistId + type.name + key,
     )
 }
+
+/** 1 if the item with [key] is on the shelf, otherwise 0. For the same lists as [placeQuery]. */
+internal fun hasQuery(playlistId: Long, type: ItemType, shelf: Shelf, key: String): ShelfQuery {
+    val rows = rows(playlistId, type, shelf)
+    return ShelfQuery("SELECT COUNT(*) FROM ${rows.from} AND i.`key` = ?", rows.arguments + key)
+}

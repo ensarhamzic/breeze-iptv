@@ -267,6 +267,37 @@ suspend fun LibraryDao.placeOf(playlistId: Long, type: ItemType, shelf: Shelf, k
     return Found(index, number(placeQuery(playlistId, type, shelf, keys[index]).toRoom()))
 }
 
+/** An item with its place in a list. */
+class Placed(val item: Item, val place: Int)
+
+/** The place of an item on [shelf], or null if it is not there. */
+suspend fun LibraryDao.placeOn(playlistId: Long, type: ItemType, shelf: Shelf, key: String): Int? {
+    if (shelf == Shelf.Favorites || shelf == Shelf.Recent) {
+        // Short lists, in an order that is not that of the items.
+        val all = number(countQuery(playlistId, type, shelf).toRoom())
+        val keys = rows(pageQuery(playlistId, type, shelf, 0, all).toRoom()).map { it.key }
+        return keys.indexOf(key).takeIf { it >= 0 }
+    }
+    if (number(hasQuery(playlistId, type, shelf, key).toRoom()) == 0) return null
+    return number(placeQuery(playlistId, type, shelf, key).toRoom())
+}
+
+/**
+ * The item [step] places after the one with [key] on [shelf]; after the last one comes the first. If
+ * that item is no longer there, it counts from [lastPlace], where it was. Null if the list is empty.
+ */
+suspend fun LibraryDao.neighbor(
+    playlistId: Long, type: ItemType, shelf: Shelf, key: String, step: Int, lastPlace: Int,
+): Placed? {
+    val count = number(countQuery(playlistId, type, shelf).toRoom())
+    if (count == 0) return null
+    val from = placeOn(playlistId, type, shelf, key)
+        // The one that came after it has moved into its place.
+        ?: if (step > 0) lastPlace - 1 else lastPlace
+    val place = (from + step).mod(count)
+    return rows(pageQuery(playlistId, type, shelf, place, 1).toRoom()).firstOrNull()?.let { Placed(it, place) }
+}
+
 /** The items on [shelf], in pages. Loads again when they change. */
 fun LibraryDao.items(playlistId: Long, type: ItemType, shelf: Shelf): PagingSource<Int, Item> =
     ShelfSource(this, playlistId, type, shelf)
