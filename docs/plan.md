@@ -438,7 +438,7 @@ class PlayerController {
 fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, then null
 ```
 
-- [ ] **1.** Write the failing tests, with a fake player and virtual time:
+- [x] **1.** Write the failing tests, with a fake player and virtual time:
 ```kotlin
 @Test fun fast_zapping_opens_only_last()       // 10 channels in 1 s → only the tenth is opened
 @Test fun stops_old_before_opening_new()       // order: stop, prepare
@@ -454,10 +454,10 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, then
 @Test fun network_return_retries_at_once()     // also from Failed
 @Test fun stalled_movie_keeps_position()       // 20 s limit
 ```
-- [ ] **2.** One `ExoPlayer` in the whole app, with OkHttp as the source. Changing channels waits 300 ms after the last tap. `DefaultRenderersFactory` with `EXTENSION_RENDERER_MODE_ON`, so the Jellyfin decoder works only when the phone has none of its own. Audio focus is on, and unplugging headphones pauses. A stall is watched for, because some servers go silent without an error: no playback progress or no new video frames for 8 s (a movie 20 s, the first opening 15 s) reopens the stream with the same delays and attempts as an error.
-- [ ] **3.** Run: `--tests '*PlayerControllerTest'`. Expected: PASS.
-- [ ] **4.** On the device, play a short free clip with E-AC-3 audio made with `ffmpeg`. Expected: the sound is heard.
-- [ ] **5.** Commit: `Add playback engine`
+- [x] **2.** One `ExoPlayer` in the whole app, with OkHttp as the source. Changing channels waits 300 ms after the last tap. `DefaultRenderersFactory` with `EXTENSION_RENDERER_MODE_ON`, so the Jellyfin decoder works only when the phone has none of its own. Audio focus is on, and unplugging headphones pauses. A stall is watched for, because some servers go silent without an error: no playback progress or no new video frames for 8 s (a movie 20 s, the first opening 15 s) reopens the stream with the same delays and attempts as an error.
+- [x] **3.** Run: `--tests '*PlayerControllerTest'`. Expected: PASS.
+- [x] **4.** On the device, play a short free clip with E-AC-3 audio made with `ffmpeg`. Expected: the sound is heard.
+- [x] **5.** Commit: `Add playback engine`
 
 ### Task 12: player screen
 
