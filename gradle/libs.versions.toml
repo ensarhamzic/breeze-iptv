@@ -11,6 +11,8 @@ navigation = "2.10.2"
 lifecycle = "2.11.1"
 activity = "1.13.1"
 okhttp = "5.5.1"
+# The version OkHttp 5.5.1 brings; raise them together.
+okio = "3.18.1"
 moshi = "1.15.2"
 coil = "3.7.0"
 coroutines = "1.11.0"
@@ -31,6 +33,7 @@ activity-compose = { module = "androidx.activity:activity-compose", version.ref 
 junit = { module = "junit:junit", version.ref = "junit" }
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 androidx-test-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestJunit" }

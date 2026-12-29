@@ -43,6 +43,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.room.runtime)
     ksp(libs.room.compiler)
+    implementation(libs.okio)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
