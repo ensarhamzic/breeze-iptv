@@ -12,6 +12,7 @@ import io.github.ensarhamzic.breeze.data.xtream.LoadException
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import io.github.ensarhamzic.breeze.data.xtream.normalizeServer
+import io.github.ensarhamzic.breeze.data.xtream.withScheme
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -60,9 +61,10 @@ class PlaylistRepository(
 
     /**
      * A new source is checked like in [add], and nothing changes if that fails. It also marks the
-     * list as never refreshed. A new name alone does not contact the server.
+     * list as never refreshed. A new name alone does not contact the server. Returns whether the
+     * source is new.
      */
-    suspend fun edit(id: Long, name: String, source: Source) {
+    suspend fun edit(id: Long, name: String, source: Source): Boolean {
         val checked = normalized(source)
         val old = try {
             source(id)
@@ -71,10 +73,13 @@ class PlaylistRepository(
         }
         if (checked == old) {
             dao.renamePlaylist(id, name)
-        } else {
-            val account = check(checked)
-            dao.updatePlaylist(row(id, name, checked, account))
+            return false
         }
+        val account = check(checked)
+        val playlist = row(id, name, checked, account)
+        // As in [add]: once written, the caller has to learn that it was.
+        withContext(NonCancellable) { dao.updatePlaylist(playlist) }
+        return true
     }
 
     suspend fun remove(id: Long) {
@@ -137,7 +142,7 @@ class PlaylistRepository(
     private fun normalized(source: Source): Source = when (source) {
         is Source.Xtream ->
             Source.Xtream(source.login.copy(server = normalizeServer(source.login.server)))
-        is Source.M3u -> Source.M3u(source.url.trim())
+        is Source.M3u -> Source.M3u(withScheme(source.url))
     }
 
     /** Returns the account of an Xtream source, and null for a link. */

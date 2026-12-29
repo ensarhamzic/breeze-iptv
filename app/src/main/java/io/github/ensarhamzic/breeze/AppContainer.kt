@@ -15,6 +15,7 @@ import io.github.ensarhamzic.breeze.data.refresh.AutoRefresh
 import io.github.ensarhamzic.breeze.data.refresh.CatalogImporter
 import io.github.ensarhamzic.breeze.data.refresh.CatalogLabels
 import io.github.ensarhamzic.breeze.data.refresh.RefreshService
+import io.github.ensarhamzic.breeze.data.refresh.RefreshState
 import io.github.ensarhamzic.breeze.data.refresh.followSettings
 import io.github.ensarhamzic.breeze.data.refresh.isOnline
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
@@ -65,6 +66,14 @@ class AppContainer(context: Context) {
     /** Returns at once; the check goes on by itself. */
     fun appOpened() {
         scope.launch { autoRefresh.checkActive() }
+    }
+
+    /** Returns at once; the list, and after it the guide, load by themselves. */
+    fun loadPlaylist(id: Long) {
+        scope.launch {
+            // After a failed list, the check would only ask the same server again.
+            if (refresh.refresh(id) == RefreshState.Idle) autoRefresh.check(id)
+        }
     }
 
     /** Keeps the background job in line with the settings for as long as the process lives. */

@@ -55,6 +55,10 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 | `data/m3u/` | M3U reading |
 | `data/xtream/` | Xtream Codes API |
 | `ui/theme/` | colors and the Onest font |
+| `ui/shell/` | routes, the menu and where Back leads |
+| `ui/add/` | the form for adding or editing a playlist |
+| `ui/live/` | live TV, for now only the loading state |
+| `ui/LoadErrorText.kt` | the text for every loading error, for all screens |
 | `app/src/test/` | unit tests, Robolectric on SDK 35 |
 | `app/src/androidTest/` | device tests and benchmarks |
 

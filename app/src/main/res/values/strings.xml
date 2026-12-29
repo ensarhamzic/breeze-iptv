@@ -3,5 +3,43 @@
     <string name="app_name" translatable="false">Breeze IPTV</string>
     <string name="category_other">Other</string>
     <string name="untitled">Untitled</string>
+
+    <string name="error_bad_login">Wrong username or password.</string>
+    <string name="error_expired">This subscription has expired.</string>
+    <string name="error_unreachable">The server isn\'t responding. Check the address and your connection.</string>
+    <string name="error_not_a_playlist">This link isn\'t a playlist.</string>
+    <string name="error_interrupted">The connection dropped before the list finished loading.</string>
     <string name="error_storage">There isn\'t enough space on this device to save the list.</string>
+    <string name="retry">Retry</string>
+
+    <string name="tab_live">Live</string>
+    <string name="tab_movies">Movies</string>
+    <string name="tab_series">Series</string>
+    <string name="tab_search">Search</string>
+    <string name="not_ready">Not ready yet.</string>
+    <plurals name="items_loaded">
+        <item quantity="one">%1$,d item loaded</item>
+        <item quantity="other">%1$,d items loaded</item>
+    </plurals>
+
+    <string name="add_title">Add your playlist</string>
+    <string name="edit_title">Edit playlist</string>
+    <string name="add_hint">Use the details from your provider.</string>
+    <string name="enter_login_again">Enter your login again.</string>
+    <string name="kind_xtream">Xtream</string>
+    <string name="kind_m3u">M3U link</string>
+    <string name="field_name">Name</string>
+    <string name="field_name_optional">Optional</string>
+    <string name="field_server">Server</string>
+    <string name="field_server_example" translatable="false">http://example.com:8080</string>
+    <string name="field_username">Username</string>
+    <string name="field_password">Password</string>
+    <string name="field_link">M3U link</string>
+    <string name="field_link_example" translatable="false">http://example.com/list.m3u</string>
+    <string name="show_password">Show password</string>
+    <string name="hide_password">Hide password</string>
+    <string name="unencrypted">This server isn\'t encrypted, so your login travels unprotected.</string>
+    <string name="add_button">Add playlist</string>
+    <string name="save_button">Save</string>
+    <string name="checking">Checking\u2026</string>
 </resources>

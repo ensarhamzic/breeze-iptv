@@ -8,27 +8,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import io.github.ensarhamzic.breeze.data.ThemeMode
+import io.github.ensarhamzic.breeze.ui.shell.BreezeShell
 import io.github.ensarhamzic.breeze.ui.theme.BreezeTheme
 
 // What enableEdgeToEdge puts behind the navigation buttons if nothing else is said.
@@ -39,16 +30,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val settings = (application as BreezeApp).container.settings
+        val container = (application as BreezeApp).container
         setContent {
-            val theme by remember { settings.theme }.collectAsState(initial = null)
+            val theme by remember { container.settings.theme }.collectAsState(initial = null)
             // Until it is read only the window shows, so that the wrong colors never do.
-            theme?.let { Content(it) }
+            theme?.let { Content(it, container) }
         }
     }
 
     @Composable
-    private fun Content(theme: ThemeMode) {
+    private fun Content(theme: ThemeMode, container: AppContainer) {
         val dark = when (theme) {
             ThemeMode.SYSTEM -> isSystemInDarkTheme()
             ThemeMode.LIGHT -> false
@@ -63,17 +54,7 @@ class MainActivity : ComponentActivity() {
         }
         BreezeTheme(dark = dark) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Image(painterResource(R.drawable.ic_logo), contentDescription = null, Modifier.size(96.dp))
-                    Text(
-                        stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                BreezeShell(container.playlists, container.refresh, container::loadPlaylist)
             }
         }
     }

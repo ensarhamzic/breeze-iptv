@@ -31,10 +31,27 @@ private val scripts = setOf("player_api.php", "get.php")
  */
 fun normalizeServer(input: String): String = serverUrl(input).toString().trimEnd('/')
 
-private fun serverUrl(input: String): HttpUrl {
+/** What the user typed as an address without spaces around it, with http:// if it names no scheme. */
+fun withScheme(input: String): String {
     val trimmed = input.trim()
-    val url = (if (scheme.containsMatchIn(trimmed)) trimmed else "http://$trimmed").toHttpUrlOrNull()
-        ?: throw LoadException(LoadError.UNREACHABLE)
+    return if (scheme.containsMatchIn(trimmed)) trimmed else "http://$trimmed"
+}
+
+/** The typed or pasted [input] as an address, or null if it is not one. */
+fun webAddress(input: String): HttpUrl? = withScheme(input).toHttpUrlOrNull()
+
+/** The server and login in a link to one of the scripts of an Xtream server, or null without them. */
+fun loginInLink(input: String): XtreamLogin? {
+    val url = webAddress(input) ?: return null
+    if (url.pathSegments.last().lowercase() !in scripts) return null
+    val username = url.queryParameter("username")
+    val password = url.queryParameter("password")
+    if (username.isNullOrEmpty() || password.isNullOrEmpty()) return null
+    return XtreamLogin(normalizeServer(input), username, password)
+}
+
+private fun serverUrl(input: String): HttpUrl {
+    val url = webAddress(input) ?: throw LoadException(LoadError.UNREACHABLE)
     val path = url.pathSegments.toMutableList()
     fun dropEmptyEnd() {
         while (path.lastOrNull() == "") path.removeAt(path.lastIndex)
