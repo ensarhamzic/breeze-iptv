@@ -1,0 +1,78 @@
+# Breeze IPTV: guide for coding agents
+
+Open source IPTV player for Android phones and tablets. Xtream Codes and M3U. No ads, accounts or tracking. GPL-3.0. Touch only: no Android TV work.
+
+## Start here
+
+- [docs/features-i-dizajn.md](docs/features-i-dizajn.md): what the app does and how it looks. This is the authority. In Serbian.
+- [docs/plan-izrade.md](docs/plan-izrade.md): the 16 tasks, with exact names, versions, tests and limits. In Serbian.
+- [docs/mockup.html](docs/mockup.html): the screens.
+- `.superpowers/sdd/plan-izrade/progress.md`: which tasks are done, every decision that changed the plan, and postponed small fixes. Local only, not in git. If it exists, read it before continuing the plan; it and `git log` show where to resume.
+
+Talk to the owner in the language they write in (usually Serbian, plain words). Code, comments, commits, README and this file are in English.
+
+## Never
+
+- Never read, move, commit, upload or print anything in `signing/`. It holds the release key and is ignored by git. The only use is signing a release the owner asked for.
+- Never run `git clean -x` or `git add -f`: the first deletes the key, the second can publish it. Stage files by path.
+- Never put a real server address, username, password or playlist in code, tests, commits, logs, screenshots or reports. Tests use `http://example.test:8080`, `demo`, `secret`, or a local mock server.
+- Never install on a physical phone unless the owner allows it. Use an emulator, and always set `ANDROID_SERIAL`.
+- Never add ads, analytics, Google Play Services, or a dependency that is not compatible with GPL-3.0.
+
+## Commands
+
+On Windows run these in Git Bash. `local.properties` must contain `sdk.dir`. Builds need JDK 17 or newer.
+
+```bash
+./gradlew :app:testDebugUnitTest                        # unit tests
+./gradlew :app:testDebugUnitTest --tests '*M3uParserTest'   # one class
+./gradlew :app:assembleDebug                            # debug APK
+
+# Emulator: check the serial with `adb devices` first
+export ANDROID_SERIAL=emulator-5554
+adb -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s emulator-5554 shell am start -W -n io.github.ensarhamzic.breeze/.MainActivity
+
+# One device test or benchmark, never the whole set by accident
+./gradlew :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=io.github.ensarhamzic.breeze.SearchBenchmark
+```
+
+Run only one Gradle build at a time in this folder.
+
+## Layout
+
+One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the files still to come.
+
+| Path | Job |
+|---|---|
+| `AppContainer.kt` | creates and connects the parts by hand, no DI library |
+| `data/db/` | Room database |
+| `data/SearchText.kt` | turns names and queries into plain searchable text |
+| `data/m3u/` | M3U reading |
+| `data/xtream/` | Xtream Codes API |
+| `ui/theme/` | colors and the Onest font |
+| `app/src/test/` | unit tests, Robolectric on SDK 35 |
+| `app/src/androidTest/` | device tests and benchmarks |
+
+## Rules that are easy to break
+
+- **Lists are huge.** A real one has 28,000 channels, or 150,000 M3U entries in 40 MB. Read responses as a stream and never hold a whole one in memory.
+- **The old list must survive.** A download can be cut in half, or a server can answer 200 with an empty list. Fill staging tables and swap in one transaction only when that part is complete. Writing straight into the main tables also makes the visible list reload constantly.
+- **One stream at a time.** Many subscriptions allow a single connection, so the app has exactly one player and stops the old stream before opening the next.
+- **Servers are inconsistent.** The same field can be a number, text, empty or null. A wrong password can come back as HTTP 512.
+- **Logins leak easily.** M3U stream links contain the username and password. Keep them out of stored links, displayed names, errors, exception messages and `toString()`.
+- **Search is a plain scan** with `instr` over `searchName`, not a text index. On an emulator the slowest query on 100,000 items took about 19 ms. Changing `searchText()` means recomputing stored names.
+- **Every table owned by a playlist** has a foreign key to `Playlist` with cascade delete.
+- **Database changes** need the exported schema in `app/schemas` committed.
+- **Media3 stays at 1.9.0** together with the Jellyfin FFmpeg decoder. Raise both or neither.
+- **`compileSdk` is 37**, so Compose BOM stays at 2026.09.00. The next one checked, 2026.12.00, needs 37.1.
+- **Screen text** goes in string resources, English and Serbian (Latin).
+
+## Way of working
+
+- Write the failing test first. Never weaken a test or a speed limit to make it pass.
+- Every task gets a separate review before the next one starts.
+- Work on a branch, currently `v1-live-tv`. Check new commits for real login data, then push the branch regularly.
+- Merge to `main` and publish the v1 release, with notes and a signed APK, only after the owner has tested the app and said it is good.
+- Update this file when a command, folder or rule here changes.
