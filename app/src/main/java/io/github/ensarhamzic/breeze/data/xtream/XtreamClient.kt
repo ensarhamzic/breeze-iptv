@@ -18,6 +18,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okio.Buffer
 import okio.BufferedSource
 import okio.ByteString.Companion.encodeUtf8
 import okio.blackholeSink
@@ -77,7 +78,9 @@ class XtreamClient(
 
     suspend fun account(login: XtreamLogin): Account =
         // Some servers answer a wrong password with 512.
-        call(login, action = null, badLoginCodes = setOf(401, 403, 512)) { readAccount(it) }
+        call(login, action = null, badLoginCodes = setOf(401, 403, 512), onRead = AnswerLimit()::check) {
+            readAccount(it)
+        }
 
     suspend fun categories(login: XtreamLogin, type: ItemType): List<XtreamCategory> {
         val action = when (type) {
@@ -145,6 +148,7 @@ class XtreamClient(
         badLoginCodes: Set<Int> = setOf(401, 403),
         thrownByCaller: () -> Throwable? = { null },
         whenNull: (() -> T)? = null,
+        onRead: (Buffer, Long) -> Unit = TokenLimit()::check,
         parse: suspend (JsonReader) -> T,
     ): T {
         val url = serverUrl(login.server).newBuilder()
@@ -158,6 +162,7 @@ class XtreamClient(
             badLoginCodes,
             thrownByCaller,
             ::formatError,
+            onRead,
         ) { source ->
             skipToContent(source)
             if (whenNull != null && readNull(source)) return@load whenNull()

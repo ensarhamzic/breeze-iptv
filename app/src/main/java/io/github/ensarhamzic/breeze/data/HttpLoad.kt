@@ -53,12 +53,16 @@ internal fun loadingRequest(address: String): Request {
  *
  * [formatError] names the reason for an exception that says the content is wrong; [ended] tells it
  * whether the body had been read to its end.
+ *
+ * [onRead] is called with each piece as it arrives: the buffer it is in, at the end of what has not
+ * been parsed yet, and its size. It can throw a [LoadException] to stop.
  */
 internal suspend fun <T> OkHttpClient.load(
     request: Request,
     badLoginCodes: Set<Int>,
     thrownByCaller: () -> Throwable?,
     formatError: (e: Exception, ended: Boolean) -> LoadError?,
+    onRead: (buffer: Buffer, added: Long) -> Unit = { _, _ -> },
     parse: suspend (BufferedSource) -> T,
 ): T {
     val call = newCall(request)
@@ -90,7 +94,7 @@ internal suspend fun <T> OkHttpClient.load(
                         )
                     }
                     try {
-                        read(it.body.source(), thrownByCaller, formatError, parse)
+                        read(it.body.source(), thrownByCaller, formatError, onRead, parse)
                     } finally {
                         // Before the body is closed, which would first try to read the rest.
                         call.cancel()
@@ -107,12 +111,13 @@ private suspend fun <T> read(
     body: BufferedSource,
     thrownByCaller: () -> Throwable?,
     formatError: (Exception, Boolean) -> LoadError?,
+    onRead: (Buffer, Long) -> Unit,
     parse: suspend (BufferedSource) -> T,
 ): T {
     var ended = false
     val source = object : ForwardingSource(body) {
         override fun read(sink: Buffer, byteCount: Long): Long =
-            super.read(sink, byteCount).also { if (it == -1L) ended = true }
+            super.read(sink, byteCount).also { if (it == -1L) ended = true else onRead(sink, it) }
     }.buffer()
     try {
         return parse(source)
