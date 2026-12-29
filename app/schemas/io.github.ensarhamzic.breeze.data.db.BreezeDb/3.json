@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 3,
-    "identityHash": "dcb8eccc3c79098b218dc4c96f726de5",
+    "identityHash": "49927c5e451a9a6e1002db59e010098e",
     "entities": [
       {
         "tableName": "Playlist",
@@ -604,7 +604,7 @@
       },
       {
         "tableName": "StagedProgramme",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`playlistId` INTEGER NOT NULL, `source` INTEGER NOT NULL, `epgId` TEXT NOT NULL, `start` INTEGER NOT NULL, `stop` INTEGER, `title` TEXT NOT NULL, PRIMARY KEY(`playlistId`, `epgId`, `start`), FOREIGN KEY(`playlistId`) REFERENCES `Playlist`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`playlistId` INTEGER NOT NULL, `source` INTEGER NOT NULL, `epgId` TEXT NOT NULL, `start` INTEGER NOT NULL, `endOnly` INTEGER NOT NULL, `stop` INTEGER, `title` TEXT NOT NULL, PRIMARY KEY(`playlistId`, `epgId`, `start`, `endOnly`), FOREIGN KEY(`playlistId`) REFERENCES `Playlist`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "playlistId",
@@ -631,6 +631,12 @@
             "notNull": true
           },
           {
+            "fieldPath": "endOnly",
+            "columnName": "endOnly",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
             "fieldPath": "stop",
             "columnName": "stop",
             "affinity": "INTEGER"
@@ -647,7 +653,8 @@
           "columnNames": [
             "playlistId",
             "epgId",
-            "start"
+            "start",
+            "endOnly"
           ]
         },
         "foreignKeys": [
@@ -667,7 +674,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'dcb8eccc3c79098b218dc4c96f726de5')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '49927c5e451a9a6e1002db59e010098e')"
     ]
   }
 }

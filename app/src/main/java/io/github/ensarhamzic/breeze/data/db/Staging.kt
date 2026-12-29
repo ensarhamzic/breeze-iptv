@@ -39,9 +39,12 @@ data class StagedCategory(@Embedded val category: Category)
 )
 data class StagedEpisode(@Embedded val episode: Episode)
 
-/** [source] is the position of the guide address it came from, and [stop] is null until it is known. */
+/**
+ * [source] is the position of the guide address it came from, and [stop] is null until it is known.
+ * With [endOnly] it only says that the program before it ends here, and is not a program itself.
+ */
 @Entity(
-    primaryKeys = ["playlistId", "epgId", "start"],
+    primaryKeys = ["playlistId", "epgId", "start", "endOnly"],
     foreignKeys = [
         ForeignKey(Playlist::class, ["id"], ["playlistId"], onDelete = ForeignKey.CASCADE),
     ],
@@ -51,6 +54,7 @@ data class StagedProgramme(
     val source: Int,
     val epgId: String,
     val start: Long,
+    val endOnly: Boolean,
     val stop: Long?,
     val title: String,
 )
@@ -162,19 +166,22 @@ interface StagingDao {
         "UPDATE StagedProgramme SET stop = (SELECT MIN(later.start) FROM StagedProgramme AS later " +
             "WHERE later.playlistId = StagedProgramme.playlistId AND later.epgId = StagedProgramme.epgId " +
             "AND later.start > StagedProgramme.start) " +
-            "WHERE playlistId = :playlistId AND source = :source AND stop IS NULL",
+            "WHERE playlistId = :playlistId AND source = :source AND stop IS NULL AND NOT endOnly",
     )
     suspend fun fillMissingStops(playlistId: Long, source: Int)
 
-    /** Removes what has no stop, no length, or was over at [from]. */
+    /** Leaves only programs to publish: not [StagedProgramme.endOnly], with a stop, and not over at [from]. */
     @Query(
         "DELETE FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source " +
-            "AND (stop IS NULL OR stop <= start OR stop <= :from)",
+            "AND (endOnly OR stop IS NULL OR stop <= :from)",
     )
     suspend fun deleteUnusedProgrammes(playlistId: Long, source: Int, from: Long)
 
     @Query("SELECT DISTINCT epgId FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source")
     suspend fun stagedGuideIds(playlistId: Long, source: Int): List<String>
+
+    @Query("SELECT EXISTS (SELECT 1 FROM StagedProgramme WHERE playlistId = :playlistId)")
+    suspend fun hasProgrammes(playlistId: Long): Boolean
 
     @Query("DELETE FROM Programme WHERE playlistId = :playlistId")
     suspend fun deleteProgrammes(playlistId: Long)

@@ -20,6 +20,7 @@ import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -27,6 +28,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.CRC32
+import kotlin.math.roundToLong
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +54,7 @@ import okhttp3.OkHttpClient
 import okio.Buffer
 import okio.BufferedSink
 import okio.GzipSink
+import okio.Timeout
 import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -120,7 +125,7 @@ class GuideTest {
 
     private fun time(hours: Double) = xmltvTime.format(Instant.ofEpochMilli(at(hours))) + " +0000"
 
-    private fun at(hours: Double) = NOW + (hours * HOUR).toLong()
+    private fun at(hours: Double) = NOW + (hours * HOUR).roundToLong()
 
     private fun guide(vararg programmes: String) = START + programmes.joinToString("") + "</tv>\n"
 
@@ -307,6 +312,75 @@ class GuideTest {
 
     // Reading
 
+    @Test fun reads_gzip_in_several_parts() {
+        val text = guide(programme("a", 0.0, 1.0, "First"), programme("a", 1.0, 2.0, "Second"))
+        val half = text.length / 2
+        fun parts() = gzip(text.take(half)).apply { writeAll(gzip(text.drop(half))) }
+        fun titles(body: Buffer): List<String?> = parseXmltv(body).map { it.title }.toList()
+
+        assertEquals(listOf("First", "Second"), titles(parts()))
+        for (end in listOf(ByteArray(1_000), "\n".toByteArray(), byteArrayOf(0x1f), "more".toByteArray())) {
+            assertEquals(listOf("First", "Second"), titles(gzip(text).write(end)))
+            assertEquals(listOf("First", "Second"), titles(parts().write(end)))
+        }
+        val whole = parts()
+        for (missing in listOf(1L, 9L, 40L, gzip(text.drop(half)).size - 5)) {
+            val cut = Buffer().apply { write(whole.copy(), whole.size - missing) }
+            assertThrows("$missing", IOException::class.java) { parseXmltv(cut).forEach { } }
+        }
+        val damaged = gzip(text).readByteArray().also { it[it.size - 6] = (it[it.size - 6] + 1).toByte() }
+        assertThrows(IOException::class.java) { parseXmltv(Buffer().write(damaged)).forEach { } }
+    }
+
+    @Test fun reads_every_optional_part_of_a_gzip_header() {
+        val plain = gzip(guide(programme("a", 0.0, 1.0))).readByteArray()
+        val header = plain.copyOf(10).also { it[3] = 0x1e }
+        val extra = byteArrayOf(3, 0, 1, 2, 3) + "guide.xml".toByteArray() + 0 + "note".toByteArray() + 0
+        val check = CRC32().apply { update(header + extra) }.value.toInt()
+
+        val body = Buffer().write(header).write(extra).writeShortLe(check).write(plain, 10, plain.size - 10)
+
+        assertEquals(listOf("Name"), parseXmltv(body).map { it.title }.toList())
+    }
+
+    /** Each is larger than the memory of the test, which would run out if one was kept. */
+    @Test fun one_huge_part_is_not_kept_in_memory() {
+        val before = guide().removeSuffix("</tv>\n")
+        val huge = listOf(
+            before + "<programme start=\"20261229150000\" channel=\"b\"><title>Long</title><desc>" to "</desc></programme>",
+            before + "<programme start=\"20261229150000\" channel=\"b\"><title>Long</title><desc><![CDATA[" to "]]></desc></programme>",
+            before + "<channel id=\"" to "\"/>",
+            before + "<!-- " to " -->",
+            before + "<?note " to "?>",
+            before.replace("\"xmltv.dtd\"", "\"xmltv.dtd\" [<!ENTITY a \"") to "\"> <!-- it's ]> --> ]><tv>",
+        )
+        for ((start, end) in huge) {
+            val open = if ("ENTITY" in start) start.substringBeforeLast("><tv>") else start
+            val rest = end + programme("a", 0.0, 1.0, "After") + "</tv>"
+
+            val entries = parseXmltv(repeating(open, HUGE, rest)).toList()
+
+            assertEquals(open.takeLast(20), "After", entries.last().title)
+            assertEquals(if ("Long" in open) 2 else 1, entries.size)
+        }
+    }
+
+    @Test fun long_values_end_with_a_whole_character() {
+        for (first in listOf("", "x")) {
+            val long = first + "č".repeat(100_000)
+            val entry = parse(guide(programme(long, 0.0, 1.0, "$long<![CDATA[$long]]>"), programme("a", 0.0, 1.0))).first()
+            assertTrue(entry.channel.length in 32_000..33_000)
+            assertEquals("", entry.channel.removePrefix(first).trim('č'))
+            assertEquals("", entry.title!!.removePrefix(first).trim('č'))
+        }
+    }
+
+    @Test fun endless_nesting_and_tags_are_turned_down() {
+        val before = guide().removeSuffix("</tv>\n")
+        assertThrows(NotAGuideException::class.java) { parse(before + "<a>".repeat(10_000) + "</a>".repeat(10_000) + "</tv>") }
+        assertThrows(NotAGuideException::class.java) { parse(before + "<a " + "b=\"\" ".repeat(300_000) + "/></tv>") }
+    }
+
     @Test fun unusual_times_are_skipped() {
         for (time in listOf("", "x", "2026", "20261329150000", "20260230150000", "20261229250000", "20261229150000 +99", "20261229150000 CET")) {
             assertNull(time, startOf(time))
@@ -326,7 +400,8 @@ class GuideTest {
             ),
         )
 
-        assertEquals(listOf("Fish & Chips & Peas"), entries.map { it.title })
+        // Without a title it only says when the program before it ends.
+        assertEquals(listOf("Fish & Chips & Peas", null, null), entries.map { it.title })
     }
 
     @Test fun unknown_entities_do_not_fail_the_file() {
@@ -357,9 +432,8 @@ class GuideTest {
         assertTrue("ENTITY" in text)
 
         assertEquals(listOf("&l9;|&file;"), parse(text).map { it.title })
-        // Here the parser sees the references itself, and leaves out what it does not know.
         val wide = Buffer().write(text.replace("UTF-8", "UTF-16").toByteArray(Charsets.UTF_16))
-        assertEquals(listOf("|"), parseXmltv(wide).map { it.title }.toList())
+        assertEquals(listOf("&l9;|&file;"), parseXmltv(wide).map { it.title }.toList())
         assertEquals(0, requests.size)
     }
 
@@ -412,6 +486,81 @@ class GuideTest {
 
         assertEquals(listOf("a first", "a second", "b Name", "c still on", "c late"), titles())
         assertEquals(listOf(2.0, 3.5, 2.0, 47.0, 50.0), stops())
+    }
+
+    @Test fun missing_stops_are_found_across_batches() = runBlocking {
+        val id = addXtream("a", "b")
+        // One a minute on each channel, in no order and with the channels mixed.
+        val programmes = (0 until 1_500).flatMap { minute ->
+            listOf("a", "b").map { programme(it, minute / 60.0, null, "$it$minute") }
+        }.shuffled(Random(7))
+        reply(guide(*programmes.toTypedArray()))
+
+        assertTrue(importer.refresh(id))
+
+        val expected = listOf("a", "b").flatMap { channel -> (0 until 1_499).map { "$channel $channel$it" } }
+        assertEquals(expected, titles())
+        val lengths = db.openHelper.readableDatabase.query("SELECT DISTINCT stop - start FROM Programme").use {
+            buildList { while (it.moveToNext()) add(it.getLong(0)) }
+        }
+        assertEquals(listOf(60_000L), lengths)
+    }
+
+    @Test fun a_program_without_a_title_only_ends_the_one_before() = runBlocking {
+        val id = addXtream("a", "b", "c")
+        reply(
+            guide(
+                programme("a", 0.0, null, "first"),
+                programme("a", 1.0, 2.0, " "),
+                programme("a", 3.0, 4.0, "second"),
+                // The same start with a title: that one counts, whichever comes first.
+                programme("b", 1.0, 1.0, ""),
+                programme("b", 1.0, 2.0, "titled"),
+                programme("b", 0.0, null, "before"),
+                programme("c", -9.0, null, "long over"),
+                programme("c", -8.0, null, ""),
+                programme("c", 47.0, null, "late"),
+                programme("c", 50.0, null, ""),
+            ),
+        )
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a first", "a second", "b before", "b titled", "c late"), titles())
+        assertEquals(listOf(1.0, 4.0, 1.0, 2.0, 50.0), stops())
+        assertEquals(emptyList<String>(), titles("StagedProgramme"))
+    }
+
+    @Test fun a_guide_without_a_usable_program_keeps_old() = runBlocking {
+        val id = addXtream("a")
+        insertOld(id)
+        val guides = listOf(
+            guide(),
+            guide(programme("a", -9.0, -8.0), programme("a", 50.0, 51.0)),
+            guide(programme("b", 0.0, 1.0)),
+            guide(programme("a", 0.0, null)),
+            guide(programme("a", -9.0, null), programme("a", -8.0, null)),
+            guide(programme("a", 0.0, 1.0, " ")),
+        )
+        for (guide in guides) {
+            reply(guide)
+
+            assertFalse(guide, importer.refresh(id))
+
+            assertOldKept(id)
+        }
+    }
+
+    @Test fun an_empty_address_and_a_failed_one_keep_old() = runBlocking {
+        val id = addM3u("a", guideUrls = listOf("/empty", "/cut").map { server.url(it).toString() })
+        insertOld(id)
+        reply(guide(), "/empty")
+        reply(guide(programme("a", 0.0, 1.0)).substringBefore("</tv>"), "/cut")
+
+        assertFalse(importer.refresh(id))
+
+        assertOldKept(id)
+        assertEquals(2, requests.size)
     }
 
     @Test fun impossible_and_repeated_programs_are_skipped() = runBlocking {
@@ -486,8 +635,8 @@ class GuideTest {
         val other = addXtream("a")
         val id = addXtream("a")
         db.openHelper.writableDatabase.execSQL(
-            "INSERT INTO StagedProgramme (playlistId, source, epgId, start, stop, title) " +
-                "SELECT id, 0, 'a', ${at(0.5)}, ${at(1.0)}, 'Leftover' FROM Playlist",
+            "INSERT INTO StagedProgramme (playlistId, source, epgId, start, endOnly, stop, title) " +
+                "SELECT id, 0, 'a', ${at(0.5)}, 0, ${at(1.0)}, 'Leftover' FROM Playlist",
         )
         reply(guide(programme("a", 0.0, 0.5)))
 
@@ -691,6 +840,27 @@ class GuideTest {
         assertFalse("secret" in error.stackTraceToString())
     }
 
+    /** [start], then [count] times the letter x, then [end]. */
+    private fun repeating(start: String, count: Long, end: String) = object : okio.Source {
+        private val first = Buffer().writeUtf8(start)
+        private val last = Buffer().writeUtf8(end)
+        private val letters = ByteArray(8_192) { 'x'.code.toByte() }
+        private var left = count
+
+        override fun read(sink: Buffer, byteCount: Long): Long {
+            if (!first.exhausted()) return first.read(sink, byteCount)
+            if (left == 0L) return last.read(sink, byteCount)
+            val size = minOf(byteCount, left, letters.size.toLong())
+            sink.write(letters, 0, size.toInt())
+            left -= size
+            return size
+        }
+
+        override fun timeout() = Timeout.NONE
+
+        override fun close() = Unit
+    }.buffer()
+
     /** Sends the first half, then holds the rest back until [release]. */
     private class Stalling(private val text: String) : MockResponseBody {
         val started = CountDownLatch(1)
@@ -722,6 +892,7 @@ class GuideTest {
 
     private companion object {
         const val NOW = 1_798_554_600_000
+        const val HUGE = 600_000_000L
         const val HOUR = 3_600_000.0
         const val START = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE tv SYSTEM \"xmltv.dtd\"><tv>\n"
         val xmltvTime: DateTimeFormatter =

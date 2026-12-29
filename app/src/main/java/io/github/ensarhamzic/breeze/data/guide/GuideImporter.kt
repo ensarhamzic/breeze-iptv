@@ -34,7 +34,7 @@ private val keptAfter = 48.hours.inWholeMilliseconds
 
 /**
  * Loads the TV guide of a playlist: the programs of its channels, from three hours ago until two
- * days ahead. The old guide stays until a new one has arrived in full.
+ * days ahead. The old guide stays until a new one has arrived in full and has something for them.
  */
 class GuideImporter(
     private val db: BreezeDb,
@@ -108,23 +108,23 @@ class GuideImporter(
             val addresses = StreamUrls(playlists.source(playlist)).guides(playlist.guideUrl)
             if (addresses.isEmpty()) return false
             missing = staging.guideIds(id).toHashSet()
-            var complete = 0
-            addresses.forEachIndexed { source, address ->
-                if (load(source, address)) complete++
-            }
-            if (complete == 0) return false
-            db.withTransaction {
+            addresses.forEachIndexed { source, address -> load(source, address) }
+            return db.withTransaction {
                 catalog.checkSource(id, playlist.secret)
-                staging.deleteProgrammes(id)
-                staging.publishProgrammes(id)
+                // Servers also send complete guides that are empty or out of date.
+                val usable = staging.hasProgrammes(id)
+                if (usable) {
+                    staging.deleteProgrammes(id)
+                    staging.publishProgrammes(id)
+                    if (catalog.setGuideUpdated(id, playlist.secret, clock()) == 0) throw SourceChangedException()
+                }
                 staging.clearProgrammes(id)
-                if (catalog.setGuideUpdated(id, playlist.secret, clock()) == 0) throw SourceChangedException()
+                usable
             }
-            return true
         }
 
-        /** Returns whether the guide at [address] arrived in full. If not, nothing of it stays. */
-        private suspend fun load(source: Int, address: String): Boolean {
+        /** Stages the usable programs of the guide at [address], or nothing if it does not arrive in full. */
+        private suspend fun load(source: Int, address: String) {
             try {
                 http.load(
                     loadingRequest(address),
@@ -134,10 +134,9 @@ class GuideImporter(
                 ) { body -> stage(source, body) }
             } catch (e: LoadException) {
                 staging.clearProgrammes(id, source)
-                return false
+                return
             }
             missing -= staging.stagedGuideIds(id, source).toSet()
-            return true
         }
 
         private suspend fun stage(source: Int, body: BufferedSource) {
@@ -146,10 +145,9 @@ class GuideImporter(
                 var batch = ArrayList<StagedProgramme>(BATCH)
                 for (entry in parseXmltv(body)) {
                     currentCoroutineContext().ensureActive()
-                    if (entry.channel !in missing || entry.stop != null && entry.stop <= entry.start) continue
+                    if (entry.channel !in missing || isImpossible(entry)) continue
                     neighbors.add(entry)
-                    if (entry.start >= to || entry.stop != null && entry.stop <= from) continue
-                    batch += StagedProgramme(id, source, entry.channel, entry.start, entry.stop, entry.title)
+                    batch += row(source, entry) ?: continue
                     if (batch.size >= BATCH) {
                         batches.send(batch)
                         batch = ArrayList(BATCH)
@@ -164,6 +162,20 @@ class GuideImporter(
                 staging.deleteUnusedProgrammes(id, source, from)
             }
         }
+
+        private fun isImpossible(entry: GuideEntry) =
+            entry.title != null && entry.stop != null && entry.stop <= entry.start
+
+        /** Null if the program is outside of the kept time. */
+        private fun row(source: Int, entry: GuideEntry): StagedProgramme? = when {
+            entry.start >= to -> null
+            entry.title == null -> if (entry.start > from) endOnly(source, entry.channel, entry.start) else null
+            entry.stop != null && entry.stop <= from -> null
+            else -> StagedProgramme(id, source, entry.channel, entry.start, false, entry.stop, entry.title)
+        }
+
+        private fun endOnly(source: Int, channel: String, start: Long) =
+            StagedProgramme(id, source, channel, start, true, null, "")
 
         private suspend fun write(batch: List<StagedProgramme>) = db.withTransaction {
             catalog.checkSource(id, playlist.secret)
@@ -183,9 +195,8 @@ class GuideImporter(
                 if (entry.start >= to) after.merge(entry.channel, entry.start, ::minOf)
             }
 
-            /** They stop when they start, so they are removed with everything else that is not used. */
             fun rows(source: Int): List<StagedProgramme> = (before.entries + after.entries)
-                .map { (channel, start) -> StagedProgramme(id, source, channel, start, start, "") }
+                .map { (channel, start) -> endOnly(source, channel, start) }
         }
     }
 }
