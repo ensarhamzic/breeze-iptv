@@ -23,7 +23,7 @@
 ## Global Constraints
 
 - Paket `io.github.ensarhamzic.breeze`. `minSdk 26`, `targetSdk 36`, `compileSdk 37`.
-- Verzije: AGP 9.5.3, Gradle 9.9.4, Kotlin 2.5.0, KSP 2.3.16, Compose BOM 2026.12.00, Room 2.8.5, Paging 3.5.3, WorkManager 2.12.0, DataStore 1.3.0, Navigation 2.10.2, Lifecycle 2.11.1, Activity 1.13.1, OkHttp 5.5.1, Moshi 1.15.2, Coil 3.7.0, Coroutines 1.11.0, Serialization 1.13.0, Robolectric 4.18.1, JUnit 4.13.2.
+- Verzije: AGP 9.5.3, Gradle 9.9.4, Kotlin 2.5.0, KSP 2.3.16, Compose BOM 2026.09.00, Room 2.8.5, Paging 3.5.3, WorkManager 2.12.0, DataStore 1.3.0, Navigation 2.10.2, Lifecycle 2.11.1, Activity 1.13.1, OkHttp 5.5.1, Moshi 1.15.2, Coil 3.7.0, Coroutines 1.11.0, Serialization 1.13.0, Robolectric 4.18.1, JUnit 4.13.2.
 - **Media3 je tačno 1.9.0**, jer `org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1` traži tu verziju. Podižu se samo zajedno.
 - Zavisnosti moraju biti kompatibilne sa GPL-3.0. Bez reklama, analitike i Google Play Services.
 - Pravi nalog, server i lista nikad ne idu u kod, testove, commit, log ili poruku greške. U testovima je server `http://example.test:8080`, ime `demo`, lozinka `secret`.
