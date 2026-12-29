@@ -17,13 +17,13 @@
 | A. Foundation | 1, 2 | an empty app runs and search is measured on 100k items |
 | B. Data | 3 to 8 | playlists and guide load, without screens |
 | C. Watching | 9 to 12 | **first usable version**: live TV |
-| D. The rest | 13 to 15 | movies, series, search, settings, tablet |
+| D. The rest | 13 to 15 | movies, series, search, catch-up, settings, tablet |
 | E. Release | 16 | measured on a real list, README and APK |
 
 ## Global Constraints
 
 - Package `io.github.ensarhamzic.breeze`. `minSdk 26`, `targetSdk 36`, `compileSdk 37`.
-- Versions: AGP 9.5.3, Gradle 9.9.4, Kotlin 2.5.0, KSP 2.3.16, Compose BOM 2026.09.00, Room 2.8.5, Paging 3.5.3, WorkManager 2.12.0, DataStore 1.3.0, Navigation 2.10.2, Lifecycle 2.11.1, Activity 1.13.1, OkHttp 5.5.1, Moshi 1.15.2, Coil 3.7.0, Coroutines 1.11.0, Serialization 1.13.0, Robolectric 4.18.1, JUnit 4.13.2.
+- Versions: AGP 9.5.3, Gradle 9.9.4, Kotlin 2.5.0, KSP 2.3.16, Compose BOM 2026.09.00, Room 2.8.5, Paging 3.5.3, WorkManager 2.12.0, DataStore 1.3.0, Navigation 2.10.2, Lifecycle 2.11.1, Activity 1.13.1, OkHttp 5.5.1, Moshi 1.15.2, Coil 3.6.3 (3.7.0 needs `compileSdk` 37.1), Coroutines 1.11.0, Serialization 1.13.0, Robolectric 4.18.1, JUnit 4.13.2.
 - **Media3 is exactly 1.9.0**, because `org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1` needs that version. They are only raised together.
 - Dependencies must be compatible with GPL-3.0. No ads, analytics or Google Play Services.
 - A real login, server or list never goes into code, tests, commits, logs or error messages. Tests use the server `http://example.test:8080`, username `demo`, password `secret`.
@@ -447,8 +447,14 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, then
 @Test fun ten_good_seconds_reset_attempts()
 @Test fun movie_retries_from_same_position()
 @Test fun leaving_app_stops_live_and_pauses_movie()   // except in picture in picture
+@Test fun endless_buffering_reopens_live()     // 8 s without progress → stop, then a fresh open
+@Test fun frozen_picture_reopens_live()        // sound continues, no new video frames for 8 s
+@Test fun paused_or_audio_only_is_not_a_stall()
+@Test fun ended_live_stream_reconnects()
+@Test fun network_return_retries_at_once()     // also from Failed
+@Test fun stalled_movie_keeps_position()       // 20 s limit
 ```
-- [ ] **2.** One `ExoPlayer` in the whole app, with OkHttp as the source. Changing channels waits 300 ms after the last tap. `DefaultRenderersFactory` with `EXTENSION_RENDERER_MODE_ON`, so the Jellyfin decoder works only when the phone has none of its own. Audio focus is on, and unplugging headphones pauses.
+- [ ] **2.** One `ExoPlayer` in the whole app, with OkHttp as the source. Changing channels waits 300 ms after the last tap. `DefaultRenderersFactory` with `EXTENSION_RENDERER_MODE_ON`, so the Jellyfin decoder works only when the phone has none of its own. Audio focus is on, and unplugging headphones pauses. A stall is watched for, because some servers go silent without an error: no playback progress or no new video frames for 8 s (a movie 20 s, the first opening 15 s) reopens the stream with the same delays and attempts as an error.
 - [ ] **3.** Run: `--tests '*PlayerControllerTest'`. Expected: PASS.
 - [ ] **4.** On the device, play a short free clip with E-AC-3 audio made with `ffmpeg`. Expected: the sound is heard.
 - [ ] **5.** Commit: `Add playback engine`
@@ -515,6 +521,19 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, then
 - [ ] **2.** Build the screen from the mockup. It waits 80 ms after a letter, and the keyboard opens by itself. No results: "Nothing found for “{query}”."
 - [ ] **3.** Run the tests. Expected: PASS.
 - [ ] **4.** Commit: `Add search screen`
+
+### Task 14A: catch-up
+
+Asked for by the owner. Built after they have tried live TV.
+
+**Files:** Create: `playback/CatchUp.kt`, `ui/live/ProgramSheet.kt`. Modify: `XtreamClient.kt`, `M3uParser.kt`, `Entities.kt`, `GuideImporter.kt`, `ChannelRow.kt`, the player screen. Test: `playback/CatchUpTest.kt`, `data/guide/GuideTest.kt`
+
+- [ ] **1.** Write the failing tests: links for Xtream and for every M3U type, the server's time zone, the guide window per channel, no login in stored links.
+- [ ] **2.** Read which channels have an archive and for how many days: `tv_archive` and `tv_archive_duration` for Xtream; `catchup`, `catchup-days` and `catchup-source` for M3U.
+- [ ] **3.** Keep past programs only for those channels, for as many days as the archive has. Measure the guide import and the database size again.
+- [ ] **4.** A clock marks a channel with an archive. Its programs are listed by day; a tap plays a past one, and the current one offers "Watch from start". It seeks like a movie and has "Back to live".
+- [ ] **5.** Run the tests. Expected: PASS.
+- [ ] **6.** Commit: `Add catch-up`
 
 ### Task 15: settings and tablet
 

@@ -29,6 +29,7 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
 - **Recently watched:** the last 10 channels, each removable on its own **[agreed]**
 - **Hiding categories**, and bringing them back **[agreed]**
 - Favorites and hidden categories survive a refresh **[proposed]**
+- **Catch-up:** on channels the provider records, play programs from past days, or the current one from its start **[agreed]**
 
 ### 3. Movies and series
 - Categories, posters, description, seasons and episodes **[proposed]**
@@ -48,7 +49,7 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
   - up or down on the left half: brightness
   - up or down on the right half: volume
 - Picture in picture, audio and subtitle choice, aspect ratio, touch lock **[proposed]**
-- Reconnects by itself when a stream drops **[proposed]**
+- Reconnects by itself when a stream drops, and also when the picture freezes without an error, so nobody has to change channels and come back **[agreed]**
 - Built-in decoder for AC-3, E-AC-3 and DTS audio, so a movie isn't left silent **[after check]**
 - Never two streams at once, because many subscriptions allow one connection **[proposed]**
 
@@ -68,7 +69,7 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
 - No ads, accounts or tracking **[proposed]**
 
 ## Later, not in the first version
-Chromecast, recording, full TV guide, catch-up, several channels at once, M3U files from the phone, exporting settings, parental PIN, other languages.
+Chromecast, recording, full TV guide, several channels at once, M3U files from the phone, exporting settings, parental PIN, other languages.
 
 ## Not doing
 Android TV and remotes **[agreed]**, bundled lists or channels, accounts and a cloud server.
