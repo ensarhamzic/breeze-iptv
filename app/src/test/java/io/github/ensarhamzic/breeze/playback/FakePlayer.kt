@@ -163,3 +163,21 @@ class FakeSound : SoundFocus {
         taken?.invoke(FocusChange.LOST)
     }
 }
+
+class FakeHeadphones : Headphones {
+    private var unplugged: (() -> Unit)? = null
+    val isWatched get() = unplugged != null
+
+    override fun watch(unplugged: () -> Unit) {
+        check(!isWatched)
+        this.unplugged = unplugged
+    }
+
+    override fun stop() {
+        unplugged = null
+    }
+
+    fun unplug() {
+        unplugged?.invoke()
+    }
+}

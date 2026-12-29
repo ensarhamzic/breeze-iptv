@@ -29,6 +29,7 @@ import io.github.ensarhamzic.breeze.data.refresh.RefreshState
 import io.github.ensarhamzic.breeze.data.refresh.followSettings
 import io.github.ensarhamzic.breeze.data.refresh.isOnline
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
+import io.github.ensarhamzic.breeze.playback.AndroidHeadphones
 import io.github.ensarhamzic.breeze.playback.AndroidSoundFocus
 import io.github.ensarhamzic.breeze.playback.ExoStreamPlayer
 import io.github.ensarhamzic.breeze.playback.PlayerController
@@ -99,6 +100,7 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
         PlayerController(
             ExoStreamPlayer(appContext, http, "Breeze/$version"),
             AndroidSoundFocus(appContext),
+            AndroidHeadphones(appContext),
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             // Stands still in deep sleep, like the delays on the main thread.
             clock = SystemClock::uptimeMillis,

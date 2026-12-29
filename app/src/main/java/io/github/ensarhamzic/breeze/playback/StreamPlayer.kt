@@ -23,9 +23,6 @@ sealed interface StreamEvent {
 
     data object Ended : StreamEvent
 
-    /** The headphones were unplugged. */
-    data object PausedBySystem : StreamEvent
-
     data class Failed(val problem: Problem) : StreamEvent
 }
 

@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ensarhamzic.breeze.data.db.ItemType
+import io.github.ensarhamzic.breeze.playback.AndroidHeadphones
 import io.github.ensarhamzic.breeze.playback.AndroidSoundFocus
 import io.github.ensarhamzic.breeze.playback.ExoStreamPlayer
 import io.github.ensarhamzic.breeze.playback.FailReason
@@ -74,7 +75,7 @@ class PlaybackDeviceCheck {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
         player = ExoStreamPlayer(context, OkHttpClient(), "Breeze/check")
-        controller = PlayerController(player, AndroidSoundFocus(context), scope, SystemClock::uptimeMillis)
+        controller = PlayerController(player, AndroidSoundFocus(context), AndroidHeadphones(context), scope, SystemClock::uptimeMillis)
         onMain {
             val view = SurfaceView(activity)
             activity.addContentView(view, LayoutParams(LayoutParams.MATCH_PARENT, 600))
@@ -440,6 +441,33 @@ class PlaybackDeviceCheck {
         assertEquals(PlayState.Paused, state)
         controller.resume()
         report("sound taken for good: stays paused, plays ${waitFor("playing", 5_000) { state == Playing }} ms after resuming")
+    }
+
+    @Test fun a_tap_takes_the_sound_back() {
+        controller.play(live("tap"))
+        waitForPicture()
+        // The other app never gives it back.
+        otherApp(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) {
+            waitFor("a pause", 3_000) { state == PlayState.Paused }
+            watch(3_000)
+            controller.resume()
+            report("sound not given back: plays ${waitFor("playing", 5_000) { state == Playing }} ms after a tap")
+        }
+        assertEquals(1, streams("tap").size)
+    }
+
+    @Test fun a_paused_channel_lets_its_connection_go() {
+        controller.play(live("rest"))
+        waitForPicture()
+        controller.pause()
+        watch(8_000)
+        assertEquals("open", 1, onMain { player.exo.mediaItemCount })
+        watch(4_000)
+        assertEquals("closed", 0, onMain { player.exo.mediaItemCount })
+        assertEquals(PlayState.Paused, state)
+        controller.resume()
+        report("paused for 12 s: picture ${waitForPicture()} ms after resuming, streams ${streams("rest").size}")
+        assertEquals(2, streams("rest").size)
     }
 
     /** Needs someone at the computer, or a script, to call: adb emu gsm call, accept and cancel. */

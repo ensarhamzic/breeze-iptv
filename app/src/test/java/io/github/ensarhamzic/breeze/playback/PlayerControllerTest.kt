@@ -29,7 +29,8 @@ class PlayerControllerTest {
     private class Env(val scope: TestScope) {
         val player = FakePlayer { scope.currentTime }
         val sound = FakeSound()
-        val controller = PlayerController(player, sound, scope.backgroundScope) { scope.currentTime }
+        val headphones = FakeHeadphones()
+        val controller = PlayerController(player, sound, headphones, scope.backgroundScope) { scope.currentTime }
         val seen = mutableListOf<PlayState>()
         val state get() = controller.state.value
         val opened get() = player.opens.map { it.item.key }
@@ -410,25 +411,70 @@ class PlayerControllerTest {
         assertEquals(3, player.opens.size)
     }
 
-    @Test fun a_freeze_is_watched_for_again_after_moving_pictures() = test {
+    @Test fun a_channel_whose_picture_moved_is_reopened_for_as_long_as_it_freezes() = test {
         run { play(channel()) }
-        player.onOpen = { player.ready(); player.picture() }
         pass(20_000)
+        // It comes back with one picture each time.
         player.framesMove = false
-        pass(60_000)
-        assertEquals(3, player.opens.size)
-        assertEquals(Playing, state)
+        player.onOpen = { player.ready(); player.picture() }
+        pass(1_800_000)
+        val between = openedAt.drop(1).zipWithNext { a, b -> b - a }
+        assertTrue("one quick one after the first: $between", between.first() < 15_000)
+        assertTrue("then every 30 s: $between", between.drop(1).all { it in 29_000..33_000 })
+        assertTrue("$between", between.size > 50)
+        assertTrue(seen.none { it is Failed })
 
-        player.framesMove = true
+        player.onOpen = { player.framesMove = true; player.ready() }
+        pass(60_000)
+        assertEquals(Playing, state)
+        val before = player.opens.size
         pass(3_600_000)
-        assertEquals(3, player.opens.size)
+        assertEquals("a moving picture is left alone", before, player.opens.size)
+
+        // It moved for long enough, so the next freeze is quick again.
         player.framesMove = false
         pass(8_000)
         assertEquals(Opening(1), state)
-        player.framesMove = true
-        pass(1_000)
-        assertEquals(Playing, state)
-        assertEquals(4, player.opens.size)
+    }
+
+    @Test fun a_channel_whose_picture_moved_and_returns_with_none_is_frozen_too() = test {
+        run { play(channel()) }
+        pass(20_000)
+        player.framesMove = false
+        pass(120_000)
+        assertTrue("${player.opens.size}", player.opens.size >= 5)
+        assertTrue(seen.none { it is Failed })
+    }
+
+    @Test fun tapping_or_a_network_change_watches_a_still_picture_again() {
+        val again = listOf<PlayerController.() -> Unit>({ play(channel()) }, { networkReturned() })
+        for (act in again) test {
+            player.framesMove = false
+            player.onOpen = { player.ready(); player.picture() }
+            run { play(channel()) }
+            pass(600_000)
+            assertEquals(3, player.opens.size)
+            run(act)
+            pass(600_000)
+            assertEquals(Playing, state)
+            assertEquals("twice more", 5, player.opens.size)
+        }
+    }
+
+    @Test fun tapping_or_a_network_change_does_not_wait_for_the_30_seconds() {
+        val again = listOf<PlayerController.() -> Unit>({ play(channel()) }, { networkReturned() })
+        for (act in again) test {
+            run { play(channel()) }
+            pass(20_000)
+            player.framesMove = false
+            player.onOpen = { player.ready(); player.picture() }
+            while (player.opens.size < 3) pass(1_000)
+            pass(12_000)
+            assertEquals(3, player.opens.size)
+            run(act)
+            pass(3_000)
+            assertEquals(4, player.opens.size)
+        }
     }
 
     @Test fun another_channel_is_watched_from_the_start() = test {
@@ -490,12 +536,12 @@ class PlayerControllerTest {
         run { play(channel()) }
         pass(2_000)
         run { pause() }
-        pass(60_000)
+        pass(9_000)
         run { resume() }
         pass(5_000)
         sound.call()
         assertEquals(Paused, state)
-        pass(60_000)
+        pass(9_000)
         sound.callEnds()
         assertEquals(Playing, state)
         pass(5_000)
@@ -768,19 +814,222 @@ class PlayerControllerTest {
 
     // Calls and other apps
 
-    @Test fun goes_on_after_a_long_call() {
-        for (item in listOf(channel(), movie)) test {
-            run { play(item) }
+    @Test fun a_movie_goes_on_after_a_long_call() = test {
+        run { play(movie) }
+        pass(20_000)
+        sound.call()
+        assertEquals(Paused, state)
+        assertEquals("pause", player.log.last())
+        pass(1_200_000)
+        sound.callEnds()
+        assertEquals(Playing, state)
+        assertEquals("resume", player.log.last())
+        assertEquals(1, player.opens.size)
+    }
+
+    @Test fun a_live_channel_that_rests_for_ten_seconds_lets_its_connection_go() {
+        val rests = listOf<Pair<Env.() -> Unit, Env.() -> Unit>>(
+            Pair({ run { pause() } }, { run { resume() } }),
+            Pair({ sound.call() }, { sound.callEnds() }),
+            // Paused in the middle of a call: the time counts from the start of the call.
+            Pair({ sound.call(); pass(5_000); run { pause() } }, { sound.callEnds(); run { resume() } }),
+        )
+        for ((rest, goOn) in rests) {
+            test {
+                run { play(channel()) }
+                pass(20_000)
+                val from = scope.currentTime
+                rest()
+                pass(9_900 - (scope.currentTime - from))
+                assertTrue(player.isOpen)
+                assertEquals(Paused, state)
+                pass(100)
+                assertFalse(player.isOpen)
+                assertEquals(Paused, state)
+                pass(1_200_000)
+                assertEquals("nothing opens meanwhile", 1, player.opens.size)
+                goOn()
+                pass(300)
+                assertEquals(Playing, state)
+                assertEquals(2, player.opens.size)
+            }
+            test {
+                run { play(channel()) }
+                pass(20_000)
+                val from = scope.currentTime
+                rest()
+                pass(9_000 - (scope.currentTime - from))
+                goOn()
+                assertEquals(Playing, state)
+                pass(60_000)
+                assertEquals("it used its buffer", 1, player.opens.size)
+                assertTrue(player.isOpen)
+            }
+        }
+    }
+
+    @Test fun a_paused_movie_keeps_its_connection() = test {
+        run { play(movie) }
+        pass(20_000)
+        run { pause() }
+        pass(1_200_000)
+        run { resume() }
+        assertEquals(Playing, state)
+        assertEquals(1, player.opens.size)
+    }
+
+    // The sound is taken for a moment and never given back.
+
+    private val taps = mapOf<String, PlayerController.() -> Unit>(
+        "resume" to { resume() },
+        "same" to { play(channel()) },
+        "other" to { play(channel("2")) },
+        "retry" to { retry() },
+    )
+
+    @Test fun a_tap_asks_for_the_sound_again() {
+        for ((name, tap) in taps) for (restMs in listOf(5_000L, 60_000L)) test {
+            run { play(channel()) }
             pass(20_000)
             sound.call()
+            sound.answer = FocusAnswer.GRANTED
+            pass(restMs)
+            run { networkReturned() }
+            run { networkConfirmed() }
+            pass(1_000)
+            assertEquals("the network does not ask", 1, sound.requests)
             assertEquals(Paused, state)
-            assertEquals("pause", player.log.last())
-            pass(1_200_000)
-            assertEquals(1, player.opens.size)
-            sound.callEnds()
-            assertEquals(Playing, state)
-            assertEquals("resume", player.log.last())
+            run(tap)
+            pass(300)
+            assertEquals(name, Playing, state)
+            assertEquals(name, 2, sound.requests)
+            assertTrue(sound.isHeld)
         }
+    }
+
+    @Test fun a_tap_during_a_real_call_waits_for_its_end() {
+        for ((name, tap) in taps) for (restMs in listOf(5_000L, 60_000L)) test {
+            run { play(channel()) }
+            pass(20_000)
+            sound.call()
+            pass(restMs)
+            run(tap)
+            pass(60_000)
+            assertEquals(name, 2, sound.requests)
+            assertEquals(name, Paused, state)
+            assertEquals(name, 1, player.opens.size)
+            sound.callEnds()
+            pass(300)
+            assertEquals(name, Playing, state)
+        }
+    }
+
+    @Test fun a_tap_that_is_refused_is_a_pause_and_the_next_one_asks_again() {
+        for ((name, tap) in taps) for (restMs in listOf(5_000L, 60_000L)) test {
+            run { play(channel()) }
+            pass(20_000)
+            sound.call()
+            sound.answer = FocusAnswer.REFUSED
+            pass(restMs)
+            run(tap)
+            pass(60_000)
+            assertEquals(name, 2, sound.requests)
+            assertEquals(name, Paused, state)
+            assertFalse(name, player.isOpen)
+            sound.answer = FocusAnswer.GRANTED
+            run(tap)
+            pass(300)
+            assertEquals(name, 3, sound.requests)
+            assertEquals(name, Playing, state)
+        }
+    }
+
+    @Test fun a_tap_gives_all_the_attempts_again() {
+        val taps = listOf<Env.() -> Unit>(
+            { run { play(channel()) } },
+            { run { pause() }; run { resume() } },
+            { sound.call(); sound.callEnds() },
+        )
+        for (tap in taps) test {
+            // Only the sixth and last opening works, and then that one dies too.
+            player.onOpen = { if (player.opens.size == 6) player.ready() else player.fail(UNREACHABLE) }
+            run { play(channel()) }
+            while (state != Playing) pass(100)
+            assertEquals(6, player.opens.size)
+            player.positionMoves = false
+            tap()
+            player.onOpen = { player.positionMoves = true; player.ready() }
+            pass(20_000)
+            assertEquals(Playing, state)
+        }
+    }
+
+    // Headphones
+
+    @Test fun unplugging_headphones_pauses_whatever_was_going_on() {
+        val before = mapOf<String, Env.() -> Unit>(
+            "playing" to {},
+            "between two tries" to { player.fail(UNREACHABLE) },
+            "opening" to { player.onOpen = {}; player.fail(UNREACHABLE); pass(1_500) },
+            "a call" to { sound.call() },
+            "a drop during a call" to { sound.call(); player.fail(UNREACHABLE) },
+            "a call that covers the app" to { sound.call(); run { appLeft() } },
+        )
+        for ((name, happens) in before) test {
+            run { play(channel()) }
+            pass(20_000)
+            happens()
+            headphones.unplug()
+            assertEquals(name, Paused, state)
+            assertFalse(name, headphones.isWatched)
+            player.onOpen = { player.ready() }
+            sound.callEnds()
+            run { appReturned() }
+            run { networkReturned() }
+            pass(60_000)
+            assertEquals(name, Paused, state)
+            run { resume() }
+            pass(300)
+            assertEquals(name, Playing, state)
+            assertTrue(name, headphones.isWatched)
+        }
+    }
+
+    @Test fun after_unplugging_headphones_a_failed_channel_does_not_return_by_itself() = test {
+        player.onOpen = { player.fail(UNREACHABLE) }
+        run { play(channel()) }
+        pass(60_000)
+        assertEquals(Failed(UNREACHABLE), state)
+        headphones.unplug()
+        assertEquals("the error stays", Failed(UNREACHABLE), state)
+        player.onOpen = { player.ready() }
+        run { networkReturned() }
+        pass(60_000)
+        assertEquals(Failed(UNREACHABLE), state)
+        run { retry() }
+        pass(300)
+        assertEquals(Playing, state)
+    }
+
+    @Test fun headphones_are_watched_only_while_something_is_meant_to_play() = test {
+        assertFalse(headphones.isWatched)
+        run { play(movie) }
+        assertTrue(headphones.isWatched)
+        run { pause() }
+        assertFalse(headphones.isWatched)
+        run { resume() }
+        assertTrue(headphones.isWatched)
+        player.send(StreamEvent.Ended)
+        assertFalse(headphones.isWatched)
+        run { retry() }
+        pass(300)
+        assertTrue(headphones.isWatched)
+        player.fail(UNSUPPORTED, forGood = true)
+        assertFalse(headphones.isWatched)
+        run { play(channel()) }
+        assertTrue(headphones.isWatched)
+        run { stop() }
+        assertFalse(headphones.isWatched)
     }
 
     @Test fun a_stream_that_drops_during_a_call_opens_after_it() {
@@ -906,16 +1155,6 @@ class PlayerControllerTest {
     }
 
     // Pausing and position
-
-    @Test fun pausing_by_the_system_is_a_pause() = test {
-        run { play(channel()) }
-        player.send(StreamEvent.PausedBySystem)
-        assertEquals(Paused, state)
-        pass(60_000)
-        run { resume() }
-        assertEquals(Playing, state)
-        assertEquals("resume", player.log.last())
-    }
 
     @Test fun a_paused_movie_that_loses_its_connection_waits_for_the_person() = test {
         run { play(movie) }

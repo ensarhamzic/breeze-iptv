@@ -130,12 +130,11 @@ class ExoStreamPlayer(
         ExoPlayer.Builder(context, renderers)
             .setLooper(Looper.getMainLooper())
             .setLoadControl(loadControl)
-            // PlayerController asks for the sound itself, see SoundFocus.
+            // PlayerController asks for the sound and minds the headphones itself, see SoundFocus and Headphones.
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
                 false,
             )
-            .setHandleAudioBecomingNoisy(true)
             // Otherwise it reports to Android what is played.
             .setUsePlatformDiagnostics(false)
             // PlayerController watches for this, with its own limits.
@@ -307,12 +306,6 @@ class ExoStreamPlayer(
         override fun onPlayerError(error: PlaybackException) {
             val stream = opened ?: return
             send(StreamEvent.Failed(problemOf(error, stream.container, stream.calls.sawPlaylist)))
-        }
-
-        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
-                send(StreamEvent.PausedBySystem)
-            }
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {

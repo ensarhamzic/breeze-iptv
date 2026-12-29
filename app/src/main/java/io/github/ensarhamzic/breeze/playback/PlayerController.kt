@@ -29,11 +29,18 @@ private const val MOVIE_STALL_MS = 20_000L
 
 /** A shorter limit just after the network changed, when the old connection is most likely dead. */
 private const val CHANGED_NETWORK_STALL_MS = 2_000L
+
 /** Pictures further apart than this are not a moving picture. */
 private const val MOVING_GAP_MS = 3_000L
 
-/** How often in a row a stream is reopened only because its picture stands still. */
+/** How often in a row a stream is quickly reopened only because its picture stands still. */
 private const val PICTURE_REOPENS = 2
+
+/** After those, for a channel that is known to have a moving picture. */
+private const val PICTURE_REOPEN_GAP_MS = 30_000L
+
+/** A paused channel lets its connection go after this, because it may be the only one the server allows. */
+private const val LIVE_REST_MS = 10_000L
 private const val AWAY_CLOSE_MS = 60_000L
 
 /**
@@ -46,6 +53,7 @@ private const val AWAY_CLOSE_MS = 60_000L
 class PlayerController(
     private val player: StreamPlayer,
     private val sound: SoundFocus,
+    private val headphones: Headphones,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
 ) {
@@ -66,6 +74,10 @@ class PlayerController(
 
     // About the item.
     private var pictureReopens = 0
+    private var pictureReopenedAt = 0L
+
+    /** Its picture has moved for [GOOD_MS] in a row, so one that stands still is always a freeze. */
+    private var hasMoved = false
 
     /** This channel sends sound with a still picture, so the picture says nothing about a freeze. */
     private var pictureIgnored = false
@@ -73,8 +85,16 @@ class PlayerController(
     private var playedMs = 0L
     private var hasPlayed = false
 
-    /** Whether the person wants it to play. False while paused, also by the system. */
+    /**
+     * Whether it should play, now or by itself later, as after a call. False while paused. The headphones
+     * matter just as long, also when no stream is open.
+     */
     private var wanted = false
+        set(value) {
+            if (value == field) return
+            field = value
+            if (value) headphones.watch(::hold) else headphones.stop()
+        }
 
     // About the current series of attempts.
     private var failures = 0
@@ -113,6 +133,8 @@ class PlayerController(
     private var opening: Job? = null
     private var openingIsRetry = false
     private var checking: Job? = null
+
+    /** Closes the stream of a paused channel, or of a movie after the app was left. */
     private var closing: Job? = null
 
     private var onScreen = true
@@ -125,6 +147,8 @@ class PlayerController(
      */
     fun play(item: Playable, startMs: Long? = null) = onThread {
         if (item.isSameStream(_current.value)) {
+            watchPictureAgain()
+            failures = 0
             when (_state.value) {
                 is Failed -> restart(startMs ?: this.startMs)
                 Ended -> restart(startMs ?: 0)
@@ -136,8 +160,8 @@ class PlayerController(
             close()
             player.forget()
             _current.value = item
-            pictureReopens = 0
-            pictureIgnored = false
+            watchPictureAgain()
+            hasMoved = false
             playedMs = 0
             hasPlayed = false
             restart(startMs ?: 0, wait)
@@ -146,11 +170,10 @@ class PlayerController(
 
     /** For the button on the error, and to skip the wait before the next attempt. */
     fun retry() = onThread {
-        when (_state.value) {
-            is Failed -> newSeries()
-            Ended -> restart(0)
-            is Opening -> if (openingIsRetry) newSeries()
-            else -> Unit
+        if (_state.value is Opening) {
+            if (openingIsRetry) newSeries()
+        } else {
+            goOn()
         }
     }
 
@@ -212,6 +235,7 @@ class PlayerController(
     /** The network came back, or another one took over. */
     fun networkReturned() = onThread {
         if (_current.value == null || away || !wanted) return@onThread
+        watchPictureAgain()
         when {
             _state.value is Failed -> if (!failedForGood) newSeries()
             openingIsRetry -> newSeries()
@@ -246,6 +270,7 @@ class PlayerController(
         _progress.value = Progress(positionMs = startMs, playedMs = playedMs)
         // A movie that is asked for while nobody looks waits for them.
         wanted = !away || _current.value?.isLive == true
+        dropOldRequest()
         newSeries(waitMs)
     }
 
@@ -328,11 +353,11 @@ class PlayerController(
                     measure()
                     close()
                     releaseSound()
+                    wanted = false
                     _state.value = Ended
                 }
                 return
             }
-            StreamEvent.PausedBySystem -> hold()
             is StreamEvent.Failed -> {
                 failed(event.problem)
                 return
@@ -358,6 +383,7 @@ class PlayerController(
         when {
             problem.forGood -> {
                 failedForGood = true
+                wanted = false
                 fail(problem.reason)
             }
             !wanted || soundIs != Sound.HELD -> _state.value = Paused
@@ -379,10 +405,15 @@ class PlayerController(
     /** Only the picture stands still. Not an error, so it doesn't use up the attempts. */
     private fun pictureFroze() {
         if (pictureReopens == PICTURE_REOPENS) {
-            pictureIgnored = true
-            return
+            if (!hasMoved) {
+                pictureIgnored = true
+                return
+            }
+            if (clock() - pictureReopenedAt < PICTURE_REOPEN_GAP_MS) return
+        } else {
+            pictureReopens++
         }
-        pictureReopens++
+        pictureReopenedAt = clock()
         unsureMs = 0
         reconnecting = true
         trying = null
@@ -390,20 +421,41 @@ class PlayerController(
         openIn(retryDelayMs(pictureReopens) ?: 0, isRetry = true)
     }
 
+    private fun watchPictureAgain() {
+        pictureReopens = 0
+        pictureIgnored = false
+    }
+
     private fun finalReason(problem: Problem) =
         if (problem.reason == FailReason.UNREACHABLE && hasPlayed) FailReason.LOST else problem.reason
 
     private fun hold() {
-        if (_current.value == null || _state.value is Failed || _state.value == Ended) return
+        // What failed doesn't return by itself after this either.
         wanted = false
-        if (isOpen) {
-            measure()
-            player.setPlaying(false)
-        } else {
-            close()
-        }
+        if (_current.value == null || _state.value is Failed || _state.value == Ended) return
+        rest()
         releaseSound()
         _state.value = Paused
+    }
+
+    /** Stops playing. The stream stays open, but that of a channel only for a while. */
+    private fun rest() {
+        if (!isOpen) {
+            close()
+            return
+        }
+        measure()
+        player.setPlaying(false)
+        if (_current.value?.isLive == true && closing?.isActive != true) closeLater(LIVE_REST_MS)
+    }
+
+    private fun closeLater(ms: Long) {
+        closing?.cancel()
+        closing = scope.launch {
+            delay(ms)
+            keepPosition()
+            close()
+        }
     }
 
     /** False if something else has the sound, or if it is refused, which is like a pause. */
@@ -423,6 +475,14 @@ class PlayerController(
         soundIs = Sound.NONE
     }
 
+    /**
+     * For when the person acts. Another app that took the sound for a moment may never say that it is
+     * done, but a new request can be granted.
+     */
+    private fun dropOldRequest() {
+        if (soundIs == Sound.WAITING) releaseSound()
+    }
+
     private fun onSound(change: FocusChange) {
         when (change) {
             FocusChange.GAINED -> {
@@ -431,12 +491,7 @@ class PlayerController(
             }
             FocusChange.LOST_FOR_NOW -> {
                 soundIs = Sound.WAITING
-                if (isOpen) {
-                    measure()
-                    player.setPlaying(false)
-                } else {
-                    close()
-                }
+                rest()
                 _state.value = Paused
             }
             FocusChange.LOST -> hold()
@@ -448,6 +503,9 @@ class PlayerController(
         when {
             !isOpen -> newSeries()
             askForSound() -> {
+                closing?.cancel()
+                // The stream may have died meanwhile, and then all the attempts are needed.
+                failures = 0
                 player.setPlaying(true)
                 restartLimits()
                 showState()
@@ -456,16 +514,17 @@ class PlayerController(
         }
     }
 
+    /** The person wants it to play. */
     private fun goOn() {
-        when {
-            _current.value == null || away -> Unit
-            _state.value is Failed -> newSeries()
-            _state.value == Ended -> restart(0)
-            _state.value != Paused -> Unit
-            else -> {
+        if (_current.value == null || away) return
+        when (_state.value) {
+            Ended -> restart(0)
+            is Failed, Paused -> {
                 wanted = true
+                dropOldRequest()
                 carryOn()
             }
+            else -> Unit
         }
     }
 
@@ -484,11 +543,7 @@ class PlayerController(
             } else {
                 // The screen of a call covers the app. That is not a pause by the person.
                 if (soundIs == Sound.WAITING) releaseSound() else hold()
-                closing = scope.launch {
-                    delay(AWAY_CLOSE_MS)
-                    keepPosition()
-                    close()
-                }
+                closeLater(AWAY_CLOSE_MS)
             }
         } else {
             closing?.cancel()
@@ -549,23 +604,23 @@ class PlayerController(
     }
 
     /**
-     * Whether there is a new picture, or none to expect: there is no video or surface, none ever came,
-     * or this is a movie, where a still picture is nothing special.
+     * Whether there is a new picture, or none to expect: there is no video or surface, none came and the
+     * channel isn't known for moving ones, or this is a movie, where a still picture is nothing special.
      */
     private fun watchPicture(snapshot: Snapshot, now: Long): Boolean {
         val isNew = snapshot.frames != lastFrames
         lastFrames = snapshot.frames
         if (snapshot.frames > 0) framesSeen = true
         val expected = _current.value?.isLive == true && ready && wanted && soundIs == Sound.HELD &&
-            snapshot.drawsVideo && framesSeen
+            snapshot.drawsVideo && (framesSeen || hasMoved)
         if (!expected) movingSince = now
         if (!expected || isNew) {
             if (now - frameAt >= MOVING_GAP_MS) movingSince = now
             frameAt = now
         }
         if (now - movingSince >= GOOD_MS && frameAt == now) {
-            pictureReopens = 0
-            pictureIgnored = false
+            hasMoved = true
+            watchPictureAgain()
         }
         return !expected || isNew || pictureIgnored
     }
