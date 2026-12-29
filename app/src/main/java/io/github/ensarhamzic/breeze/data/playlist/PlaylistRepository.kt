@@ -87,14 +87,43 @@ class PlaylistRepository(
     /** Throws [SecretLostException] if the saved login can no longer be read. */
     suspend fun source(id: Long): Source = secret(id).source
 
+    /** The source in a row that was read earlier. Throws like the other [source]. */
+    suspend fun source(playlist: Playlist): Source = secret(playlist).source
+
+    /**
+     * Stores what the server now says about the account of [playlist]. Returns the secret that is
+     * stored from then on, or null if the playlist is gone or has a new source since it was read;
+     * then nothing changes.
+     */
+    suspend fun updateAccount(playlist: Playlist, account: Account): ByteArray? {
+        val old = secret(playlist)
+        val secret = if (old.liveExt == account.liveExt) {
+            playlist.secret
+        } else {
+            seal(Secret(old.source, account.liveExt))
+        }
+        val updated = dao.updateAccount(
+            playlist.id, playlist.secret, secret, account.expiresAt, account.maxConnections,
+        )
+        return secret.takeIf { updated > 0 }
+    }
+
     /** The links of a playlist. Throws like [source]. */
     suspend fun streamUrls(id: Long): StreamUrls =
         secret(id).let { StreamUrls(it.source, it.liveExt ?: "ts") }
 
     private suspend fun secret(id: Long): Secret {
-        val playlist = requireNotNull(dao.playlist(id)) { "No playlist $id" }
+        return secret(requireNotNull(dao.playlist(id)) { "No playlist $id" })
+    }
+
+    private suspend fun secret(playlist: Playlist): Secret {
         val text = withContext(Dispatchers.IO) { box.open(playlist.secret) }
         return readSecret(playlist.kind, text)
+    }
+
+    private suspend fun seal(secret: Secret): ByteArray {
+        val text = writeSecret(secret)
+        return withContext(Dispatchers.IO) { box.seal(text) }
     }
 
     private fun normalized(source: Source): Source = when (source) {
@@ -113,23 +142,21 @@ class PlaylistRepository(
     }
 
     /** A playlist that has not been refreshed yet. */
-    private suspend fun row(id: Long, name: String, source: Source, account: Account?): Playlist {
-        val text = writeSecret(Secret(source, account?.liveExt))
-        return Playlist(
+    private suspend fun row(id: Long, name: String, source: Source, account: Account?): Playlist =
+        Playlist(
             id = id,
             name = name,
             kind = when (source) {
                 is Source.Xtream -> PlaylistKind.XTREAM
                 is Source.M3u -> PlaylistKind.M3U
             },
-            secret = withContext(Dispatchers.IO) { box.seal(text) },
+            secret = seal(Secret(source, account?.liveExt)),
             expiresAt = account?.expiresAt,
             maxConnections = account?.maxConnections,
             updatedAt = null,
             guideUpdatedAt = null,
             lastError = null,
         )
-    }
 }
 
 /** What is sealed for a playlist. */

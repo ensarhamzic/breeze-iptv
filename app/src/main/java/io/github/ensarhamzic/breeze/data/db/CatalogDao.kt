@@ -30,6 +30,33 @@ interface CatalogDao {
     @Query("SELECT * FROM Playlist WHERE id = :id")
     suspend fun playlist(id: Long): Playlist?
 
+    // A refresh passes the secret it works with, so it cannot write about a source that has since
+    // been replaced. The updates return 0 then, and also if the playlist is gone.
+
+    @Query("SELECT EXISTS (SELECT 1 FROM Playlist WHERE id = :id AND secret = :secret)")
+    suspend fun hasSecret(id: Long, secret: ByteArray): Boolean
+
+    @Query(
+        "UPDATE Playlist SET secret = :newSecret, expiresAt = :expiresAt, maxConnections = :maxConnections " +
+            "WHERE id = :id AND secret = :secret",
+    )
+    suspend fun updateAccount(
+        id: Long,
+        secret: ByteArray,
+        newSecret: ByteArray,
+        expiresAt: Long?,
+        maxConnections: Int?,
+    ): Int
+
+    @Query(
+        "UPDATE Playlist SET updatedAt = :updatedAt, guideUrl = :guideUrl, lastError = NULL " +
+            "WHERE id = :id AND secret = :secret",
+    )
+    suspend fun setRefreshed(id: Long, secret: ByteArray, updatedAt: Long, guideUrl: String?): Int
+
+    @Query("UPDATE Playlist SET lastError = :lastError WHERE id = :id AND secret = :secret")
+    suspend fun setLastError(id: Long, secret: ByteArray, lastError: String?): Int
+
     /** Also removes the playlist's items, categories and episodes. */
     @Query("DELETE FROM Playlist WHERE id = :id")
     suspend fun deletePlaylist(id: Long)

@@ -40,7 +40,16 @@ data class XtreamEpisode(
     val ext: String?,
 )
 
-enum class LoadError { BAD_LOGIN, EXPIRED, UNREACHABLE, NOT_A_PLAYLIST, INTERRUPTED }
+enum class LoadError {
+    BAD_LOGIN,
+    EXPIRED,
+    UNREACHABLE,
+    NOT_A_PLAYLIST,
+    INTERRUPTED,
+
+    /** The list could not be saved on the device, most likely because it is full. */
+    STORAGE,
+}
 
 /** Has no cause and no detail, because those could quote the address and with it the login. */
 class LoadException(val error: LoadError) : IOException(error.name)

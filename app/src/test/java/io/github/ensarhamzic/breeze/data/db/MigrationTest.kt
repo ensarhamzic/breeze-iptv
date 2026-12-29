@@ -1,0 +1,65 @@
+package io.github.ensarhamzic.breeze.data.db
+
+import android.database.sqlite.SQLiteDatabase
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+/** Room itself compares the migrated tables with the current entities when it opens the database. */
+@RunWith(RobolectricTestRunner::class)
+class MigrationTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test fun from_1_keeps_playlists_and_lists() = runBlocking {
+        val file = File(folder.root, "test.db")
+        create(file, version = 1).use {
+            it.execSQL("INSERT INTO Playlist VALUES (5, 'Demo', 'M3U', x'0102', 1, 2, 3, 4, 'UNREACHABLE')")
+            it.execSQL("INSERT INTO Item VALUES (5, 'LIVE', 'k', 'One', 'one', NULL, '', 0, NULL, 'ts', NULL)")
+        }
+
+        val db = openBreezeDb(RuntimeEnvironment.getApplication(), file.path)
+        try {
+            val playlist = db.catalogDao().playlist(5)!!
+            assertArrayEquals(byteArrayOf(1, 2), playlist.secret)
+            assertEquals(
+                Playlist(5, "Demo", PlaylistKind.M3U, playlist.secret, 1, 2, 3, 4, "UNREACHABLE"),
+                playlist,
+            )
+            assertNull(playlist.guideUrl)
+            assertEquals(listOf("One"), db.catalogDao().search(5, ItemType.LIVE, "one").map { it.name })
+            db.stagingDao().clearAllItems()
+        } finally {
+            db.close()
+        }
+    }
+
+    /** The database as an app with that [version] left it, made from the exported schema. */
+    private fun create(file: File, version: Int): SQLiteDatabase {
+        val schema = File("schemas/${BreezeDb::class.java.name}/$version.json").readText()
+        val database = JSONObject(schema).getJSONObject("database")
+        val db = SQLiteDatabase.openOrCreateDatabase(file, null)
+        for (table in database.getJSONArray("entities").objects()) {
+            val name = table.getString("tableName")
+            db.execSQL(table.getString("createSql").replace("\${TABLE_NAME}", name))
+            for (index in table.optJSONArray("indices")?.objects().orEmpty()) {
+                db.execSQL(index.getString("createSql").replace("\${TABLE_NAME}", name))
+            }
+        }
+        val setup = database.getJSONArray("setupQueries")
+        for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
+        db.version = version
+        return db
+    }
+
+    private fun JSONArray.objects(): List<JSONObject> = List(length(), ::getJSONObject)
+}

@@ -147,7 +147,16 @@ class StreamUrls(private val source: Source, val liveExt: String = "ts") {
         is Source.M3u -> source.url.toHttpUrlOrNull()?.let(::loginsOf) ?: List(4) { "" }
     }
 
-    /** Every usual spelling of the login with its placeholder, longest first. */
+    private val loginBytes: List<ByteArray> = logins.map { it.toByteArray() }
+
+    /** How a written login can begin: as itself or, whatever the spelling, with one of these two. */
+    private val firstCharacters: String =
+        logins.filter { it.isNotEmpty() }.joinToString("") { it.take(1) } + "%+"
+
+    /**
+     * Every usual spelling of the login with its placeholder, longest first. Most logins look the
+     * same in all of them, and then only the first can ever match.
+     */
     private val hidden: List<Pair<String, String>> = logins.flatMapIndexed { login, value ->
         if (value.isEmpty()) {
             emptyList()
@@ -156,7 +165,7 @@ class StreamUrls(private val source: Source, val liveExt: String = "ts") {
                 spell(value) to "$MARK$login$SPELLED${number.toString(36)}$MARK"
             }
         }
-    }.filter { it.first.isNotEmpty() }.sortedByDescending { it.first.length }
+    }.filter { it.first.isNotEmpty() }.sortedByDescending { it.first.length }.distinctBy { it.first }
 
     /**
      * Replaces the login where it is a whole path segment, a whole query value, or the name or
@@ -256,13 +265,16 @@ class StreamUrls(private val source: Source, val liveExt: String = "ts") {
 
     /** The login written at [at] and followed by one of [ends] or by nothing. */
     private fun match(text: String, at: Int, plus: Boolean, ends: String): Match? {
+        // Settles nearly every link of a large list without comparing any spelling.
+        if (at >= text.length || text[at] !in firstCharacters) return null
+
         hidden.firstOrNull { (spelled, _) ->
             text.startsWith(spelled, at) &&
                 (at + spelled.length == text.length || text[at + spelled.length] in ends)
         }?.let { return Match(at + it.first.length, it.second) }
 
         return logins.indices.filter { logins[it].isNotEmpty() }.firstNotNullOfOrNull { login ->
-            recorded(text, at, logins[login].toByteArray(), plus, ends)?.let { (end, record) ->
+            recorded(text, at, loginBytes[login], plus, ends)?.let { (end, record) ->
                 Match(end, "$MARK$login$RECORDED$record$MARK")
             }
         }

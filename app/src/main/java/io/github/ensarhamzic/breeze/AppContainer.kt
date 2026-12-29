@@ -2,23 +2,30 @@ package io.github.ensarhamzic.breeze
 
 import android.content.Context
 import androidx.datastore.preferences.preferencesDataStoreFile
-import androidx.room.Room
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.settingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
+import io.github.ensarhamzic.breeze.data.db.openBreezeDb
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.playlist.KeystoreSecretBox
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
+import io.github.ensarhamzic.breeze.data.refresh.CatalogImporter
+import io.github.ensarhamzic.breeze.data.refresh.CatalogLabels
+import io.github.ensarhamzic.breeze.data.refresh.RefreshService
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 
 /** The one place where the parts of the app are created and connected. */
 class AppContainer(context: Context) {
     val appContext: Context = context.applicationContext
 
-    val db: BreezeDb by lazy {
-        Room.databaseBuilder(appContext, BreezeDb::class.java, "breeze.db").build()
-    }
+    /** For work that goes on when the screen that started it is gone. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val db: BreezeDb by lazy { openBreezeDb(appContext, "breeze.db") }
 
     /** Shared by everything that talks to a server. */
     val http: OkHttpClient by lazy { OkHttpClient() }
@@ -33,5 +40,13 @@ class AppContainer(context: Context) {
 
     val playlists: PlaylistRepository by lazy {
         PlaylistRepository(db.catalogDao(), KeystoreSecretBox(), settings, xtream, m3u)
+    }
+
+    val refresh: RefreshService by lazy {
+        val labels = CatalogLabels(
+            other = appContext.getString(R.string.category_other),
+            untitled = appContext.getString(R.string.untitled),
+        )
+        RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels), scope)
     }
 }

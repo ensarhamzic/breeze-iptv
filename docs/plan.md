@@ -372,6 +372,7 @@ fun isStale(updatedAt: Long?, every: RefreshEvery, now: Long): Boolean
 | `UNREACHABLE` | The server isn't responding. Check the address and your connection. |
 | `NOT_A_PLAYLIST` | This link isn't a playlist. |
 | `INTERRUPTED` | The connection dropped before the list finished loading. |
+| `STORAGE` | There isn't enough space on this device to save the list. |
 
 - [ ] **2.** Build the screen from the mockup. Without a playlist the app opens this screen. For `http`, the text below the field is "This server isn't encrypted, so your login travels unprotected."
 - [ ] **3.** Bottom menu: Live, Movies, Series, Search. From 840 dp wide it becomes a menu on the left. Until Tasks 13 and 14, Movies, Series and Search show "Not ready yet."

@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">Breeze IPTV</string>
+    <string name="category_other">Other</string>
+    <string name="untitled">Untitled</string>
+    <string name="error_storage">There isn\'t enough space on this device to save the list.</string>
 </resources>
