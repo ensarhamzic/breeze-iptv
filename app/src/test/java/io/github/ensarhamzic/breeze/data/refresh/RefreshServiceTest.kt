@@ -532,6 +532,40 @@ class RefreshServiceTest {
         assertOldKept(10, MOVIE)
     }
 
+    @Test fun accepting_an_m3u_that_no_longer_changes_asks_only_once_more() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 100, LIVE)
+        oldItems(id, 10, MOVIE)
+        reply("/list", channels(49) + movies(10))
+        service.refresh(id)
+        reply("/list", channels(49))
+        // Both of the types that would shrink are in the counts.
+        assertEquals(MuchSmaller(110, 49), service.refresh(id, acceptSmaller = true))
+
+        assertEquals(Idle, service.refresh(id, acceptSmaller = true))
+
+        assertEquals(49, names(id, LIVE).size)
+        assertEquals(0, names(id, MOVIE).size)
+    }
+
+    @Test fun an_accepted_count_is_forgotten_once_the_type_is_replaced() = runBlocking {
+        val id = addXtream()
+        oldItems(id, 100, LIVE)
+        reply("get_live_streams", json(49))
+        assertEquals(MuchSmaller(100, 49), service.refresh(id))
+        reply("get_vod_streams", "", 500)
+        assertEquals(Failed(LoadError.UNREACHABLE), service.refresh(id, acceptSmaller = true))
+        assertEquals(49, names(id, LIVE).size)
+        reply("get_live_streams", json(100))
+        assertEquals(Failed(LoadError.UNREACHABLE), service.refresh(id))
+        reply("get_live_streams", json(49))
+        reply("get_vod_streams", "[]")
+
+        assertEquals(MuchSmaller(100, 49), service.refresh(id, acceptSmaller = true))
+
+        assertEquals(100, names(id, LIVE).size)
+    }
+
     @Test fun accepting_what_was_never_shown_asks() = runBlocking {
         val id = addM3u()
         oldItems(id, 100)

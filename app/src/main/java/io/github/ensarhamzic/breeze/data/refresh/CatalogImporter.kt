@@ -37,7 +37,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.encodeUtf8
 
-/** The types of [source] whose new list was turned down as much smaller, with its count. */
+/** The new counts of the types of [source] that would have become much smaller, and were held back. */
 class TurnedDown(val source: Source, val counts: Map<ItemType, Int>)
 
 /** How a refresh ended. [turnedDown] says what is behind a [RefreshState.MuchSmaller]. */
@@ -74,6 +74,7 @@ class CatalogImporter(
      * Throws only on cancellation and an [Error]. [accepted] is what the person has seen turned down
      * and wants all the same. [onCount] gets the number of entries loaded so far. [onClosing] is
      * called before the source is checked for the last time: a change after that needs a new refresh.
+     * [onReplaced] gets each Xtream type that is in place, whether or not the rest follows.
      *
      * If the playlist gets a new source before that, the new one is loaded instead. If the playlist
      * is removed, nothing is left behind.
@@ -82,11 +83,12 @@ class CatalogImporter(
         playlistId: Long,
         accepted: TurnedDown?,
         onClosing: () -> Unit,
+        onReplaced: (ItemType) -> Unit,
         onCount: (Int) -> Unit,
     ): RefreshResult {
         while (true) {
             try {
-                return attempt(playlistId, accepted, onClosing, onCount)
+                return attempt(playlistId, accepted, onClosing, onReplaced, onCount)
             } catch (e: SourceChangedException) {
                 // Once more, with what is stored now.
             }
@@ -97,6 +99,7 @@ class CatalogImporter(
         playlistId: Long,
         accepted: TurnedDown?,
         onClosing: () -> Unit,
+        onReplaced: (ItemType) -> Unit,
         onCount: (Int) -> Unit,
     ): RefreshResult {
         var loading: Import? = null
@@ -104,7 +107,7 @@ class CatalogImporter(
             clearLeftovers()
             clear(playlistId)
             val playlist = catalog.playlist(playlistId) ?: return RefreshResult(RefreshState.Idle)
-            loading = Import(playlist, accepted, onClosing, Counter(onCount))
+            loading = Import(playlist, accepted, onClosing, onReplaced, Counter(onCount))
             return loading.run()
         } catch (e: Throwable) {
             withContext(NonCancellable) { clearIfPossible(playlistId) }
@@ -155,6 +158,7 @@ class CatalogImporter(
         private val playlist: Playlist,
         private val accepted: TurnedDown?,
         private val onClosing: () -> Unit,
+        private val onReplaced: (ItemType) -> Unit,
         private val counter: Counter,
     ) {
         private val id = playlist.id
@@ -188,7 +192,8 @@ class CatalogImporter(
             // Channels first: they are ready to watch while the rest is still loading.
             for (type in listOf(ItemType.LIVE, ItemType.MOVIE, ItemType.SERIES)) {
                 loadXtream(source, type, urls)
-                replace(source, listOf(type))?.let(turnedDown::add)
+                val smaller = replace(source, listOf(type))
+                if (smaller == null) onReplaced(type) else turnedDown += smaller
             }
             val smaller = if (turnedDown.isEmpty()) null else turnedDown.reduce(Smaller::plus)
             clearIfPossible(id)
@@ -406,14 +411,16 @@ class CatalogImporter(
                 val after = types.associateWith { staging.stagedCount(id, it) }
                 // Accepting the list of an earlier source says nothing about this one.
                 val shown = accepted?.takeIf { it.source == source }?.counts.orEmpty()
-                val turnedDown = after.filter { (type, count) ->
-                    // An accepted type is held against what the person saw, which an empty list
-                    // passes only if they saw an empty one.
-                    isMuchSmaller(before.getValue(type), count) &&
-                        (type !in shown || isMuchSmaller(shown.getValue(type), count))
+                val smaller = after.filter { (type, count) -> isMuchSmaller(before.getValue(type), count) }
+                // An accepted type is held against what the person saw, which an empty list passes
+                // only if they saw an empty one.
+                val turnedDown = smaller.any { (type, count) ->
+                    type !in shown || isMuchSmaller(shown.getValue(type), count)
                 }
-                if (turnedDown.isNotEmpty()) {
-                    return@withTransaction Smaller(before.values.sum(), after.values.sum(), turnedDown)
+                if (turnedDown) {
+                    // The accepted ones too: they are held back as well, and accepting these counts
+                    // has to be enough the next time.
+                    return@withTransaction Smaller(before.values.sum(), after.values.sum(), smaller)
                 }
                 for (type in types) {
                     staging.deleteItems(id, type)
@@ -455,7 +462,7 @@ class CatalogImporter(
 
 private fun isMuchSmaller(before: Int, after: Int) = after * 2 < before
 
-/** The counts of lists that were held back together, and of the types that are the reason. */
+/** The counts of what was held back together, and the new ones of the types that would shrink. */
 private class Smaller(val before: Int, val after: Int, val turnedDown: Map<ItemType, Int>) {
     operator fun plus(other: Smaller) =
         Smaller(before + other.before, after + other.after, turnedDown + other.turnedDown)

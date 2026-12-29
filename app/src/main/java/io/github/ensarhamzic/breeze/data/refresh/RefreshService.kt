@@ -1,5 +1,6 @@
 package io.github.ensarhamzic.breeze.data.refresh
 
+import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -82,9 +83,13 @@ class RefreshService(private val importer: CatalogImporter, private val scope: C
         // For when the import breaks down and there is no result.
         var end: RefreshState = RefreshState.Failed(LoadError.INTERRUPTED)
         try {
-            val result = importer.refresh(playlistId, run.accepted, onClosing = { close(run) }) {
-                state.value = RefreshState.Loading(it)
-            }
+            val result = importer.refresh(
+                playlistId,
+                run.accepted,
+                onClosing = { close(run) },
+                onReplaced = { forgetCount(playlistId, it) },
+                onCount = { state.value = RefreshState.Loading(it) },
+            )
             end = result.state
             remember(playlistId, result)
             return end
@@ -105,6 +110,16 @@ class RefreshService(private val importer: CatalogImporter, private val scope: C
         when {
             result.turnedDown != null -> turnedDown[playlistId] = result.turnedDown
             result.state == RefreshState.Idle -> turnedDown.remove(playlistId)
+        }
+    }
+
+    /** Its count was about a list that has now been replaced, so it allows nothing any more. */
+    private fun forgetCount(playlistId: Long, type: ItemType) = synchronized(lock) {
+        val old = turnedDown[playlistId] ?: return@synchronized
+        val left = old.counts - type
+        when {
+            left.isEmpty() -> turnedDown.remove(playlistId)
+            left.size < old.counts.size -> turnedDown[playlistId] = TurnedDown(old.source, left)
         }
     }
 
