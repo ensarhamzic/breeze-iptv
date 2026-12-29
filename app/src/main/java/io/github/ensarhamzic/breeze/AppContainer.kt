@@ -1,10 +1,10 @@
 package io.github.ensarhamzic.breeze
 
 import android.content.Context
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import io.github.ensarhamzic.breeze.data.SettingsStore
+import io.github.ensarhamzic.breeze.data.settingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.playlist.KeystoreSecretBox
@@ -28,9 +28,7 @@ class AppContainer(context: Context) {
     val m3u: M3uClient by lazy { M3uClient(http) }
 
     val settings: SettingsStore by lazy {
-        SettingsStore(
-            PreferenceDataStoreFactory.create { appContext.preferencesDataStoreFile("settings") },
-        )
+        settingsStore { appContext.preferencesDataStoreFile("settings") }
     }
 
     val playlists: PlaylistRepository by lazy {

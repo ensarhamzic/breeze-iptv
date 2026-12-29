@@ -19,14 +19,19 @@ sealed interface Source {
     }
 }
 
-/** Stands for a part of the login: its number and the number of its spelling. */
+/**
+ * Starts and ends a placeholder for a part of the login: the number of the part, then how it was
+ * written. Twice in a row it stands for itself.
+ */
 private const val MARK = '\u0001'
-private val placeholder = Regex("$MARK([0-3])([0-9a-z])$MARK")
 private val percentEscape = Regex("%[0-9A-F]{2}")
+
+private val userNames = listOf("username", "user", "login")
+private val passwordNames = listOf("password", "pass", "pwd")
 
 private fun builder() = HttpUrl.Builder().scheme("http").host("h")
 
-/** The ways a name or password gets written in a link. */
+/** The ways a name or password usually gets written in a link. */
 private val plainSpellings: List<(String) -> String> = listOf(
     { it },
     { builder().addPathSegment(it).build().encodedPathSegments.last() },
@@ -46,57 +51,168 @@ private val spellings = plainSpellings + plainSpellings.map { spell ->
 }
 
 /**
+ * Any other spelling is recorded character by character: written as itself, as '+', or escaped,
+ * with a digit that says which of the two hex digits are in lower case.
+ */
+private const val SPELLED = 's'
+private const val RECORDED = 'r'
+private const val LITERAL = '.'
+private const val PLUS = '+'
+
+private class Match(val end: Int, val placeholder: String)
+
+/** The part of [login] written at [at], if it is there whole and followed by one of [ends]. */
+private fun recorded(text: String, at: Int, login: ByteArray, plus: Boolean, ends: String): Pair<Int, String>? {
+    val record = StringBuilder()
+    var i = at
+    var done = 0
+    while (done < login.size) {
+        if (i >= text.length) return null
+        val escaped = escapedByte(text, i)
+        if (escaped == login[done]) {
+            val high = if (text[i + 1].isLowerCase()) 1 else 0
+            val low = if (text[i + 2].isLowerCase()) 2 else 0
+            record.append(high + low)
+            i += 3
+            done++
+        } else if (plus && text[i] == '+' && login[done] == ' '.code.toByte()) {
+            record.append(PLUS)
+            i++
+            done++
+        } else {
+            val length = Character.charCount(text.codePointAt(i))
+            val bytes = text.substring(i, i + length).toByteArray()
+            if (done + bytes.size > login.size || bytes.indices.any { bytes[it] != login[done + it] }) {
+                return null
+            }
+            record.append(LITERAL)
+            i += length
+            done += bytes.size
+        }
+    }
+    return if (i == text.length || text[i] in ends) i to record.toString() else null
+}
+
+private fun escapedByte(text: String, at: Int): Byte? {
+    if (text[at] != '%' || at + 2 >= text.length) return null
+    val high = text[at + 1].digitToIntOrNull(16) ?: return null
+    val low = text[at + 2].digitToIntOrNull(16) ?: return null
+    return (high * 16 + low).toByte()
+}
+
+/** Writes [value] as [record] says. A login that has since changed is written as far as it fits. */
+private fun replay(record: String, value: String): String {
+    val bytes = value.toByteArray()
+    val result = StringBuilder()
+    var done = 0
+    for (step in record) {
+        if (done >= bytes.size) break
+        when (step) {
+            LITERAL -> {
+                val lead = bytes[done].toInt() and 0xff
+                val length = when {
+                    lead >= 0xf0 -> 4
+                    lead >= 0xe0 -> 3
+                    lead >= 0xc0 -> 2
+                    else -> 1
+                }.coerceAtMost(bytes.size - done)
+                result.append(String(bytes, done, length))
+                done += length
+            }
+            PLUS -> {
+                result.append(PLUS)
+                done++
+            }
+            else -> {
+                val hex = "%02X".format(bytes[done].toInt() and 0xff)
+                val case = step.digitToIntOrNull() ?: 0
+                result.append('%')
+                    .append(if (case and 1 != 0) hex[0].lowercaseChar() else hex[0])
+                    .append(if (case and 2 != 0) hex[1].lowercaseChar() else hex[1])
+                done++
+            }
+        }
+    }
+    return result.append(String(bytes, done, bytes.size - done)).toString()
+}
+
+/**
  * Builds the links of one playlist, and keeps its login out of the links that are stored.
  * [liveExt] is the extension of the live channels of an Xtream server.
  */
 class StreamUrls(private val source: Source, val liveExt: String = "ts") {
-    /** Always four, empty where there is none, because placeholders hold the position. */
+    /** Name, password, then both in front of the host. Always four: placeholders hold the position. */
     private val logins: List<String> = when (source) {
         is Source.Xtream -> listOf(source.login.username, source.login.password, "", "")
-        is Source.M3u -> source.url.toHttpUrlOrNull().let { url ->
-            listOf(
-                url?.queryParameter("username").orEmpty(),
-                url?.queryParameter("password").orEmpty(),
-                url?.username.orEmpty(),
-                url?.password.orEmpty(),
-            )
-        }
+        is Source.M3u -> source.url.toHttpUrlOrNull()?.let(::loginsOf) ?: List(4) { "" }
     }
 
-    /** Every spelling of the login with its placeholder, longest first. */
+    /** Every usual spelling of the login with its placeholder, longest first. */
     private val hidden: List<Pair<String, String>> = logins.flatMapIndexed { login, value ->
         if (value.isEmpty()) {
             emptyList()
         } else {
             spellings.mapIndexed { number, spell ->
-                spell(value) to "$MARK$login${number.toString(36)}$MARK"
+                spell(value) to "$MARK$login$SPELLED${number.toString(36)}$MARK"
             }
         }
     }.filter { it.first.isNotEmpty() }.sortedByDescending { it.first.length }
 
     /**
      * Replaces the login where it is a whole path segment, a whole query value, or the name or
-     * password in front of the host. [reveal] gives back exactly [url].
+     * password in front of the host, however it is percent-encoded. [reveal] gives back exactly
+     * [url].
      */
     fun hide(url: String): String {
-        if (hidden.isEmpty()) return url
         val scheme = url.indexOf("://")
         if (scheme < 0) return hideAfterHost(url)
         val start = scheme + 3
         val end = url.indexOfAny(charArrayOf('/', '?', '#'), start).let { if (it < 0) url.length else it }
-        var authority = url.substring(start, end)
+        val authority = url.substring(start, end)
         val at = authority.lastIndexOf('@')
-        if (at >= 0) {
-            val userInfo = authority.substring(0, at).split(':', limit = 2)
-                .joinToString(":") { part -> hidden.firstOrNull { it.first == part }?.second ?: part }
-            authority = userInfo + authority.substring(at)
+        val shown = if (at < 0) {
+            escape(authority)
+        } else {
+            authority.substring(0, at).split(':', limit = 2)
+                .joinToString(":") { part ->
+                    match(part, 0, plus = false, ends = "")?.placeholder ?: escape(part)
+                } + escape(authority.substring(at))
         }
-        return url.substring(0, start) + authority + hideAfterHost(url.substring(end))
+        return escape(url.substring(0, start)) + shown + hideAfterHost(url.substring(end))
     }
 
-    fun reveal(stored: String): String = placeholder.replace(stored) {
-        val (login, number) = it.destructured
-        spellings[number.toInt(36)](logins[login.toInt()])
+    /** Accepts any text; what is not a placeholder stays as it is. */
+    fun reveal(stored: String): String {
+        val result = StringBuilder()
+        var i = 0
+        while (i < stored.length) {
+            if (stored[i] != MARK) {
+                result.append(stored[i++])
+                continue
+            }
+            val close = stored.indexOf(MARK, i + 1)
+            val value = if (close > i + 1) written(stored.substring(i + 1, close)) else null
+            if (value != null) {
+                result.append(value)
+                i = close + 1
+            } else {
+                result.append(MARK)
+                i += if (close == i + 1) 2 else 1
+            }
+        }
+        return result.toString()
+    }
+
+    /** What the inside of a placeholder stands for, or null if it is not one. */
+    private fun written(placeholder: String): String? {
+        if (placeholder.length < 2) return null
+        val value = logins.getOrNull(placeholder[0].digitToIntOrNull() ?: return null) ?: return null
+        val how = placeholder.substring(2)
+        return when (placeholder[1]) {
+            SPELLED -> how.toIntOrNull(36)?.let(spellings::getOrNull)?.invoke(value)
+            RECORDED -> replay(how, value)
+            else -> null
+        }
     }
 
     fun xtream(type: ItemType, key: String, ext: String): String {
@@ -126,24 +242,33 @@ class StreamUrls(private val source: Source, val liveExt: String = "ts") {
             val inQuery = query in 0 until i
             val starts = i > 0 &&
                 if (inQuery) startsQueryValue(text, i) else text[i - 1] == '/'
-            val ends = if (inQuery) "&#|" else "/?#|"
-            val match = if (!starts) {
-                null
+            val match = if (starts) match(text, i, inQuery, if (inQuery) "&#|" else "/?#|") else null
+            if (match != null) {
+                result.append(match.placeholder)
+                i = match.end
             } else {
-                hidden.firstOrNull { (spelled, _) ->
-                    text.startsWith(spelled, i) &&
-                        (i + spelled.length == text.length || text[i + spelled.length] in ends)
-                }
-            }
-            if (match == null) {
+                if (text[i] == MARK) result.append(MARK)
                 result.append(text[i++])
-            } else {
-                result.append(match.second)
-                i += match.first.length
             }
         }
         return result.toString()
     }
+
+    /** The login written at [at] and followed by one of [ends] or by nothing. */
+    private fun match(text: String, at: Int, plus: Boolean, ends: String): Match? {
+        hidden.firstOrNull { (spelled, _) ->
+            text.startsWith(spelled, at) &&
+                (at + spelled.length == text.length || text[at + spelled.length] in ends)
+        }?.let { return Match(at + it.first.length, it.second) }
+
+        return logins.indices.filter { logins[it].isNotEmpty() }.firstNotNullOfOrNull { login ->
+            recorded(text, at, logins[login].toByteArray(), plus, ends)?.let { (end, record) ->
+                Match(end, "$MARK$login$RECORDED$record$MARK")
+            }
+        }
+    }
+
+    private fun escape(text: String) = text.replace("$MARK", "$MARK$MARK")
 
     /** Whether the '=' before [at] is the one between a name and its value. */
     private fun startsQueryValue(text: String, at: Int): Boolean {
@@ -154,4 +279,23 @@ class StreamUrls(private val source: Source, val liveExt: String = "ts") {
         }
         return i >= 0
     }
+}
+
+/** The login a list address carries, as [StreamUrls] keeps it. */
+private fun loginsOf(url: HttpUrl): List<String> {
+    fun parameter(names: List<String>): String? = names.firstNotNullOfOrNull { wanted ->
+        (0 until url.querySize)
+            .firstOrNull { url.queryParameterName(it).equals(wanted, ignoreCase = true) }
+            ?.let { url.queryParameterValue(it)?.takeUnless(String::isEmpty) }
+    }
+    // The form /playlist/<user>/<password>/...
+    val path = url.pathSegments
+    val playlist = path.indexOfFirst { it.equals("playlist", ignoreCase = true) }
+    val inPath = playlist >= 0 && playlist + 2 < path.size
+    return listOf(
+        parameter(userNames) ?: if (inPath) path[playlist + 1] else "",
+        parameter(passwordNames) ?: if (inPath) path[playlist + 2] else "",
+        url.username,
+        url.password,
+    )
 }

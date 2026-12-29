@@ -2,8 +2,10 @@ package io.github.ensarhamzic.breeze.data.playlist
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -41,6 +43,12 @@ class KeystoreSecretBox(private val alias: String = "breeze.secrets") : SecretBo
             cipher.init(Cipher.DECRYPT_MODE, key() ?: throw SecretLostException(), iv)
             String(cipher.doFinal(data, IV_BYTES, data.size - IV_BYTES))
         } catch (e: GeneralSecurityException) {
+            throw SecretLostException()
+        } catch (e: ProviderException) {
+            // How a broken keystore shows on some devices.
+            throw SecretLostException()
+        } catch (e: IOException) {
+            // The keystore could not be loaded.
             throw SecretLostException()
         }
     }

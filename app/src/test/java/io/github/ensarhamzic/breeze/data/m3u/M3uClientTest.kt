@@ -3,6 +3,7 @@ package io.github.ensarhamzic.breeze.data.m3u
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
 import io.github.ensarhamzic.breeze.data.xtream.LoadException
 import java.io.IOException
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
@@ -89,6 +90,44 @@ class M3uClientTest {
         assertEquals(listOf(M3uEntry.Header(null)), entries())
         reply("<html></html>")
         assertError(LoadError.NOT_A_PLAYLIST) { client.read(url) {} }
+    }
+
+    @Test fun sends_the_login_from_the_address() {
+        reply(FIRST)
+        reply(FIRST)
+        // "d\u00e9mo" and "p@ss word", as an address writes them.
+        val address = "http://d%C3%A9mo:p%40ss%20word@${server.hostName}:${server.port}/list.m3u"
+
+        runBlocking {
+            client.check(address)
+            client.read(address) {}
+        }
+
+        val expected = "Basic " + Base64.getEncoder().encodeToString("d\u00e9mo:p@ss word".toByteArray())
+        repeat(2) { assertEquals(expected, server.takeRequest().headers["Authorization"]) }
+    }
+
+    @Test fun no_login_sends_no_authorization() {
+        reply(FIRST)
+
+        runBlocking { client.check(url) }
+
+        assertNull(server.takeRequest().headers["Authorization"])
+    }
+
+    @Test fun the_login_does_not_follow_a_redirect_elsewhere() {
+        val other = MockWebServer().apply { start() }
+        other.use {
+            other.enqueue(MockResponse.Builder().body(FIRST).build())
+            server.enqueue(
+                MockResponse.Builder().code(302).addHeader("Location", other.url("/list.m3u")).build(),
+            )
+
+            runBlocking { client.check("http://demo:secret@${server.hostName}:${server.port}/list.m3u") }
+
+            assertTrue(server.takeRequest().headers["Authorization"] != null)
+            assertNull(other.takeRequest().headers["Authorization"])
+        }
     }
 
     @Test fun http_errors() {

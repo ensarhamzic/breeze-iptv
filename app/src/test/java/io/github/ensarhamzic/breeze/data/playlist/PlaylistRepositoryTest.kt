@@ -1,6 +1,8 @@
 package io.github.ensarhamzic.breeze.data.playlist
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
@@ -16,12 +18,16 @@ import io.github.ensarhamzic.breeze.data.xtream.LoadException
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
@@ -47,19 +53,18 @@ class PlaylistRepositoryTest {
     private val job = Job()
     private val box = FakeSecretBox()
     private lateinit var db: BreezeDb
+    private lateinit var preferences: DataStore<Preferences>
     private lateinit var settings: SettingsStore
     private lateinit var repository: PlaylistRepository
 
     @Before fun open() {
         server.start()
         db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), BreezeDb::class.java).build()
-        settings = SettingsStore(
-            PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) {
-                File(folder.root, "settings.preferences_pb")
-            },
-        )
-        val http = OkHttpClient()
-        repository = PlaylistRepository(db.catalogDao(), box, settings, XtreamClient(http), M3uClient(http))
+        preferences = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) {
+            File(folder.root, "settings.preferences_pb")
+        }
+        settings = SettingsStore(preferences)
+        repository = repositoryWith(settings)
     }
 
     @After fun close() {
@@ -144,6 +149,53 @@ class PlaylistRepositoryTest {
         assertEquals(PlaylistKind.M3U, rows().last().kind)
         assertNull(rows().last().expiresAt)
         assertEquals(m3u(), repository.source(id))
+    }
+
+    @Test fun a_failed_settings_write_does_not_fail_the_add() = runBlocking {
+        replyList()
+        val repository = repositoryWith(store { throw IOException("disk full") })
+
+        val id = repository.add("Home", m3u())
+
+        assertEquals(id, rows().single().id)
+        assertEquals(id, repository.active.first()?.id)
+    }
+
+    @Test fun cancelling_after_the_insert_still_selects() = runBlocking {
+        replyList()
+        replyList()
+        repository.add("First", m3u())
+        val writing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val slow = repositoryWith(
+            store {
+                writing.complete(Unit)
+                release.await()
+            },
+        )
+
+        val adding = launch(Dispatchers.Default) { slow.add("Second", m3u()) }
+        withTimeout(5_000) { writing.await() }
+        adding.cancel()
+        release.complete(Unit)
+        adding.join()
+
+        assertEquals(rows().last().id, settings.settings.first().activePlaylist)
+    }
+
+    /** The real settings, with [beforeWrite] run ahead of every write. */
+    private fun store(beforeWrite: suspend () -> Unit) = SettingsStore(
+        object : DataStore<Preferences> by preferences {
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+                beforeWrite()
+                return preferences.updateData(transform)
+            }
+        },
+    )
+
+    private fun repositoryWith(settings: SettingsStore): PlaylistRepository {
+        val http = OkHttpClient()
+        return PlaylistRepository(db.catalogDao(), box, settings, XtreamClient(http), M3uClient(http))
     }
 
     @Test fun failed_check_saves_nothing() = runBlocking {

@@ -1,7 +1,9 @@
 package io.github.ensarhamzic.breeze.data.playlist
 
 import io.github.ensarhamzic.breeze.data.db.ItemType
+import io.github.ensarhamzic.breeze.data.m3u.parseM3u
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -58,6 +60,68 @@ class StreamUrlsTest {
         }
     }
 
+    @Test fun hides_spellings_no_list_knows() {
+        for ((password, written) in listOf(
+            "se*cret" to "se%2Acret",
+            "a~b!" to "a~b%21",
+            "a/b+c" to "a%2Fb%2bc",
+            "\u0161 a" to "\u0161%20a",
+            "a b*" to "%61%20b%2a",
+        )) {
+            val urls = xtream(password = password)
+
+            assertHidden(urls, "http://example.test:8080/live/demo/$written/1.ts", written)
+            assertHidden(urls, "http://example.test:8080/get?password=$written&x=1", written)
+        }
+        assertHidden(xtream(password = "a b*"), "http://example.test:8080/get?password=a+b%2a", "a+b")
+        assertHidden(
+            m3u("http://demo:se*cret@example.test:8080/list.m3u"),
+            "http://demo:se%2Acret@example.test:8080/1.ts",
+            "se%2Acret",
+        )
+    }
+
+    @Test fun hides_a_password_with_a_raw_slash() {
+        assertHidden(xtream(password = "a/b"), "http://example.test:8080/live/demo/a/b/1.ts", "a/b")
+    }
+
+    @Test fun placeholder_text_in_a_link_stays_as_it_was() {
+        for (urls in listOf(xtream(), m3u("http://example.test:8080/list.m3u"))) {
+            for (url in listOf(
+                "http://example.test/\u000110\u0001/a",
+                "http://example.test/\u000199\u0001/a",
+                "http://example.test/\u00011s0\u0001?x=\u0001",
+                "http://\u0001@example.test/\u0001\u0001\u0001",
+            )) {
+                assertEquals(url, urls.reveal(urls.hide(url)))
+            }
+        }
+    }
+
+    @Test fun reveal_accepts_any_stored_text() {
+        val urls = xtream()
+
+        for (stored in listOf(
+            "\u0001", "\u000199\u0001", "\u00019\u0001", "\u00010\u0001", "\u00010sz\u0001",
+            "\u00010s\u0001", "\u00010e\u0001", "\u00010e999999999999\u0001", "\u00010e?\u0001",
+        )) {
+            urls.reveal(stored)
+        }
+    }
+
+    @Test fun finds_the_login_in_other_link_shapes() {
+        val url = "http://example.test:8080/live/demo/secret/1.ts"
+        for (source in listOf(
+            "http://example.test:8080/get.php?user=demo&pass=secret",
+            "http://example.test:8080/get.php?LOGIN=demo&Pwd=secret",
+            "http://example.test:8080/get.php?UserName=demo&PASSWORD=secret",
+            "http://example.test:8080/playlist/demo/secret/m3u_plus",
+            "http://example.test:8080/panel/playlist/demo/secret",
+        )) {
+            assertHidden(m3u(source), url, "demo", "secret")
+        }
+    }
+
     @Test fun replaces_only_whole_parts() {
         val urls = xtream()
 
@@ -98,6 +162,18 @@ class StreamUrlsTest {
 
         assertEquals(url, urls.hide(url))
         assertEquals(url, urls.reveal(url))
+    }
+
+    @Test fun parsed_entries_have_no_login_in_their_text() {
+        val link = "http://example.test:8080/live/demo/secret/1.ts"
+        val list = "#EXTM3U url-tvg=\"$link\"\n#EXTINF:-1 tvg-logo=\"$link\",One\n$link\n"
+
+        val entries = parseM3u(Buffer().writeUtf8(list)).toList()
+
+        assertEquals(2, entries.size)
+        for (entry in entries) {
+            for (part in listOf("demo", "secret", "example")) assertFalse(part in entry.toString())
+        }
     }
 
     @Test fun text_has_no_login() {

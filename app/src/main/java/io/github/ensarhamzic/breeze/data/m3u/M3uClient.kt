@@ -8,6 +8,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -55,8 +56,15 @@ class M3uClient(http: OkHttpClient, readTimeout: Duration = 60.seconds) {
         parse: suspend (BufferedSource) -> Unit,
     ) {
         val address = url.toHttpUrlOrNull() ?: throw LoadException(LoadError.UNREACHABLE)
+        val request = Request.Builder().url(address)
+        // OkHttp leaves the login in an address unused. It drops the header by itself when a
+        // redirect leads to another server.
+        if (address.username.isNotEmpty() || address.password.isNotEmpty()) {
+            val login = Credentials.basic(address.username, address.password, Charsets.UTF_8)
+            request.header("Authorization", login)
+        }
         http.load(
-            Request.Builder().url(address).build(),
+            request.build(),
             // Some servers answer a wrong password with 512.
             badLoginCodes = setOf(401, 403, 512),
             thrownByCaller = thrownByCaller,

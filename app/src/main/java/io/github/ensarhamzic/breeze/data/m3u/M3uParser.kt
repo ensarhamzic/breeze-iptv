@@ -5,7 +5,10 @@ import okio.BufferedSource
 import okio.ByteString.Companion.decodeHex
 
 sealed interface M3uEntry {
-    data class Header(val guideUrl: String?) : M3uEntry
+    data class Header(val guideUrl: String?) : M3uEntry {
+        /** Addresses in a list can hold the login. */
+        override fun toString() = "M3uEntry.Header(hidden)"
+    }
 
     data class Media(
         val type: ItemType,
@@ -15,7 +18,9 @@ sealed interface M3uEntry {
         val epgId: String?,
         val url: String,
         val series: SeriesPart?,
-    ) : M3uEntry
+    ) : M3uEntry {
+        override fun toString() = "M3uEntry.Media($type, hidden)"
+    }
 }
 
 data class SeriesPart(val title: String, val season: Int, val number: Int)

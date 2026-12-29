@@ -12,7 +12,9 @@ import io.github.ensarhamzic.breeze.data.xtream.LoadException
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import io.github.ensarhamzic.breeze.data.xtream.normalizeServer
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -41,9 +43,18 @@ class PlaylistRepository(
     suspend fun add(name: String, source: Source): Long {
         val checked = normalized(source)
         val account = check(checked)
-        val id = dao.insertPlaylist(row(0, name, checked, account))
-        select(id)
-        return id
+        val playlist = row(0, name, checked, account)
+        // Once inserted the add has happened: were it reported as failed or cancelled, trying again
+        // would make a second copy.
+        return withContext(NonCancellable) {
+            val id = dao.insertPlaylist(playlist)
+            try {
+                select(id)
+            } catch (e: IOException) {
+                // The settings could not be written; the playlist is saved all the same.
+            }
+            id
+        }
     }
 
     /**
