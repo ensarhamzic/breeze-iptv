@@ -334,7 +334,7 @@ class SettingsStore { val settings: Flow<Settings>; suspend fun update(change: (
 fun isStale(updatedAt: Long?, every: RefreshEvery, now: Long): Boolean
 ```
 
-- [ ] **1.** Write the failing tests:
+- [x] **1.** Write the failing tests:
 ```kotlin
 @Test fun stale_rules() {
     assertTrue(isStale(null, H24, now)); assertTrue(isStale(now - 25.hours, H24, now))
@@ -343,9 +343,9 @@ fun isStale(updatedAt: Long?, every: RefreshEvery, now: Long): Boolean
 @Test fun manual_cancels_background_work()
 @Test fun changing_interval_replaces_work()   // exactly one work item, "refresh"
 ```
-- [ ] **2.** One periodic job, only when online. The guide refreshes when it's older than 12 h, unless manual is chosen. The same check runs every time the app opens.
-- [ ] **3.** Run the tests. Expected: PASS.
-- [ ] **4.** Commit: `Schedule background refresh`
+- [x] **2.** One periodic job, only when online. The guide refreshes when it's older than 12 h, unless manual is chosen. The same check runs every time the app opens.
+- [x] **3.** Run the tests. Expected: PASS.
+- [x] **4.** Commit: `Schedule background refresh`
 
 ---
 
