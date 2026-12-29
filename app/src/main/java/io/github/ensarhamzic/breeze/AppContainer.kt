@@ -29,9 +29,10 @@ import io.github.ensarhamzic.breeze.data.refresh.RefreshState
 import io.github.ensarhamzic.breeze.data.refresh.followSettings
 import io.github.ensarhamzic.breeze.data.refresh.isOnline
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
+import io.github.ensarhamzic.breeze.playback.AndroidSoundFocus
 import io.github.ensarhamzic.breeze.playback.ExoStreamPlayer
-import io.github.ensarhamzic.breeze.playback.NetworkReturns
 import io.github.ensarhamzic.breeze.playback.PlayerController
+import io.github.ensarhamzic.breeze.playback.watchFor
 import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import kotlin.time.Duration.Companion.seconds
@@ -97,13 +98,13 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
         val version = appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
         PlayerController(
             ExoStreamPlayer(appContext, http, "Breeze/$version"),
+            AndroidSoundFocus(appContext),
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             // Stands still in deep sleep, like the delays on the main thread.
             clock = SystemClock::uptimeMillis,
         ).also { player ->
-            val manager = appContext.getSystemService(ConnectivityManager::class.java)
             // Never taken back: it lives as long as the app.
-            manager.registerDefaultNetworkCallback(NetworkReturns(manager.activeNetwork, player::networkReturned))
+            appContext.getSystemService(ConnectivityManager::class.java).watchFor(player)
         }
     }
 

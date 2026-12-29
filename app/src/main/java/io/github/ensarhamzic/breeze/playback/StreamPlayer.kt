@@ -23,11 +23,8 @@ sealed interface StreamEvent {
 
     data object Ended : StreamEvent
 
-    /** Another app took over the sound for good, or the headphones were unplugged. */
+    /** The headphones were unplugged. */
     data object PausedBySystem : StreamEvent
-
-    /** Playing waits by itself while another app needs the sound for a moment, as in a call. */
-    data class HeldBack(val held: Boolean) : StreamEvent
 
     data class Failed(val problem: Problem) : StreamEvent
 }
@@ -72,7 +69,7 @@ interface StreamPlayer {
 
     fun now(): Snapshot
 
-    /** Null turns that kind off. */
+    /** Null turns that kind off. Also works while the stream is being reopened. */
     fun choose(kind: TrackKind, id: String?)
 
     fun show(view: SurfaceView)

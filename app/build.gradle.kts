@@ -84,6 +84,7 @@ dependencies {
     testImplementation(libs.coroutines.test)
     testImplementation(libs.paging.testing)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.okhttp.tls)
     testImplementation(libs.work.testing)
 
     androidTestImplementation(libs.junit)

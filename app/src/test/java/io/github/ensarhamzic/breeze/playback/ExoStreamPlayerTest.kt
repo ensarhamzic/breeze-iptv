@@ -3,6 +3,8 @@ package io.github.ensarhamzic.breeze.playback
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -35,6 +37,33 @@ class ExoStreamPlayerTest {
     @Test fun languages_are_told_the_usual_way() {
         val given = listOf(null, "en", "en-us", "hbs-srp", "hbs-hrv", "zh-cmn", "x")
         assertEquals(listOf(null, "en", "en-us", "sr", "hr", "cmn", "x"), given.map(::usualLanguage))
+    }
+
+    private fun track(id: String, kind: TrackKind, language: String?) = Track(id, kind, language, null, false, true)
+
+    @Test fun a_chosen_track_is_found_again() {
+        val chosen = track("1:0", TrackKind.AUDIO, "sr")
+        val same = track("1:0", TrackKind.AUDIO, "sr")
+        val moved = track("2:0", TrackKind.AUDIO, "sr")
+        val english = track("1:0", TrackKind.AUDIO, "en")
+        val text = track("3:0", TrackKind.TEXT, "sr")
+        assertEquals(same, findAgain(chosen, listOf(moved, same)))
+        assertEquals(moved, findAgain(chosen, listOf(text, english, moved)))
+        assertEquals(null, findAgain(chosen, listOf(english, text)))
+    }
+
+    @Test fun parts_wait_when_they_would_not_fit() {
+        val limit = 128L * MB
+        assertTrue(mayLoadPart(allocated = 0, part = 0, bufferedMs = 0, limit))
+        assertTrue(mayLoadPart(allocated = 60L * MB, part = 31L * MB, bufferedMs = 20_000, limit))
+        assertFalse(mayLoadPart(allocated = 75L * MB, part = 75L * MB, bufferedMs = 10_000, limit))
+        // Otherwise it would run dry.
+        assertTrue(mayLoadPart(allocated = 75L * MB, part = 75L * MB, bufferedMs = 4_000, limit))
+    }
+
+    @Test fun the_part_limit_follows_the_memory_of_the_app() {
+        assertEquals(96L * MB, partLimit(192L * MB))
+        assertEquals(128L * MB, partLimit(512L * MB))
     }
 
     @Test fun the_buffer_stays_bounded() {

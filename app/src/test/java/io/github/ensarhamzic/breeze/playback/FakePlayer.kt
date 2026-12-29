@@ -37,7 +37,6 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
     private var open = 0
     private var isReady = false
     private var playing = false
-    private var held = false
     private var position = 0L
     private var played = 0L
     private var frames = 0L
@@ -46,7 +45,7 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
     private fun settle() {
         val passed = clock() - settledAt
         settledAt = clock()
-        if (!isReady || !playing || held) return
+        if (!isReady || !playing) return
         if (positionMoves) {
             position += passed
             played += passed
@@ -61,7 +60,6 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
         this.events = events
         this.playing = playing
         isReady = false
-        held = false
         position = startMs
         played = 0
         frames = 0
@@ -116,10 +114,10 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
         events?.invoke(StreamEvent.Buffering)
     }
 
-    fun hold(on: Boolean) {
+    /** One picture on its own. */
+    fun picture() {
         settle()
-        held = on
-        events?.invoke(StreamEvent.HeldBack(on))
+        frames++
     }
 
     fun send(event: StreamEvent) {
@@ -129,4 +127,39 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
 
     fun fail(reason: FailReason, forGood: Boolean = false, tryAs: Container? = null) =
         send(StreamEvent.Failed(Problem(reason, forGood, tryAs)))
+}
+
+/** The sound of the phone, which other apps and calls can take. */
+class FakeSound : SoundFocus {
+    var answer = FocusAnswer.GRANTED
+    var requests = 0
+        private set
+    val isHeld get() = changes != null
+    private var changes: ((FocusChange) -> Unit)? = null
+
+    override fun request(changes: (FocusChange) -> Unit): FocusAnswer {
+        requests++
+        if (answer != FocusAnswer.REFUSED) this.changes = changes
+        return answer
+    }
+
+    override fun release() {
+        changes = null
+    }
+
+    fun call() {
+        answer = FocusAnswer.LATER
+        changes?.invoke(FocusChange.LOST_FOR_NOW)
+    }
+
+    fun callEnds() {
+        answer = FocusAnswer.GRANTED
+        changes?.invoke(FocusChange.GAINED)
+    }
+
+    fun taken() {
+        val taken = changes
+        changes = null
+        taken?.invoke(FocusChange.LOST)
+    }
 }

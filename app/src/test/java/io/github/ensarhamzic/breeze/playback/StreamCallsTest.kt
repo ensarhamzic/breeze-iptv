@@ -8,6 +8,8 @@ import mockwebserver3.MockWebServer
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -63,6 +65,42 @@ class StreamCallsTest {
         StreamCalls(http, url).get(url).use { assertEquals("x", it.body.string()) }
         assertTrue(server.takeRequest().headers["Authorization"] != null)
         assertNull(other.takeRequest().headers["Authorization"])
+    }
+
+    private val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").addSubjectAlternativeName("127.0.0.1").build()
+    private val certificates = HandshakeCertificates.Builder().heldCertificate(certificate)
+        .addTrustedCertificate(certificate.certificate).build()
+
+    /** As in the app, but trusting the certificate of these tests. */
+    private val secure = OkHttpClient.Builder()
+        .sslSocketFactory(certificates.sslSocketFactory(), certificates.trustManager).build().forStreams()
+
+    private fun followed(from: MockWebServer, to: MockWebServer, toHost: String): String? {
+        from.enqueue(redirect(to.url("/2.ts").newBuilder().host(toHost).build().toString()))
+        to.enqueue(body("x"))
+        val url = from.url("/1.ts").newBuilder().host("localhost").username("demo").password("secret").build().toString()
+        StreamCalls(secure, url).get(url).use { assertEquals("x", it.body.string()) }
+        assertEquals(Credentials.basic("demo", "secret"), from.takeRequest().headers["Authorization"])
+        return to.takeRequest().headers["Authorization"]
+    }
+
+    private fun secureServer() = MockWebServer().apply {
+        useHttps(certificates.sslSocketFactory())
+        start()
+    }
+
+    @Test fun the_login_survives_a_change_between_http_and_https() {
+        secureServer().use { tls ->
+            assertEquals(Credentials.basic("demo", "secret"), followed(server, tls, "localhost"))
+            assertEquals(Credentials.basic("demo", "secret"), followed(tls, server, "localhost"))
+        }
+    }
+
+    @Test fun the_login_does_not_go_to_another_host_with_the_change() {
+        secureServer().use { tls ->
+            assertNull(followed(server, tls, "127.0.0.1"))
+            assertNull(followed(tls, server, "127.0.0.1"))
+        }
     }
 
     @Test fun parts_of_a_playlist_get_the_login_only_from_the_same_server() {

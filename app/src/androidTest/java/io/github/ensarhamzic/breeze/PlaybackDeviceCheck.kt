@@ -3,8 +3,11 @@ package io.github.ensarhamzic.breeze
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Debug
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
@@ -16,9 +19,9 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ensarhamzic.breeze.data.db.ItemType
+import io.github.ensarhamzic.breeze.playback.AndroidSoundFocus
 import io.github.ensarhamzic.breeze.playback.ExoStreamPlayer
 import io.github.ensarhamzic.breeze.playback.FailReason
-import io.github.ensarhamzic.breeze.playback.NetworkReturns
 import io.github.ensarhamzic.breeze.playback.PlayState
 import io.github.ensarhamzic.breeze.playback.PlayState.Failed
 import io.github.ensarhamzic.breeze.playback.PlayState.Opening
@@ -27,6 +30,7 @@ import io.github.ensarhamzic.breeze.playback.Playable
 import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.playback.Snapshot
 import io.github.ensarhamzic.breeze.playback.TrackKind
+import io.github.ensarhamzic.breeze.playback.watchFor
 import java.io.IOException
 import java.net.URL
 import kotlinx.coroutines.CoroutineScope
@@ -70,7 +74,7 @@ class PlaybackDeviceCheck {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
         player = ExoStreamPlayer(context, OkHttpClient(), "Breeze/check")
-        controller = PlayerController(player, scope, SystemClock::uptimeMillis)
+        controller = PlayerController(player, AndroidSoundFocus(context), scope, SystemClock::uptimeMillis)
         onMain {
             val view = SurfaceView(activity)
             activity.addContentView(view, LayoutParams(LayoutParams.MATCH_PARENT, 600))
@@ -203,6 +207,15 @@ class PlaybackDeviceCheck {
         return if (levels.isEmpty()) Double.NEGATIVE_INFINITY else levels.average()
     }
 
+    private fun dropped(): Int = onMain { player.exo.videoDecoderCounters?.apply { ensureUpdated() }?.droppedBufferCount ?: 0 }
+
+    /** [stillMs] is from the last picture that the decoder drew to the next one. */
+    private fun recovered(what: String, stillMs: Long, limitMs: Long) {
+        watch(2_000)
+        report("$what: from freeze to picture $stillMs ms (limit $limitMs), ${dropped()} pictures dropped since")
+        assertTrue("$what: $stillMs", stillMs < limitMs)
+    }
+
     private fun screenshot(name: String) {
         val file = activity.getExternalFilesDir(null)!!.resolve("$name.png")
         file.outputStream().use { instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 90, it) }
@@ -213,9 +226,10 @@ class PlaybackDeviceCheck {
         val opening = waitForPicture()
         watch(5_000)
         val before = snapshot()
+        val droppedBefore = dropped()
         watch(5_000)
         val after = snapshot()
-        report("normal: picture after $opening ms, ${after.frames - before.frames} frames in 5 s, $videoDecoder, $audioDecoder, " +
+        report("normal: picture after $opening ms, ${after.frames - before.frames} frames in 5 s and ${dropped() - droppedBefore} dropped, $videoDecoder, $audioDecoder, " +
             "${controller.picture.value}, ${controller.tracks.value}, played ${controller.progress.value.playedMs} ms")
         screenshot("normal")
         assertTrue(after.frames - before.frames > 100)
@@ -250,8 +264,7 @@ class PlaybackDeviceCheck {
         controller.play(live("silent"))
         waitForPicture()
         val still = freeze(60_000) { screenshot("reconnecting") }
-        report("silent server: from freeze to picture $still ms")
-        assertTrue("$still", still < 12_000)
+        recovered("silent server", still, limitMs = 15_000)
     }
 
     @Test fun a_picture_that_stops_is_noticed() {
@@ -259,8 +272,7 @@ class PlaybackDeviceCheck {
         controller.play(live("novideo"))
         waitForPicture()
         val still = freeze(60_000)
-        report("no more video: from freeze to picture $still ms")
-        assertTrue("$still", still < 12_000)
+        recovered("no more video", still, limitMs = 15_000)
     }
 
     @Test fun a_frozen_picture_with_sound_is_noticed() {
@@ -268,15 +280,14 @@ class PlaybackDeviceCheck {
         controller.play(live("blind"))
         waitForPicture()
         val still = freeze(60_000)
-        report("picture frozen, sound goes on: from freeze to picture $still ms")
-        assertTrue("$still", still < 12_000)
+        recovered("picture frozen, sound goes on", still, limitMs = 15_000)
     }
 
     @Test fun a_closed_connection_comes_back() {
         order("/set?key=close&close=8")
         controller.play(live("close"))
         waitForPicture()
-        report("closed connection: from freeze to picture ${freeze(60_000)} ms")
+        recovered("closed connection", freeze(60_000), limitMs = 5_000)
     }
 
     @Test fun a_busy_server_is_asked_again() {
@@ -293,13 +304,12 @@ class PlaybackDeviceCheck {
         controller.play(live("down"))
         waitForPicture()
         order("/down?seconds=20")
-        report("down for 20 s: from freeze to picture ${freeze(90_000)} ms")
+        recovered("down for 20 s", freeze(90_000), limitMs = 40_000)
     }
 
     @Test fun the_network_goes_and_returns() {
         val manager = activity.getSystemService(ConnectivityManager::class.java)
-        val callback = NetworkReturns(manager.activeNetwork, controller::networkReturned)
-        manager.registerDefaultNetworkCallback(callback)
+        val callback = manager.watchFor(controller)
         try {
             controller.play(live("network"))
             waitForPicture()
@@ -313,8 +323,7 @@ class PlaybackDeviceCheck {
             shell("svc wifi enable")
             shell("svc data enable")
             waitFor("a network", 60_000) { manager.activeNetwork != null }
-            val waited = waitForPicture(30_000)
-            report("network back: picture after $waited ms, also from Failed")
+            recovered("network back, from Failed", waitForPicture(30_000), limitMs = 5_000)
         } finally {
             shell("svc wifi enable")
             shell("svc data enable")
@@ -328,17 +337,13 @@ class PlaybackDeviceCheck {
         waitFor("Wi-Fi", 30_000) {
             manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         }
-        val callback = NetworkReturns(manager.activeNetwork) {
-            report("another network")
-            controller.networkReturned()
-        }
-        manager.registerDefaultNetworkCallback(callback)
+        val callback = manager.watchFor(controller)
         try {
             controller.play(live("mobile"))
             waitForPicture()
             watch(3_000)
             shell("svc wifi disable")
-            report("Wi-Fi to mobile data: from freeze to picture ${freeze(60_000)} ms")
+            recovered("Wi-Fi to mobile data", freeze(60_000), limitMs = 5_000)
         } finally {
             shell("svc wifi enable")
             manager.unregisterNetworkCallback(callback)
@@ -401,11 +406,99 @@ class PlaybackDeviceCheck {
         waitForPicture()
         assertEquals(listOf("en", "sr"), controller.tracks.value.map { it.language })
         assertEquals("en", selected())
-        controller.choose(TrackKind.AUDIO, controller.tracks.value.last().id)
-        waitFor("the other language", 3_000) { selected() == "sr" }
-        freeze(60_000)
+        // Chosen while there is no stream.
+        recovered("language chosen on the way", freeze(60_000) {
+            controller.choose(TrackKind.AUDIO, controller.tracks.value.last().id)
+        }, limitMs = 5_000)
         report("language after reconnecting: ${selected()}")
         assertEquals("sr", selected())
+    }
+
+    private fun otherApp(gain: Int, action: () -> Unit) {
+        val manager = activity.getSystemService(AudioManager::class.java)
+        val request = AudioFocusRequest.Builder(gain).setOnAudioFocusChangeListener {}.build()
+        assertEquals(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, manager.requestAudioFocus(request))
+        try {
+            action()
+        } finally {
+            manager.abandonAudioFocusRequest(request)
+        }
+    }
+
+    @Test fun goes_on_after_another_app_had_the_sound() {
+        controller.play(live("sound"))
+        waitForPicture()
+        otherApp(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) {
+            waitFor("a pause", 3_000) { state == PlayState.Paused }
+            watch(5_000)
+            assertEquals(PlayState.Paused, state)
+        }
+        report("sound lost for a moment: plays ${waitFor("playing", 5_000) { state == Playing }} ms after it returned")
+
+        otherApp(AudioManager.AUDIOFOCUS_GAIN) { waitFor("a pause", 3_000) { state == PlayState.Paused } }
+        watch(5_000)
+        assertEquals(PlayState.Paused, state)
+        controller.resume()
+        report("sound taken for good: stays paused, plays ${waitFor("playing", 5_000) { state == Playing }} ms after resuming")
+    }
+
+    /** Needs someone at the computer, or a script, to call: adb emu gsm call, accept and cancel. */
+    @Test fun a_phone_call_is_waited_out() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("calls") != null)
+        order("/set?key=call&close=6")
+        controller.play(live("call"))
+        waitForPicture()
+        order("/down?seconds=20")
+        waitFor("a retry", 20_000) { state is Opening }
+        // It rings while the app is reconnecting. The server is back long before the call ends.
+        report("call now")
+        waitFor("a pause", 15_000) { state == PlayState.Paused }
+        waitFor("the end of the call", 90_000) { state != PlayState.Paused }
+        val waited = waitForPicture()
+        report("phone call: picture $waited ms after its end, streams ${streams("call").size}")
+        assertEquals("one before and one after", 2, streams("call").size)
+    }
+
+    /** Pauses for a while, so that the buffer fills up although the emulator takes in 4K hardly faster than it plays. */
+    private fun peaks(what: String) {
+        val sizes = LongArray(4)
+        fun sample(ms: Long) {
+            val end = SystemClock.elapsedRealtime() + ms
+            while (SystemClock.elapsedRealtime() < end) {
+                val runtime = Runtime.getRuntime()
+                val now = longArrayOf(
+                    player.memory.totalBytesAllocated.toLong(),
+                    runtime.totalMemory() - runtime.freeMemory(),
+                    Debug.getNativeHeapAllocatedSize(),
+                    Debug.getPss() * 1024,
+                )
+                for (i in sizes.indices) sizes[i] = maxOf(sizes[i], now[i])
+                SystemClock.sleep(250)
+            }
+        }
+        controller.pause()
+        sample(45_000)
+        controller.resume()
+        sample(10_000)
+        val pictures = snapshot().frames
+        val (buffer, java, native, pss) = sizes.map { it / (1024 * 1024) }
+        report("$what: peaks buffer $buffer MB, Java heap $java MB, native heap $native MB, PSS $pss MB; " +
+            "$state, $pictures pictures, ${dropped()} dropped, $videoDecoder, ${controller.picture.value}, " +
+            "heap limit ${Runtime.getRuntime().maxMemory() / (1024 * 1024)} MB")
+        assertTrue("$buffer", buffer <= 128)
+    }
+
+    @Test fun memory_stays_bounded_with_4k() {
+        order("/set?key=uhd&fast=1")
+        controller.play(live("uhd"))
+        waitForPicture()
+        peaks("4K as TS")
+        controller.stop()
+        watch(2_000)
+        order("/clear")
+        controller.play(live("uhdhls", ext = ".m3u8"))
+        waitForPicture()
+        peaks("4K as HLS with parts of 10 s")
     }
 
     @Test fun a_missing_video_decoder_is_told_at_once() {

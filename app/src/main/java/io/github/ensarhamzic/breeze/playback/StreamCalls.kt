@@ -33,7 +33,7 @@ internal fun OkHttpClient.forStreams(): OkHttpClient = newBuilder()
  * All requests of one opening of a stream, so that they can be ended together. Media3 alone would wait
  * for a silent server before it closes the connection.
  *
- * The login in front of the host in [address] is sent only to that server.
+ * The login in front of the host in [address] is sent only to that server, over http or https.
  */
 internal class StreamCalls(http: OkHttpClient, address: String) : Call.Factory {
     private val server: HttpUrl? = address.toHttpUrlOrNull()
@@ -52,6 +52,9 @@ internal class StreamCalls(http: OkHttpClient, address: String) : Call.Factory {
 
     private val http = http.newBuilder()
         .addInterceptor(Interceptor(::answer))
+        // Sees every request of a chain of redirects, unlike the one above. OkHttp drops the login
+        // already when http changes to https.
+        .addNetworkInterceptor(Interceptor { chain -> chain.proceed(withLogin(chain.request())) })
         .eventListener(object : EventListener() {
             override fun callEnd(call: Call) = forget(call)
 
@@ -82,14 +85,16 @@ internal class StreamCalls(http: OkHttpClient, address: String) : Call.Factory {
         synchronized(calls) { calls -= call }
     }
 
+    private fun withLogin(request: Request): Request {
+        val url = request.url
+        // The port always changes together with the scheme.
+        val isSameServer = server != null && url.host == server.host &&
+            (url.port == server.port || url.scheme != server.scheme)
+        return if (login != null && isSameServer) request.newBuilder().header("Authorization", login).build() else request
+    }
+
     private fun answer(chain: Interceptor.Chain): Response {
-        val request = chain.request()
-        // OkHttp drops the header by itself when a redirect leads to another server.
-        val isSameServer = server != null && request.url.scheme == server.scheme &&
-            request.url.host == server.host && request.url.port == server.port
-        val response = chain.proceed(
-            if (login != null && isSameServer) request.newBuilder().header("Authorization", login).build() else request,
-        )
+        val response = chain.proceed(chain.request())
         if (response.isSuccessful && !sniffed) {
             sniffed = true
             val start = response.peekBody(SNIFFED).string()

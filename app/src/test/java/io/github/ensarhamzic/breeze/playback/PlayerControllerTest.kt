@@ -28,7 +28,8 @@ import org.junit.Test
 class PlayerControllerTest {
     private class Env(val scope: TestScope) {
         val player = FakePlayer { scope.currentTime }
-        val controller = PlayerController(player, scope.backgroundScope) { scope.currentTime }
+        val sound = FakeSound()
+        val controller = PlayerController(player, sound, scope.backgroundScope) { scope.currentTime }
         val seen = mutableListOf<PlayState>()
         val state get() = controller.state.value
         val opened get() = player.opens.map { it.item.key }
@@ -260,17 +261,94 @@ class PlayerControllerTest {
         assertEquals(Playing, state)
     }
 
-    @Test fun another_container_is_tried_once_and_is_not_an_attempt() = test {
-        player.onOpen = { player.fail(UNSUPPORTED, tryAs = Container.HLS) }
+    // Containers
+
+    private enum class Answer { PAGE, PLAYLIST, STREAM }
+
+    /** Fails or opens as the content would. [guess] is what the address looks like. */
+    private fun Env.serve(guess: Container, answers: (Int) -> Answer) {
+        player.onOpen = {
+            when (answers(player.opens.size)) {
+                Answer.PAGE ->
+                    player.fail(UNSUPPORTED, tryAs = Container.PROGRESSIVE.takeIf { _ -> (it.container ?: guess) == Container.HLS })
+                Answer.PLAYLIST ->
+                    if ((it.container ?: guess) == Container.HLS) player.ready() else player.fail(UNSUPPORTED, tryAs = Container.HLS)
+                Answer.STREAM ->
+                    if ((it.container ?: guess) == Container.PROGRESSIVE) player.ready() else player.fail(UNSUPPORTED, tryAs = Container.PROGRESSIVE)
+            }
+        }
+    }
+
+    @Test fun another_container_is_not_an_attempt_and_is_kept_once_it_works() = test {
+        serve(Container.PROGRESSIVE) { Answer.PLAYLIST }
         run { play(channel()) }
         assertEquals(Opening(0), state)
         pass(300)
-        assertEquals(listOf(null, Container.HLS), player.opens.map { it.container })
-        assertEquals(Opening(1), state)
-        player.onOpen = { player.ready() }
-        pass(1_000)
-        assertEquals(Container.HLS, player.opens.last().container)
         assertEquals(Playing, state)
+        pass(1_000)
+        player.fail(UNREACHABLE)
+        pass(1_000)
+        assertEquals(Playing, state)
+        assertEquals(listOf(null, Container.HLS, Container.HLS), player.opens.map { it.container })
+    }
+
+    @Test fun one_bad_first_answer_does_not_change_the_container() = test {
+        serve(Container.HLS) { if (it == 1) Answer.PAGE else Answer.PLAYLIST }
+        run { play(channel()) }
+        pass(300)
+        assertEquals(Opening(1), state)
+        pass(1_000)
+        assertEquals(Playing, state)
+        assertEquals(listOf(null, Container.PROGRESSIVE, null), player.opens.map { it.container })
+    }
+
+    @Test fun one_bad_answer_after_a_drop_does_not_change_the_container() {
+        for ((guess, good) in listOf(Container.HLS to Answer.PLAYLIST, Container.PROGRESSIVE to Answer.STREAM)) test {
+            val bad = if (guess == Container.HLS) Answer.PAGE else Answer.PLAYLIST
+            serve(guess) { if (it == 2) bad else good }
+            run { play(channel()) }
+            pass(20_000)
+            player.fail(UNREACHABLE)
+            // The second open is bad, and so is what is tried instead of it.
+            pass(10_000)
+            assertEquals(Playing, state)
+            assertEquals(listOf(null, null, other(guess), null), player.opens.map { it.container })
+        }
+    }
+
+    private fun other(container: Container) = Container.entries.single { it != container }
+
+    @Test fun a_container_that_worked_survives_a_bad_answer_too() = test {
+        serve(Container.PROGRESSIVE) { if (it == 3) Answer.PAGE else Answer.PLAYLIST }
+        run { play(channel()) }
+        pass(20_000)
+        player.fail(UNREACHABLE)
+        pass(10_000)
+        assertEquals(Playing, state)
+        assertEquals(Container.HLS, player.opens.last().container)
+    }
+
+    @Test fun an_address_that_is_always_wrong_fails_after_the_usual_attempts() {
+        for (guess in Container.entries) test {
+            player.onOpen = { player.fail(UNSUPPORTED, tryAs = other(it.container ?: guess)) }
+            run { play(channel()) }
+            pass(60_000)
+            assertEquals(Failed(UNSUPPORTED), state)
+            assertEquals("six attempts with one more try each", 12, player.opens.size)
+            pass(600_000)
+            assertEquals(12, player.opens.size)
+        }
+    }
+
+    @Test fun a_new_series_starts_from_the_address_again() = test {
+        serve(Container.PROGRESSIVE) { if (it <= 2) Answer.PLAYLIST else Answer.STREAM }
+        run { play(channel()) }
+        pass(1_000)
+        player.fail(UNREACHABLE)
+        run { retry() }
+        pass(300)
+        assertEquals(Playing, state)
+        assertNull(player.opens.last().container)
     }
 
     // Stalls
@@ -310,6 +388,95 @@ class PlayerControllerTest {
         assertEquals(Playing, state)
     }
 
+    @Test fun one_picture_and_then_only_sound_plays_on() = test {
+        player.framesMove = false
+        player.onOpen = { player.ready(); player.picture() }
+        run { play(channel()) }
+        pass(600_000)
+        assertEquals(Playing, state)
+        assertEquals("opened again twice, then left alone", 3, player.opens.size)
+        assertTrue(seen.none { it is Failed })
+    }
+
+    @Test fun a_picture_every_twelve_seconds_plays_on() = test {
+        player.framesMove = false
+        player.onOpen = { player.ready(); player.picture() }
+        run { play(channel()) }
+        repeat(50) {
+            pass(12_000)
+            if (player.isOpen) player.picture()
+        }
+        assertEquals(Playing, state)
+        assertEquals(3, player.opens.size)
+    }
+
+    @Test fun a_freeze_is_watched_for_again_after_moving_pictures() = test {
+        run { play(channel()) }
+        player.onOpen = { player.ready(); player.picture() }
+        pass(20_000)
+        player.framesMove = false
+        pass(60_000)
+        assertEquals(3, player.opens.size)
+        assertEquals(Playing, state)
+
+        player.framesMove = true
+        pass(3_600_000)
+        assertEquals(3, player.opens.size)
+        player.framesMove = false
+        pass(8_000)
+        assertEquals(Opening(1), state)
+        player.framesMove = true
+        pass(1_000)
+        assertEquals(Playing, state)
+        assertEquals(4, player.opens.size)
+    }
+
+    @Test fun another_channel_is_watched_from_the_start() = test {
+        player.framesMove = false
+        player.onOpen = { player.ready(); player.picture() }
+        run { play(channel("still")) }
+        pass(60_000)
+        run { play(channel("2")) }
+        pass(60_000)
+        assertEquals(3, opened.count { it == "2" })
+    }
+
+    @Test fun picture_freezes_do_not_use_up_the_attempts() = test {
+        run { play(channel()) }
+        repeat(4) {
+            player.fail(UNREACHABLE)
+            pass(15_000 - 6_000)
+        }
+        player.framesMove = false
+        player.onOpen = { player.ready(); player.picture() }
+        pass(600_000)
+        assertEquals(Playing, state)
+        assertTrue(seen.none { it is Failed })
+    }
+
+    @Test fun frozen_time_is_not_playing_time() = test {
+        run { play(channel()) }
+        pass(3_000)
+        player.framesMove = false
+        pass(8_000)
+        assertEquals(Opening(1), state)
+        assertEquals(3_000L, controller.progress.value.playedMs)
+        player.framesMove = true
+        pass(3_000)
+        assertEquals(5_000L, controller.progress.value.playedMs)
+    }
+
+    @Test fun frozen_time_does_not_reset_attempts() = test {
+        run { play(channel()) }
+        player.fail(UNREACHABLE)
+        pass(1_000)
+        pass(4_000)
+        player.framesMove = false
+        pass(7_000)
+        player.fail(UNREACHABLE)
+        assertEquals(Opening(2), state)
+    }
+
     @Test fun stalls_use_up_the_attempts() = test {
         run { play(channel()) }
         player.onOpen = { player.ready(); player.buffer() }
@@ -326,10 +493,10 @@ class PlayerControllerTest {
         pass(60_000)
         run { resume() }
         pass(5_000)
-        player.hold(true)
+        sound.call()
         assertEquals(Paused, state)
         pass(60_000)
-        player.hold(false)
+        sound.callEnds()
         assertEquals(Playing, state)
         pass(5_000)
         assertEquals(1, player.opens.size)
@@ -441,6 +608,30 @@ class PlayerControllerTest {
         assertEquals(failed + 1, player.opens.size)
         pass(60_000)
         assertEquals("a whole new series", failed + 6, player.opens.size)
+    }
+
+    @Test fun a_confirmed_network_helps_what_failed_but_not_what_is_opening() = test {
+        player.onOpen = { player.fail(UNREACHABLE) }
+        run { play(channel()) }
+        pass(3_500)
+        player.onOpen = {}
+        run { networkConfirmed() }
+        assertEquals(4, player.opens.size)
+        run { networkConfirmed() }
+        pass(1_000)
+        assertEquals("already opening", 4, player.opens.size)
+
+        player.onOpen = { player.fail(UNREACHABLE) }
+        player.fail(UNREACHABLE)
+        pass(60_000)
+        assertEquals(Failed(UNREACHABLE), state)
+        player.onOpen = { player.ready() }
+        run { networkConfirmed() }
+        assertEquals(Playing, state)
+        val opens = player.opens.size
+        run { networkConfirmed() }
+        pass(20_000)
+        assertEquals(opens, player.opens.size)
     }
 
     @Test fun network_return_reopens_a_stream_that_waits() = test {
@@ -575,6 +766,145 @@ class PlayerControllerTest {
         assertEquals(Playing, state)
     }
 
+    // Calls and other apps
+
+    @Test fun goes_on_after_a_long_call() {
+        for (item in listOf(channel(), movie)) test {
+            run { play(item) }
+            pass(20_000)
+            sound.call()
+            assertEquals(Paused, state)
+            assertEquals("pause", player.log.last())
+            pass(1_200_000)
+            assertEquals(1, player.opens.size)
+            sound.callEnds()
+            assertEquals(Playing, state)
+            assertEquals("resume", player.log.last())
+        }
+    }
+
+    @Test fun a_stream_that_drops_during_a_call_opens_after_it() {
+        for (item in listOf(channel(), movie)) test {
+            run { play(item) }
+            pass(20_000)
+            sound.call()
+            player.fail(UNREACHABLE)
+            assertEquals(Paused, state)
+            pass(1_200_000)
+            run { networkReturned() }
+            pass(1_000)
+            assertEquals("nothing opens during the call", 1, player.opens.size)
+            sound.callEnds()
+            pass(300)
+            assertEquals(Playing, state)
+            assertEquals(if (item.isLive) 0L else 20_000L, player.opens.last().startMs)
+        }
+    }
+
+    @Test fun a_call_during_a_retry_stops_it_until_the_end() = test {
+        run { play(channel()) }
+        pass(20_000)
+        player.fail(UNREACHABLE)
+        sound.call()
+        pass(60_000)
+        assertEquals(1, player.opens.size)
+        sound.callEnds()
+        pass(300)
+        assertEquals(Playing, state)
+    }
+
+    @Test fun pausing_before_or_during_a_call_stays_a_pause() {
+        test {
+            run { play(channel()) }
+            run { pause() }
+            sound.call()
+            sound.callEnds()
+            pass(60_000)
+            assertEquals(Paused, state)
+        }
+        test {
+            run { play(channel()) }
+            sound.call()
+            run { pause() }
+            sound.callEnds()
+            pass(60_000)
+            assertEquals(Paused, state)
+            assertFalse(sound.isHeld)
+        }
+    }
+
+    @Test fun after_another_app_took_over_the_person_resumes() = test {
+        run { play(channel()) }
+        sound.taken()
+        assertEquals(Paused, state)
+        pass(600_000)
+        assertEquals(Paused, state)
+        run { resume() }
+        assertEquals(Playing, state)
+        assertEquals(2, sound.requests)
+    }
+
+    @Test fun what_is_chosen_during_a_call_opens_after_it() = test {
+        sound.answer = FocusAnswer.LATER
+        run { play(channel()) }
+        pass(60_000)
+        assertEquals(Paused, state)
+        assertEquals(0, player.opens.size)
+        sound.callEnds()
+        pass(0)
+        assertEquals(Playing, state)
+    }
+
+    @Test fun a_refused_sound_is_a_pause() = test {
+        sound.answer = FocusAnswer.REFUSED
+        run { play(channel()) }
+        pass(60_000)
+        assertEquals(Paused, state)
+        assertEquals(0, player.opens.size)
+        sound.answer = FocusAnswer.GRANTED
+        run { resume() }
+        assertEquals(Playing, state)
+    }
+
+    @Test fun a_call_that_covers_the_app_is_not_a_pause() {
+        for (item in listOf(channel(), movie)) test {
+            run { play(item) }
+            pass(10_000)
+            sound.call()
+            run { appLeft() }
+            pass(600_000)
+            sound.callEnds()
+            pass(1_000)
+            assertEquals("not while nobody looks", 1, player.opens.size)
+            assertEquals(Paused, state)
+            run { appReturned() }
+            pass(300)
+            assertEquals(Playing, state)
+        }
+    }
+
+    @Test fun returning_during_a_call_waits_for_its_end() = test {
+        run { play(channel()) }
+        sound.call()
+        run { appLeft() }
+        run { appReturned() }
+        pass(10_000)
+        assertEquals(1, player.opens.size)
+        sound.callEnds()
+        pass(0)
+        assertEquals(Playing, state)
+    }
+
+    @Test fun the_sound_is_kept_while_reconnecting_and_let_go_when_done() = test {
+        run { play(channel()) }
+        player.fail(UNREACHABLE)
+        assertTrue(sound.isHeld)
+        pass(1_000)
+        assertEquals(1, sound.requests)
+        run { stop() }
+        assertFalse(sound.isHeld)
+    }
+
     // Pausing and position
 
     @Test fun pausing_by_the_system_is_a_pause() = test {
@@ -641,6 +971,20 @@ class PlayerControllerTest {
         run { seekTo(70_000) }
         pass(1_000)
         assertEquals(70_000L, player.opens.last().startMs)
+    }
+
+    @Test fun tapping_a_failed_movie_goes_on_from_its_place() = test {
+        run { play(movie) }
+        pass(30_000)
+        player.onOpen = { player.fail(UNREACHABLE) }
+        player.fail(UNREACHABLE)
+        pass(60_000)
+        assertEquals(Failed(LOST), state)
+        run { play(movie) }
+        assertEquals(30_000L, player.opens.last().startMs)
+        pass(60_000)
+        run { play(movie, startMs = 0) }
+        assertEquals(0L, player.opens.last().startMs)
     }
 
     @Test fun tracks_can_be_chosen() = test {

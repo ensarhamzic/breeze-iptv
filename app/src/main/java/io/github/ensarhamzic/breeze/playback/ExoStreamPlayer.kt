@@ -23,9 +23,14 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -47,12 +52,46 @@ private const val START_MS = 1_000
 private const val START_AGAIN_MS = 2_500
 private const val MIN_BUFFER_BYTES = 24 * 1024 * 1024
 private const val MAX_BUFFER_BYTES = 64 * 1024 * 1024
+private const val MAX_BYTES_WITH_PART = 128L * 1024 * 1024
+private const val ALWAYS_LOAD_MS = 5_000L
 private const val RESUMES = 3
 private const val RESUME_DELAY_MS = 1_000L
 
 /** The media buffer: at most 64 MB, about 12 s of 4K, and less where an app gets little memory. */
 internal fun bufferBytes(maxHeap: Long): Int =
     (maxHeap / 4).coerceIn(MIN_BUFFER_BYTES.toLong(), MAX_BUFFER_BYTES.toLong()).toInt()
+
+/**
+ * All of the buffer, with the part of a playlist that is still loading. Such a part can't be stopped
+ * halfway, so without this limit the buffer could grow by any size of a part.
+ */
+internal fun partLimit(maxHeap: Long): Long = (maxHeap / 2).coerceAtMost(MAX_BYTES_WITH_PART)
+
+/** Whether another part as large as [part] may be asked for. When little is left to play, always. */
+internal fun mayLoadPart(allocated: Long, part: Long, bufferedMs: Long, limit: Long): Boolean =
+    allocated + part <= limit || bufferedMs < ALWAYS_LOAD_MS
+
+@OptIn(UnstableApi::class)
+private class BoundedLoadControl(private val memory: DefaultAllocator, maxHeap: Long) : DefaultLoadControl(
+    memory,
+    // Each of these is given twice, the second time for local files, which are not played here.
+    BUFFER_MS, BUFFER_MS, BUFFER_MS, BUFFER_MS,
+    START_MS, START_MS, START_AGAIN_MS, START_AGAIN_MS,
+    bufferBytes(maxHeap),
+    // Size goes before time.
+    false, false,
+    // Nothing is kept of what was played.
+    0, false,
+) {
+    private val limit = partLimit(maxHeap)
+
+    /** The largest part of the current stream, or 0 if it does not come in parts. */
+    @Volatile var part = 0L
+
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
+        super.shouldContinueLoading(parameters) &&
+            mayLoadPart(memory.totalBytesAllocated.toLong(), part, parameters.bufferedDurationUs / 1_000, limit)
+}
 
 /** The one ExoPlayer of the app. Made when first needed, and used on the main thread only. */
 @OptIn(UnstableApi::class)
@@ -72,7 +111,15 @@ class ExoStreamPlayer(
         @Volatile var wasReady = false
     }
 
+    /** All media memory of the player. */
+    internal val memory = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
+    private val loadControl = BoundedLoadControl(memory, Runtime.getRuntime().maxMemory())
+
     private var opened: Opened? = null
+
+    /** Stays when the stream closes, so that a track can be chosen before it is back. */
+    private var lastTracks = Tracks.EMPTY
+    private val chosen = HashMap<TrackKind, Track>()
     private val period = Timeline.Period()
 
     internal val exo: ExoPlayer by lazy {
@@ -80,27 +127,27 @@ class ExoStreamPlayer(
         val renderers = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(BUFFER_MS, BUFFER_MS, START_MS, START_AGAIN_MS)
-            .setTargetBufferBytes(bufferBytes(Runtime.getRuntime().maxMemory()))
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .build()
-        val sound = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .build()
         ExoPlayer.Builder(context, renderers)
             .setLooper(Looper.getMainLooper())
             .setLoadControl(loadControl)
-            .setAudioAttributes(sound, true)
+            // PlayerController asks for the sound itself, see SoundFocus.
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                false,
+            )
             .setHandleAudioBecomingNoisy(true)
             // Otherwise it reports to Android what is played.
             .setUsePlatformDiagnostics(false)
             // PlayerController watches for this, with its own limits.
             .setStuckBufferingDetectionTimeoutMs(Int.MAX_VALUE)
             .setStuckPlayingDetectionTimeoutMs(Int.MAX_VALUE)
+            .setStuckPlayingNotEndingTimeoutMs(Int.MAX_VALUE)
+            .setStuckSuppressedDetectionTimeoutMs(Int.MAX_VALUE)
             .build()
-            .also { it.addListener(Listener()) }
+            .also {
+                it.addListener(Listener())
+                it.addAnalyticsListener(PartSizes())
+            }
     }
 
     override fun open(item: Playable, container: Container?, startMs: Long, playing: Boolean, events: (StreamEvent) -> Unit) {
@@ -109,6 +156,7 @@ class ExoStreamPlayer(
         val packedAs = container ?: if (type == C.CONTENT_TYPE_HLS) Container.HLS else Container.PROGRESSIVE
         val stream = Opened(StreamCalls(http, item.url), packedAs, events)
         opened = stream
+        loadControl.part = 0
 
         val scheme = address.scheme?.lowercase()
         val known = (scheme == "http" || scheme == "https") &&
@@ -157,6 +205,8 @@ class ExoStreamPlayer(
     override fun forget() {
         picture.value = null
         tracks.value = emptyList()
+        lastTracks = Tracks.EMPTY
+        chosen.clear()
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .clearOverrides()
             .setDisabledTrackTypes(emptySet())
@@ -186,16 +236,31 @@ class ExoStreamPlayer(
     }
 
     override fun choose(kind: TrackKind, id: String?) {
-        val type = kind.type
-        val parameters = exo.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(type)
-            .setTrackTypeDisabled(type, id == null)
-        if (id != null) {
-            val (group, track) = id.split(':').map { it.toInt() }
-            val chosen = exo.currentTracks.groups.getOrNull(group)?.takeIf { it.type == type && track < it.length } ?: return
-            parameters.addOverride(TrackSelectionOverride(chosen.mediaTrackGroup, track))
+        val track = id?.let { tracks.value.firstOrNull { it.kind == kind && it.id == id } ?: return }
+        if (track != null) chosen[kind] = track else chosen.remove(kind)
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(kind.type)
+            .setTrackTypeDisabled(kind.type, track == null)
+            .apply { if (track != null) addOverride(overrideFor(track)) }
+            .build()
+        // The player says so itself only while a stream is open.
+        if (exo.currentTracks.isEmpty) {
+            tracks.value = tracks.value.map { if (it.kind == kind) it.copy(selected = it.id == id) else it }
         }
-        exo.trackSelectionParameters = parameters.build()
+    }
+
+    private fun overrideFor(track: Track): TrackSelectionOverride {
+        val (group, index) = track.id.split(':').map { it.toInt() }
+        return TrackSelectionOverride(lastTracks.groups[group].mediaTrackGroup, index)
+    }
+
+    /** A reopened stream can describe the same track a little differently, and then the player forgets the choice. */
+    private fun chooseAgain() {
+        for ((kind, wanted) in chosen.toMap()) {
+            val kept = exo.trackSelectionParameters.overrides.keys
+            if (lastTracks.groups.any { it.type == kind.type && it.mediaTrackGroup in kept }) continue
+            findAgain(wanted, tracks.value)?.let { choose(kind, it.id) }
+        }
     }
 
     override fun show(view: SurfaceView) = exo.setVideoSurfaceView(view)
@@ -209,6 +274,17 @@ class ExoStreamPlayer(
     private class Resuming(private val allowed: () -> Boolean) : DefaultLoadErrorHandlingPolicy(RESUMES) {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo): Long =
             if (!allowed() || super.getRetryDelayMsFor(loadErrorInfo) == C.TIME_UNSET) C.TIME_UNSET else RESUME_DELAY_MS
+    }
+
+    /** Notes how large the parts of a playlist are. */
+    private inner class PartSizes : AnalyticsListener {
+        override fun onLoadCompleted(
+            eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData,
+        ) {
+            if (opened?.container == Container.HLS && mediaLoadData.dataType == C.DATA_TYPE_MEDIA) {
+                loadControl.part = maxOf(loadControl.part, loadEventInfo.bytesLoaded)
+            }
+        }
     }
 
     private inner class Listener : Player.Listener {
@@ -234,13 +310,10 @@ class ExoStreamPlayer(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            val bySystem = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
-                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
-            if (!playWhenReady && bySystem) send(StreamEvent.PausedBySystem)
+            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
+                send(StreamEvent.PausedBySystem)
+            }
         }
-
-        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) =
-            send(StreamEvent.HeldBack(playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE))
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (opened == null || videoSize == VideoSize.UNKNOWN) return
@@ -253,7 +326,9 @@ class ExoStreamPlayer(
 
         override fun onTracksChanged(tracks: Tracks) {
             if (opened == null || tracks.isEmpty) return
+            lastTracks = tracks
             this@ExoStreamPlayer.tracks.value = tracks.groups.flatMapIndexed { group, it -> it.asTracks(group) }
+            chooseAgain()
             // It would play as sound over a black picture.
             if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)) {
                 send(StreamEvent.Failed(Problem(FailReason.UNSUPPORTED, forGood = true)))
@@ -267,6 +342,12 @@ private val TrackKind.type
         TrackKind.AUDIO -> C.TRACK_TYPE_AUDIO
         TrackKind.TEXT -> C.TRACK_TYPE_TEXT
     }
+
+/** The track that [chosen] was in an earlier opening of the same stream. */
+internal fun findAgain(chosen: Track, tracks: List<Track>): Track? {
+    val same = tracks.filter { it.kind == chosen.kind && it.language == chosen.language }
+    return same.firstOrNull { it.id == chosen.id } ?: same.firstOrNull()
+}
 
 /** Media3 turns "sr" into "hbs-srp" and does the same to a few others. This gives "sr" again. */
 internal fun usualLanguage(code: String?): String? {

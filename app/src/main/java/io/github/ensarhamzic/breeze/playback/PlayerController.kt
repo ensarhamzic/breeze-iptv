@@ -29,6 +29,11 @@ private const val MOVIE_STALL_MS = 20_000L
 
 /** A shorter limit just after the network changed, when the old connection is most likely dead. */
 private const val CHANGED_NETWORK_STALL_MS = 2_000L
+/** Pictures further apart than this are not a moving picture. */
+private const val MOVING_GAP_MS = 3_000L
+
+/** How often in a row a stream is reopened only because its picture stands still. */
+private const val PICTURE_REOPENS = 2
 private const val AWAY_CLOSE_MS = 60_000L
 
 /**
@@ -40,6 +45,7 @@ private const val AWAY_CLOSE_MS = 60_000L
  */
 class PlayerController(
     private val player: StreamPlayer,
+    private val sound: SoundFocus,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
 ) {
@@ -59,8 +65,10 @@ class PlayerController(
     val cues: StateFlow<List<Cue>> get() = player.cues
 
     // About the item.
-    private var container: Container? = null
-    private var containerChanged = false
+    private var pictureReopens = 0
+
+    /** This channel sends sound with a still picture, so the picture says nothing about a freeze. */
+    private var pictureIgnored = false
     private var startMs = 0L
     private var playedMs = 0L
     private var hasPlayed = false
@@ -73,12 +81,21 @@ class PlayerController(
     private var reconnecting = false
     private var failedForGood = false
 
+    /** How the stream is packed, once something else than the address says has worked. */
+    private var container: Container? = null
+
+    /** What is tried in this attempt instead, because of how the content looked. */
+    private var trying: Container? = null
+    private var hasTriedOther = false
+
     // About the stream that is open.
     private var isOpen = false
     private var ready = false
-    private var heldBack = false
     private var networkChanged = false
     private var goodMs = 0L
+
+    /** Played since the last new picture. Counts once another one comes. */
+    private var unsureMs = 0L
     private var openingSince = 0L
     private var lastClockMs: Long? = null
     private var measuredAt = 0L
@@ -86,6 +103,11 @@ class PlayerController(
     private var lastFrames = 0
     private var framesSeen = false
     private var frameAt = 0L
+    private var movingSince = 0L
+
+    private enum class Sound { NONE, HELD, WAITING }
+
+    private var soundIs = Sound.NONE
 
     private var closedAt = Long.MIN_VALUE / 2
     private var opening: Job? = null
@@ -97,11 +119,15 @@ class PlayerController(
     private var inPicture = false
     private var away = false
 
-    /** Plays [item] from [startMs], which only counts for a movie. */
-    fun play(item: Playable, startMs: Long = 0) = onThread {
+    /**
+     * Plays [item] from [startMs], which only counts for a movie. Without it a movie that failed goes on
+     * from its place, and any other starts from the beginning.
+     */
+    fun play(item: Playable, startMs: Long? = null) = onThread {
         if (item.isSameStream(_current.value)) {
             when (_state.value) {
-                is Failed, Ended -> restart(startMs)
+                is Failed -> restart(startMs ?: this.startMs)
+                Ended -> restart(startMs ?: 0)
                 Paused -> goOn()
                 else -> Unit
             }
@@ -110,11 +136,11 @@ class PlayerController(
             close()
             player.forget()
             _current.value = item
-            container = null
-            containerChanged = false
+            pictureReopens = 0
+            pictureIgnored = false
             playedMs = 0
             hasPlayed = false
-            restart(startMs, wait)
+            restart(startMs ?: 0, wait)
         }
     }
 
@@ -135,6 +161,7 @@ class PlayerController(
     fun stop() = onThread {
         if (_current.value == null) return@onThread
         close()
+        releaseSound()
         player.forget()
         wanted = false
         _current.value = null
@@ -189,6 +216,7 @@ class PlayerController(
             _state.value is Failed -> if (!failedForGood) newSeries()
             openingIsRetry -> newSeries()
             !isOpen -> Unit
+            soundIs != Sound.HELD -> networkChanged = true
             // It may well live on: the old network often stays for a while.
             ready && !player.now().buffering -> {
                 measure()
@@ -201,6 +229,12 @@ class PlayerController(
                 newSeries()
             }
         }
+    }
+
+    /** Android found that the internet can be reached. A stream that is open or opening is left alone. */
+    fun networkConfirmed() = onThread {
+        if (_current.value == null || away || !wanted) return@onThread
+        if (openingIsRetry || (_state.value is Failed && !failedForGood)) newSeries()
     }
 
     private fun onThread(action: () -> Unit) {
@@ -219,12 +253,15 @@ class PlayerController(
         failures = 0
         reconnecting = hasPlayed
         failedForGood = false
+        container = null
+        trying = null
+        hasTriedOther = false
         openIn(waitMs)
     }
 
     private fun openIn(waitMs: Long, isRetry: Boolean = false) {
         close()
-        if (away || !wanted) {
+        if (away || !wanted || !askForSound()) {
             _state.value = Paused
             return
         }
@@ -243,6 +280,7 @@ class PlayerController(
         val now = clock()
         isOpen = true
         goodMs = 0
+        unsureMs = 0
         lastClockMs = null
         measuredAt = now
         framesSeen = false
@@ -254,7 +292,7 @@ class PlayerController(
                 check()
             }
         }
-        player.open(item, container, if (item.isLive) 0 else startMs, wanted, ::onEvent)
+        player.open(item, trying ?: container, if (item.isLive) 0 else startMs, wanted, ::onEvent)
     }
 
     /** Closes the stream, if one is open, and gives up everything that was going to happen. */
@@ -270,7 +308,6 @@ class PlayerController(
         }
         isOpen = false
         ready = false
-        heldBack = false
         networkChanged = false
     }
 
@@ -279,6 +316,7 @@ class PlayerController(
             StreamEvent.Ready -> {
                 ready = true
                 hasPlayed = true
+                trying?.let { container = it }
                 movedAt = clock()
                 showState()
             }
@@ -289,21 +327,12 @@ class PlayerController(
                 } else {
                     measure()
                     close()
+                    releaseSound()
                     _state.value = Ended
                 }
                 return
             }
-            StreamEvent.PausedBySystem -> {
-                measure()
-                wanted = false
-                showState()
-            }
-            is StreamEvent.HeldBack -> {
-                measure()
-                heldBack = event.held
-                restartLimits()
-                showState()
-            }
+            StreamEvent.PausedBySystem -> hold()
             is StreamEvent.Failed -> {
                 failed(event.problem)
                 return
@@ -317,26 +346,48 @@ class PlayerController(
         keepPosition()
         val onNewNetwork = networkChanged
         close()
-        if (problem.tryAs != null && !containerChanged) {
-            containerChanged = true
-            container = problem.tryAs
+        if (problem.tryAs != null && !hasTriedOther) {
+            // Not kept unless it works: a page that says the account is in use looks like another container.
+            hasTriedOther = true
+            trying = problem.tryAs
             openIn(0)
             return
         }
+        trying = null
+        hasTriedOther = false
         when {
             problem.forGood -> {
                 failedForGood = true
-                _state.value = Failed(problem.reason)
+                fail(problem.reason)
             }
-            !wanted -> _state.value = Paused
+            !wanted || soundIs != Sound.HELD -> _state.value = Paused
             onNewNetwork -> newSeries()
             else -> {
                 failures++
                 reconnecting = true
                 val wait = retryDelayMs(failures)
-                if (wait != null) openIn(wait, isRetry = true) else _state.value = Failed(finalReason(problem))
+                if (wait != null) openIn(wait, isRetry = true) else fail(finalReason(problem))
             }
         }
+    }
+
+    private fun fail(reason: FailReason) {
+        releaseSound()
+        _state.value = Failed(reason)
+    }
+
+    /** Only the picture stands still. Not an error, so it doesn't use up the attempts. */
+    private fun pictureFroze() {
+        if (pictureReopens == PICTURE_REOPENS) {
+            pictureIgnored = true
+            return
+        }
+        pictureReopens++
+        unsureMs = 0
+        reconnecting = true
+        trying = null
+        hasTriedOther = false
+        openIn(retryDelayMs(pictureReopens) ?: 0, isRetry = true)
     }
 
     private fun finalReason(problem: Problem) =
@@ -351,7 +402,58 @@ class PlayerController(
         } else {
             close()
         }
+        releaseSound()
         _state.value = Paused
+    }
+
+    /** False if something else has the sound, or if it is refused, which is like a pause. */
+    private fun askForSound(): Boolean {
+        if (soundIs == Sound.NONE) {
+            when (sound.request(::onSound)) {
+                FocusAnswer.GRANTED -> soundIs = Sound.HELD
+                FocusAnswer.LATER -> soundIs = Sound.WAITING
+                FocusAnswer.REFUSED -> wanted = false
+            }
+        }
+        return soundIs == Sound.HELD
+    }
+
+    private fun releaseSound() {
+        if (soundIs != Sound.NONE) sound.release()
+        soundIs = Sound.NONE
+    }
+
+    private fun onSound(change: FocusChange) {
+        when (change) {
+            FocusChange.GAINED -> {
+                soundIs = Sound.HELD
+                if (wanted && !away) carryOn()
+            }
+            FocusChange.LOST_FOR_NOW -> {
+                soundIs = Sound.WAITING
+                if (isOpen) {
+                    measure()
+                    player.setPlaying(false)
+                } else {
+                    close()
+                }
+                _state.value = Paused
+            }
+            FocusChange.LOST -> hold()
+        }
+    }
+
+    /** Plays the stream that is open, or opens it, once there is sound. */
+    private fun carryOn() {
+        when {
+            !isOpen -> newSeries()
+            askForSound() -> {
+                player.setPlaying(true)
+                restartLimits()
+                showState()
+            }
+            else -> _state.value = Paused
+        }
     }
 
     private fun goOn() {
@@ -362,13 +464,7 @@ class PlayerController(
             _state.value != Paused -> Unit
             else -> {
                 wanted = true
-                if (isOpen) {
-                    player.setPlaying(true)
-                    restartLimits()
-                    showState()
-                } else {
-                    newSeries()
-                }
+                carryOn()
             }
         }
     }
@@ -383,9 +479,11 @@ class PlayerController(
             if (state is Failed || state == Ended) return
             if (item.isLive) {
                 close()
+                releaseSound()
                 _state.value = Paused
             } else {
-                hold()
+                // The screen of a call covers the app. That is not a pause by the person.
+                if (soundIs == Sound.WAITING) releaseSound() else hold()
                 closing = scope.launch {
                     delay(AWAY_CLOSE_MS)
                     keepPosition()
@@ -394,13 +492,13 @@ class PlayerController(
             }
         } else {
             closing?.cancel()
-            if (item.isLive && wanted && !failedForGood) newSeries()
+            if (wanted && !failedForGood && (item.isLive || state == Paused)) carryOn()
         }
     }
 
     private fun showState() {
         _state.value = when {
-            !wanted || heldBack -> Paused
+            !wanted || soundIs != Sound.HELD -> Paused
             ready -> Playing
             reconnecting -> Opening(maxOf(1, failures))
             else -> Opening(failures)
@@ -417,22 +515,25 @@ class PlayerController(
         openingSince = now
         movedAt = now
         frameAt = now
+        movingSince = now
     }
 
     /** Looks how far the stream has come since the last time. */
     private fun measure(): Snapshot {
         val snapshot = player.now()
         val now = clock()
+        val seesNewPicture = watchPicture(snapshot, now)
         if (snapshot.clockMs != lastClockMs) {
-            lastClockMs?.let {
-                val played = (snapshot.clockMs - it).coerceIn(0, now - measuredAt)
-                playedMs += played
-                goodMs += played
-            }
+            lastClockMs?.let { unsureMs += (snapshot.clockMs - it).coerceIn(0, now - measuredAt) }
             lastClockMs = snapshot.clockMs
             movedAt = now
         }
         measuredAt = now
+        if (seesNewPicture) {
+            playedMs += unsureMs
+            goodMs += unsureMs
+            unsureMs = 0
+        }
         if (goodMs >= GOOD_MS) {
             failures = 0
             networkChanged = false
@@ -447,29 +548,47 @@ class PlayerController(
         return snapshot
     }
 
+    /**
+     * Whether there is a new picture, or none to expect: there is no video or surface, none ever came,
+     * or this is a movie, where a still picture is nothing special.
+     */
+    private fun watchPicture(snapshot: Snapshot, now: Long): Boolean {
+        val isNew = snapshot.frames != lastFrames
+        lastFrames = snapshot.frames
+        if (snapshot.frames > 0) framesSeen = true
+        val expected = _current.value?.isLive == true && ready && wanted && soundIs == Sound.HELD &&
+            snapshot.drawsVideo && framesSeen
+        if (!expected) movingSince = now
+        if (!expected || isNew) {
+            if (now - frameAt >= MOVING_GAP_MS) movingSince = now
+            frameAt = now
+        }
+        if (now - movingSince >= GOOD_MS && frameAt == now) {
+            pictureReopens = 0
+            pictureIgnored = false
+        }
+        return !expected || isNew || pictureIgnored
+    }
+
     private fun check() {
         val snapshot = measure()
         val now = clock()
-        if (!wanted || heldBack) {
+        if (!wanted || soundIs != Sound.HELD) {
             restartLimits()
             return
         }
         val live = _current.value?.isLive == true
-        // Pictures that never came are not a freeze, and nothing is drawn without a surface.
-        if (snapshot.frames > 0) framesSeen = true
-        if (snapshot.frames != lastFrames || !ready || !snapshot.drawsVideo || !framesSeen) frameAt = now
-        lastFrames = snapshot.frames
-
         val stallLimit = when {
             networkChanged && snapshot.buffering -> CHANGED_NETWORK_STALL_MS
             live -> LIVE_STALL_MS
             else -> MOVIE_STALL_MS
         }
-        val stuck = when {
-            !ready -> now - openingSince >= OPENING_LIMIT_MS
-            now - movedAt >= stallLimit -> true
-            else -> live && now - frameAt >= LIVE_STALL_MS
+        val stuck = if (ready) now - movedAt >= stallLimit else now - openingSince >= OPENING_LIMIT_MS
+        // Video that stops arriving stops the sound too, a little later. That is the stall above.
+        val stillMoves = movedAt == now && !snapshot.buffering
+        when {
+            stuck -> failed(Problem(FailReason.UNREACHABLE))
+            live && stillMoves && !pictureIgnored && now - frameAt >= LIVE_STALL_MS -> pictureFroze()
         }
-        if (stuck) failed(Problem(FailReason.UNREACHABLE))
     }
 }

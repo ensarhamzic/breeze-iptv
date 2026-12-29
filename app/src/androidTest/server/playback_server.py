@@ -4,6 +4,7 @@
 
 Makes the clips with ffmpeg if they are missing. Streams are on port 8090. Port 8091 takes orders:
 /set?key=K&refuse=2&silent=6&novideo=6&blind=6&close=6   how streams of channel K behave, each one once
+/set?key=K&fast=1                                sends as fast as it can be taken
 /down?seconds=20                                 nothing listens on 8090 for a while
 /log                                             every stream: key, opened, closed, headers
 /clear                                           forgets the orders and the log
@@ -14,7 +15,6 @@ from urllib.parse import parse_qs, urlsplit
 
 FOLDER = os.path.abspath(sys.argv[1])
 SECONDS = 120
-RATE = 1_500_000 // 8  # bytes a second, constant
 PACKET = 188
 VIDEO_PID = 0x100
 SLICE = re.compile(rb"\x00\x00\x01[\x01\x21\x41\x61\x25\x45\x65]")
@@ -24,6 +24,9 @@ PICTURE = ["-f", "lavfi", "-i", f"testsrc2=size=320x180:rate=25:duration={SECOND
 SOUND = ["-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={SECONDS}"]
 H264 = ["-c:v", "libx264", "-preset", "veryfast", "-b:v", "400k", "-g", "25", "-pix_fmt", "yuv420p"]
 TS = ["-muxrate", "1500k", "-f", "mpegts"]
+UHD_PICTURE = ["-f", "lavfi", "-i", f"testsrc2=size=3840x2160:rate=25:duration={SECONDS}"]
+UHD = ["-c:v", "libx264", "-preset", "ultrafast", "-b:v", "24M", "-minrate", "24M", "-maxrate", "24M", "-bufsize", "24M",
+       "-x264-params", "nal-hrd=cbr", "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", "-f", "mpegts"]
 CLIPS = {
     "aac.ts": H264 + ["-c:a", "aac", "-ac", "2"] + TS,
     "ac3.ts": H264 + ["-c:a", "ac3", "-ac", "2"] + TS,
@@ -45,10 +48,19 @@ def make_clips():
         path = os.path.join(FOLDER, name)
         if not os.path.exists(path):
             subprocess.run(["ffmpeg", "-v", "error", "-y", *PICTURE, *SOUND, *options, path], check=True)
-    if not os.path.exists(os.path.join(FOLDER, "part0.ts")):
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", os.path.join(FOLDER, "aac.ts"), "-c", "copy", "-f", "hls",
-                        "-hls_time", "2", "-hls_list_size", "0", "-hls_segment_filename",
-                        os.path.join(FOLDER, "part%d.ts"), os.path.join(FOLDER, "all.m3u8")], check=True)
+    uhd = os.path.join(FOLDER, "uhd.ts")
+    if not os.path.exists(uhd):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *UHD_PICTURE, *SOUND, *UHD, uhd], check=True)
+    make_parts("aac.ts", "part", 2)
+    make_parts("uhd.ts", "partuhd", 10)
+
+
+def make_parts(clip, name, seconds):
+    if os.path.exists(os.path.join(FOLDER, name + "0.ts")):
+        return
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", os.path.join(FOLDER, clip), "-c", "copy", "-f", "hls",
+                    "-hls_time", str(seconds), "-hls_list_size", "0", "-hls_segment_filename",
+                    os.path.join(FOLDER, name + "%d.ts"), os.path.join(FOLDER, name + ".m3u8")], check=True)
 
 
 def take(key, what):
@@ -130,7 +142,9 @@ class Streams(BaseHTTPRequestHandler):
         if name.startswith("part"):
             return self.file(os.path.join(FOLDER, name), entry)
         if key in ("hls", "bare"):
-            return self.playlist()
+            return self.playlist("part", 2)
+        if key == "uhdhls":
+            return self.playlist("partuhd", 10)
         if name.endswith(".mkv"):
             return self.file(os.path.join(FOLDER, "movie.mkv"), entry)
         self.live(key)
@@ -151,11 +165,12 @@ class Streams(BaseHTTPRequestHandler):
             while data := clip.read(65536):
                 self.connection.sendall(data)
 
-    def playlist(self):
-        first = int((time.time() - started) / 2) % 50
-        lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:2", f"#EXT-X-MEDIA-SEQUENCE:{first}"]
+    def playlist(self, name, seconds):
+        # Six parts that move on with the clock, until the clip ends.
+        first = min(int((time.time() - started) / seconds), SECONDS // seconds - 6)
+        lines = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{seconds}", f"#EXT-X-MEDIA-SEQUENCE:{first}"]
         for i in range(first, first + 6):
-            lines += ["#EXTINF:2.0,", f"part{i}.ts"]
+            lines += [f"#EXTINF:{seconds}.0,", f"{name}{i}.ts"]
         body = ("\n".join(lines) + "\n").encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -165,7 +180,7 @@ class Streams(BaseHTTPRequestHandler):
 
     def live(self, key):
         silent, no_video, close = take(key, "silent"), take(key, "novideo"), take(key, "close")
-        blind = take(key, "blind")
+        blind, fast = take(key, "blind"), take(key, "fast")
         clip = key if os.path.exists(os.path.join(FOLDER, key + ".ts")) else "aac"
         self.send_response(200)
         self.send_header("Content-Type", "video/mp2t")
@@ -173,7 +188,9 @@ class Streams(BaseHTTPRequestHandler):
         self.end_headers()
         self.connection.settimeout(60)
         begin, sent = time.time(), 0
-        with open(os.path.join(FOLDER, clip + ".ts"), "rb") as source:
+        path = os.path.join(FOLDER, clip + ".ts")
+        rate = os.path.getsize(path) / SECONDS
+        with open(path, "rb") as source:
             while not gone(self.connection):
                 passed = time.time() - begin
                 if close is not None and passed >= close:
@@ -182,7 +199,7 @@ class Streams(BaseHTTPRequestHandler):
                     time.sleep(0.01)
                     continue
                 # Two seconds at once, then as fast as it plays, as many servers do.
-                if sent > (passed + 2) * RATE:
+                if not fast and sent > (passed + 2) * rate:
                     time.sleep(0.01)
                     continue
                 data = source.read(PACKET * 40)
@@ -224,6 +241,7 @@ class Orders(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        global started
         url = urlsplit(self.path)
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         answer = "ok"
@@ -237,6 +255,7 @@ class Orders(BaseHTTPRequestHandler):
             with lock:
                 behavior.clear()
                 streams.clear()
+            started = time.time()
         elif url.path == "/log":
             with lock:
                 answer = json.dumps(streams)
