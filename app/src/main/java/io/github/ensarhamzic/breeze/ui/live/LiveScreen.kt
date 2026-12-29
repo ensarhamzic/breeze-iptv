@@ -38,6 +38,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +101,9 @@ fun LiveScreen(
     hasTitle: Boolean = true,
     isCovered: Boolean = false,
 ) {
+    val seen = rememberSaveable { mutableStateOf<String?>(null) }
+    // Opened again, it is a change like any other.
+    if (playing == null) SideEffect { seen.value = null }
     val state = live.state.collectAsStateWithLifecycle().value ?: return
     val reordering by live.reordering.collectAsStateWithLifecycle()
     val undo by live.undo.collectAsStateWithLifecycle()
@@ -127,7 +132,7 @@ fun LiveScreen(
                 val list = rememberLazyListState()
                 val moving = reordering
                 if (moving == null) {
-                    Content(state, list, live, pictures, playing, { onPlay(it, state.shelf) }) { chosen = it }
+                    Content(state, list, live, pictures, playing, seen, { onPlay(it, state.shelf) }) { chosen = it }
                 } else {
                     val urls by live.urls.collectAsStateWithLifecycle()
                     ReorderList(moving, list, live::move, live::saveOrder) { channel, handle ->
@@ -276,6 +281,7 @@ private fun Content(
     live: LiveViewModel,
     pictures: Pictures,
     playing: Item?,
+    seen: MutableState<String?>,
     onPlay: (Item) -> Unit,
     onChoose: (Item) -> Unit,
 ) = PullToRefreshBox(
@@ -287,7 +293,7 @@ private fun Content(
 ) {
     when {
         !state.hasChannels -> NoList(state, live)
-        state.count > 0 -> Channels(state, list, live, pictures, playing, onPlay, onChoose)
+        state.count > 0 -> Channels(state, list, live, pictures, playing, seen, onPlay, onChoose)
         else -> Message(
             stringResource(
                 when (state.shelf) {
@@ -361,6 +367,7 @@ private fun Channels(
     live: LiveViewModel,
     pictures: Pictures,
     playing: Item?,
+    seen: MutableState<String?>,
     onPlay: (Item) -> Unit,
     onChoose: (Item) -> Unit,
 ) {
@@ -380,7 +387,7 @@ private fun Channels(
         combine(rows, loaded) { visible, now -> visible.mapNotNullTo(HashSet()) { now.items.getOrNull(it)?.epgId } }
             .collect(live::showing)
     }
-    KeepInSight(playing, list, channels) { live.placeOn(state.list, it) }
+    KeepInSight(playing, seen, list, channels) { live.placeOn(state.list, it) }
     val favorites by live.favorites.collectAsStateWithLifecycle()
     val urls by live.urls.collectAsStateWithLifecycle()
     val guide by live.guide.collectAsStateWithLifecycle()

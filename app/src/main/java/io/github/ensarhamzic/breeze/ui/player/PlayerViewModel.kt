@@ -9,6 +9,7 @@ import io.github.ensarhamzic.breeze.data.db.GuideDao
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType.LIVE
 import io.github.ensarhamzic.breeze.data.db.LibraryDao
+import io.github.ensarhamzic.breeze.data.db.Placed
 import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.data.db.Shelf
 import io.github.ensarhamzic.breeze.data.db.Watch
@@ -16,6 +17,8 @@ import io.github.ensarhamzic.breeze.data.db.later
 import io.github.ensarhamzic.breeze.data.db.neighbor
 import io.github.ensarhamzic.breeze.data.db.nowNext
 import io.github.ensarhamzic.breeze.data.db.placeOn
+import io.github.ensarhamzic.breeze.data.db.recentKeys
+import io.github.ensarhamzic.breeze.data.db.recentNeighbor
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
 import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
@@ -105,9 +108,24 @@ class PlayerViewModel(
     /** A favorite could not be written down, until the person is told. */
     val notSaved: StateFlow<Boolean> = mutableNotSaved.asStateFlow()
 
-    /** The list that the channel was opened from, and its place there when it was opened. */
-    private var shelf: Shelf = Shelf.All
+    /**
+     * The list that the channel was opened from. [recent] is its order at that time if it is the one of
+     * what was watched recently, because watching changes it.
+     */
+    private data class Origin(val shelf: Shelf, val recent: List<String>? = null)
+
+    private val origin = MutableStateFlow(Origin(Shelf.All))
+
+    /** Where the channel was on that list. */
     private var place = 0
+
+    /** There is another channel on that list. Taken for granted until it is known. */
+    val hasNeighbors: StateFlow<Boolean> = combine(channel, origin, ::Pair)
+        .flatMapLatest { (channel, origin) ->
+            if (channel == null) return@flatMapLatest flowOf(true)
+            library.shelves(channel.playlistId, LIVE).map { next(channel, origin, 1).let { it != null && it.item.key != channel.key } }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), true)
 
     private var opening: Job? = null
 
@@ -131,15 +149,30 @@ class PlayerViewModel(
 
     /** Plays [channel]. Its neighbors are those on [shelf]. */
     fun open(channel: Item, shelf: Shelf) {
-        this.shelf = shelf
+        val from = Origin(shelf)
+        origin.value = from
         place = 0
         start(channel)
         viewModelScope.launch {
             zapping.withLock {
-                val found = library.placeOn(channel.playlistId, LIVE, shelf, channel.key) ?: return@withLock
-                if (this@PlayerViewModel.channel.value === channel) place = found
+                val recent = if (shelf == Shelf.Recent) library.recentKeys(channel.playlistId, LIVE) else null
+                val found = library.placeOn(channel.playlistId, LIVE, shelf, channel.key)
+                if (!isCurrent(channel) || origin.value != from) return@withLock
+                origin.value = Origin(shelf, recent)
+                if (found != null) place = found
             }
         }
+    }
+
+    /** The same channel can come from the list again as another object. */
+    private fun isCurrent(channel: Item) = this.channel.value.let { it?.playlistId == channel.playlistId && it.key == channel.key }
+
+    private suspend fun next(channel: Item, origin: Origin, step: Int): Placed? {
+        val order = origin.recent
+        if (order == null || channel.key !in order) {
+            return library.neighbor(channel.playlistId, LIVE, origin.shelf, channel.key, step, place)
+        }
+        return library.recentNeighbor(order, channel.playlistId, LIVE, channel.key, step)?.let { Placed(it, 0) }
     }
 
     /** Plays the next channel of the same list, or with -1 the one before. */
@@ -147,9 +180,10 @@ class PlayerViewModel(
         viewModelScope.launch {
             zapping.withLock {
                 val now = channel.value ?: return@withLock
-                val next = library.neighbor(now.playlistId, LIVE, shelf, now.key, step, place) ?: return@withLock
+                val from = origin.value
+                val next = next(now, from, step) ?: return@withLock
                 // It may have been closed or changed in the list in the meantime.
-                if (channel.value !== now || next.item.key == now.key) return@withLock
+                if (!isCurrent(now) || origin.value != from || next.item.key == now.key) return@withLock
                 place = next.place
                 start(next.item)
             }
@@ -183,8 +217,11 @@ class PlayerViewModel(
         url = channel.url?.let(urls::reveal) ?: urls.xtream(LIVE, channel.key, urls.liveExt),
     )
 
-    fun togglePlaying() {
-        if (controller.state.value == PlayState.Paused) controller.resume() else controller.pause()
+    /** Also for the button in the small window, which tries again what has failed. */
+    fun togglePlaying() = when (controller.state.value) {
+        PlayState.Paused -> controller.resume()
+        is PlayState.Failed -> controller.retry()
+        else -> controller.pause()
     }
 
     fun setFavorite(on: Boolean) {

@@ -60,9 +60,13 @@ class PlayerController(
     private val _current = MutableStateFlow<Playable?>(null)
     private val _state = MutableStateFlow<PlayState>(Idle)
     private val _progress = MutableStateFlow(Progress())
+    private val _hasPlayed = MutableStateFlow(false)
 
     val current: StateFlow<Playable?> = _current.asStateFlow()
     val state: StateFlow<PlayState> = _state.asStateFlow()
+
+    /** The current item has shown a picture or played sound at least once since it was chosen. */
+    val hasPlayed: StateFlow<Boolean> = _hasPlayed.asStateFlow()
 
     /** Renewed about once a second while a stream is open. */
     val progress: StateFlow<Progress> = _progress.asStateFlow()
@@ -83,7 +87,6 @@ class PlayerController(
     private var pictureIgnored = false
     private var startMs = 0L
     private var playedMs = 0L
-    private var hasPlayed = false
 
     /**
      * Whether it should play, now or by itself later, as after a call. False while paused. The headphones
@@ -163,7 +166,7 @@ class PlayerController(
             watchPictureAgain()
             hasMoved = false
             playedMs = 0
-            hasPlayed = false
+            _hasPlayed.value = false
             restart(startMs ?: 0, wait)
         }
     }
@@ -177,7 +180,8 @@ class PlayerController(
         }
     }
 
-    fun pause() = onThread { hold() }
+    /** What has failed plays nothing that could be paused, and it may still return with the network. */
+    fun pause() = onThread { if (_state.value !is Failed) hold() }
 
     fun resume() = onThread { goOn() }
 
@@ -276,7 +280,7 @@ class PlayerController(
 
     private fun newSeries(waitMs: Long = 0) {
         failures = 0
-        reconnecting = hasPlayed
+        reconnecting = _hasPlayed.value
         failedForGood = false
         container = null
         trying = null
@@ -340,7 +344,7 @@ class PlayerController(
         when (event) {
             StreamEvent.Ready -> {
                 ready = true
-                hasPlayed = true
+                _hasPlayed.value = true
                 trying?.let { container = it }
                 movedAt = clock()
                 showState()
@@ -429,10 +433,10 @@ class PlayerController(
     }
 
     private fun finalReason(problem: Problem) =
-        if (problem.reason == FailReason.UNREACHABLE && hasPlayed) FailReason.LOST else problem.reason
+        if (problem.reason == FailReason.UNREACHABLE && _hasPlayed.value) FailReason.LOST else problem.reason
 
     private fun hold() {
-        // What failed doesn't return by itself after this either.
+        // Without headphones, what failed doesn't return by itself either.
         wanted = false
         if (_current.value == null || _state.value is Failed || _state.value == Ended) return
         rest()

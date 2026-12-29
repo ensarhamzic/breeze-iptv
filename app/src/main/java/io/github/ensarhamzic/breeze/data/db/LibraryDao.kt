@@ -270,13 +270,30 @@ suspend fun LibraryDao.placeOf(playlistId: Long, type: ItemType, shelf: Shelf, k
 /** An item with its place in a list. */
 class Placed(val item: Item, val place: Int)
 
+/** Everything on a shelf that is short: the favorites, and what was watched recently. */
+private suspend fun LibraryDao.shortList(playlistId: Long, type: ItemType, shelf: Shelf): List<Item> {
+    val all = number(countQuery(playlistId, type, shelf).toRoom())
+    return rows(pageQuery(playlistId, type, shelf, 0, all).toRoom())
+}
+
+/** The keys of what was watched recently, the last one first. */
+suspend fun LibraryDao.recentKeys(playlistId: Long, type: ItemType): List<String> =
+    shortList(playlistId, type, Shelf.Recent).map { it.key }
+
+/**
+ * The item [step] places after the one with [key] in [order], which is how what was watched recently
+ * was ordered before. Those that are no longer there are skipped. Null if there is no other one.
+ */
+suspend fun LibraryDao.recentNeighbor(order: List<String>, playlistId: Long, type: ItemType, key: String, step: Int): Item? {
+    val recent = shortList(playlistId, type, Shelf.Recent).associateBy { it.key }
+    val from = order.indexOf(key)
+    return (1 until order.size).firstNotNullOfOrNull { recent[order[(from + it * step).mod(order.size)]] }
+}
+
 /** The place of an item on [shelf], or null if it is not there. */
 suspend fun LibraryDao.placeOn(playlistId: Long, type: ItemType, shelf: Shelf, key: String): Int? {
     if (shelf == Shelf.Favorites || shelf == Shelf.Recent) {
-        // Short lists, in an order that is not that of the items.
-        val all = number(countQuery(playlistId, type, shelf).toRoom())
-        val keys = rows(pageQuery(playlistId, type, shelf, 0, all).toRoom()).map { it.key }
-        return keys.indexOf(key).takeIf { it >= 0 }
+        return shortList(playlistId, type, shelf).indexOfFirst { it.key == key }.takeIf { it >= 0 }
     }
     if (number(hasQuery(playlistId, type, shelf, key).toRoom()) == 0) return null
     return number(placeQuery(playlistId, type, shelf, key).toRoom())

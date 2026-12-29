@@ -1,13 +1,16 @@
 package io.github.ensarhamzic.breeze.ui.player
 
 import android.os.Looper
+import android.os.SystemClock
 import io.github.ensarhamzic.breeze.data.Aspect
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType.LIVE
 import io.github.ensarhamzic.breeze.data.db.Shelf
+import io.github.ensarhamzic.breeze.data.db.Watch
 import io.github.ensarhamzic.breeze.data.db.items
 import io.github.ensarhamzic.breeze.data.playlist.Source
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
+import io.github.ensarhamzic.breeze.playback.FailReason
 import io.github.ensarhamzic.breeze.playback.PlayState
 import io.github.ensarhamzic.breeze.ui.HOUR
 import io.github.ensarhamzic.breeze.ui.NOW
@@ -47,7 +50,7 @@ class PlayerViewModelTest {
 
     @Before fun open() {
         app = TestApp(folder.root)
-        player = app.player()
+        player = app.player { NOW + SystemClock.uptimeMillis() }
         val scope = CoroutineScope(Dispatchers.Main + watcher)
         scope.launch { player.guide.collect {} }
         scope.launch { player.isFavorite.collect {} }
@@ -73,6 +76,12 @@ class PlayerViewModelTest {
     private fun play(channel: Item, shelf: Shelf = Shelf.All) {
         player.open(channel, shelf)
         await("${channel.key} plays") { app.stream.opens.lastOrNull()?.item?.key == channel.key && app.stream.isOpen }
+    }
+
+    /** Lets the database answer what nothing here shows, before time goes on. */
+    private fun settle() = repeat(20) {
+        Thread.sleep(10)
+        pass(1)
     }
 
     private fun recent(): List<String> = runBlocking { app.db.libraryDao().shelves(id, LIVE).first().recent }.let { count ->
@@ -152,6 +161,85 @@ class PlayerViewModelTest {
         assertEquals(1, app.stream.opens.size)
         player.zap(1)
         await("3") { player.channel.value?.key == "3" }
+    }
+
+    private fun watched(vararg keys: String) = runBlocking {
+        keys.forEachIndexed { i, key -> app.db.libraryDao().recordWatch(Watch(id, LIVE, key, "", 0, 0, NOW - 1_000 + i)) }
+    }
+
+    private fun zapTo(key: String, step: Int = 1) {
+        player.zap(step)
+        await(key) { player.channel.value?.key == key }
+    }
+
+    @Test fun recently_watched_keeps_its_order_while_it_is_watched() {
+        val (_, two) = list(channel("1"), channel("2"), channel("3"), channel("4"))
+        watched("3", "2", "1")
+        play(two, Shelf.Recent)
+        settle()
+        pass(12_000)
+        await("it moved to the top") { recent() == listOf("2", "1", "3") }
+
+        zapTo("3")
+        pass(12_000)
+        await("this one too") { recent() == listOf("3", "2", "1") }
+        zapTo("1")
+        zapTo("3", -1)
+        zapTo("2", -1)
+
+        // Opened from the list again, it is the order that is seen there.
+        play(two, Shelf.Recent)
+        settle()
+        zapTo("1")
+        zapTo("3")
+    }
+
+    @Test fun a_channel_that_is_gone_from_recently_watched_is_skipped() {
+        val (one, two) = list(channel("1"), channel("2"), channel("3"), channel("4"))
+        watched("4", "3", "2", "1")
+        play(one, Shelf.Recent)
+        settle()
+        runBlocking { app.db.libraryDao().removeRecent(id, LIVE, "2") }
+        runBlocking { app.replace(id, listOf(one, two, channel("4"))) }
+        zapTo("4")
+        zapTo("1")
+    }
+
+    @Test fun the_same_channel_from_another_list_has_the_neighbors_of_that_one() {
+        val (one) = list(channel("1"), channel("2"), channel("3"))
+        runBlocking { listOf("2", "1", "3").forEach { app.db.libraryDao().setFavorite(id, LIVE, it, true) } }
+        play(one)
+        player.open(one.copy(), Shelf.Favorites)
+        settle()
+        await("the star") { player.isFavorite.value }
+        player.setFavorite(false)
+        await("no star") { !player.isFavorite.value }
+        zapTo("3")
+    }
+
+    @Test fun it_knows_whether_there_is_another_channel() {
+        val (one) = list(channel("1"))
+        CoroutineScope(Dispatchers.Main + watcher).launch { player.hasNeighbors.collect {} }
+        play(one)
+        await("alone") { !player.hasNeighbors.value }
+        runBlocking { app.replace(id, listOf(one, channel("2"))) }
+        await("two") { player.hasNeighbors.value }
+    }
+
+    @Test fun the_button_of_a_failed_channel_tries_again_and_never_pauses() {
+        app.stream.onOpen = { app.stream.fail(FailReason.REFUSED) }
+        val (one) = list(channel("1"))
+        player.open(one, Shelf.All)
+        await("it fails") { pass(1_000); player.controller.state.value is PlayState.Failed }
+        val before = app.stream.opens.size
+        player.togglePlaying()
+        pass(100)
+        await("another try") { app.stream.opens.size > before }
+        await("it fails again") { pass(1_000); player.controller.state.value is PlayState.Failed }
+
+        app.stream.onOpen = { app.stream.ready() }
+        player.controller.networkReturned()
+        await("it returns") { player.controller.state.value == PlayState.Playing }
     }
 
     @Test fun a_watch_counts_after_ten_seconds_of_playing_and_once() {

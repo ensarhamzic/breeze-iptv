@@ -135,6 +135,8 @@ class LiveScreenTest {
     /** Whether the Live tab is the open one. */
     private var onTab by mutableStateOf(true)
 
+    private var playing by mutableStateOf<Item?>(null)
+
     private fun start() {
         live = app.live()
         rule.activityRule.scenario.onActivity { activity ->
@@ -143,7 +145,7 @@ class LiveScreenTest {
                 val tabs = rememberSaveableStateHolder()
                 BreezeTheme(dark = true) {
                     if (onTab) {
-                        tabs.SaveableStateProvider("live") { LiveScreen(live, pictures, onPlay = { channel, _ -> played += channel.key }) }
+                        tabs.SaveableStateProvider("live") { LiveScreen(live, pictures, onPlay = { channel, _ -> played += channel.key }, playing = playing) }
                     }
                 }
             }
@@ -649,6 +651,57 @@ class LiveScreenTest {
         awaitText("Reorder")
         assertEquals(listOf("2", "3", "1", "4"), saved(id))
         await("the new order") { there(hasText("Channel 1")) && shown("Channel 2", "Channel 3", "Channel 1", "Channel 4") }
+    }
+
+    // The channel that plays
+
+    @Test fun the_list_goes_to_the_channel_only_when_it_changes() {
+        val id = startWith(*many(1..200).toTypedArray())
+        playing = channel("150").copy(playlistId = id)
+        await("150") { rule.onAllNodes(hasText("Channel 150")).fetchSemanticsNodes().isNotEmpty() }
+        rule.mainClock.advanceTimeBy(1_000)
+        list().performScrollToIndex(20)
+        rule.waitForIdle()
+
+        // Everything is made again from what was saved, as when the font size is changed.
+        onTab = false
+        rule.waitForIdle()
+        onTab = true
+        awaitText("Channel 21")
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertTrue(there(hasText("Channel 21")))
+        assertFalse(there(hasText("Channel 150")))
+
+        playing = channel("180").copy(playlistId = id)
+        awaitText("Channel 180")
+        // Closed and opened again, it is a change.
+        playing = null
+        rule.waitForIdle()
+        list().performScrollToIndex(20)
+        playing = channel("180").copy(playlistId = id)
+        awaitText("Channel 180")
+    }
+
+    @Test fun the_list_stays_where_it_is_after_reordering() {
+        val id = app.playlistWith(many(1..60))
+        favorite(id, *(1..60).map { "$it" }.toTypedArray())
+        shelf(id, Shelf.Favorites)
+        playing = channel("50").copy(playlistId = id)
+        start()
+        awaitText("Channel 50")
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.onNodeWithText("Reorder").performClick()
+        awaitText("Done")
+        list().performScrollToIndex(0)
+        rule.waitForIdle()
+        rule.onNodeWithText("Done").performClick()
+        awaitText("Reorder")
+        await("the list") { there(hasText("Channel 1")) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        assertTrue(there(hasText("Channel 1")))
+        assertFalse(there(hasText("Channel 50")))
     }
 
     private fun saved(id: Long) = runBlocking { app.db.libraryDao().favorites(id, LIVE).map { it.key } }

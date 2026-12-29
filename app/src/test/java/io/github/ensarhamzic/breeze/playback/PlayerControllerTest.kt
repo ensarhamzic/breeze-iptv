@@ -1062,6 +1062,35 @@ class PlayerControllerTest {
         assertEquals(Playing, state)
     }
 
+    @Test fun a_failed_channel_has_nothing_to_pause() = test {
+        player.onOpen = { player.fail(UNREACHABLE) }
+        run { play(channel()) }
+        pass(60_000)
+        run { pause() }
+        assertEquals(Failed(UNREACHABLE), state)
+        assertTrue(headphones.isWatched)
+        player.onOpen = { player.ready() }
+        run { networkReturned() }
+        pass(300)
+        assertEquals(Playing, state)
+    }
+
+    @Test fun it_knows_whether_the_channel_has_played() = test {
+        val hasPlayed = { controller.hasPlayed.value }
+        player.onOpen = { player.fail(UNREACHABLE) }
+        run { play(channel("1")) }
+        pass(2_000)
+        assertFalse(hasPlayed())
+        player.onOpen = { player.ready() }
+        pass(10_000)
+        assertTrue(hasPlayed())
+        player.onOpen = {}
+        run { player.fail(UNREACHABLE) }
+        assertTrue(hasPlayed())
+        run { play(channel("2")) }
+        assertFalse(hasPlayed())
+    }
+
     @Test fun headphones_are_watched_only_while_something_is_meant_to_play() = test {
         assertFalse(headphones.isWatched)
         run { play(movie) }

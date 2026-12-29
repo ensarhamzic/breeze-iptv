@@ -51,6 +51,7 @@ import io.github.ensarhamzic.breeze.ui.shell.progressOf
 /** Dark enough for white icons and large text on a white picture. */
 private val scrim = Color.Black.copy(alpha = 0.5f)
 private val panel = Color(0xD90A1114)
+private val faded = Color.White.copy(alpha = 0.5f)
 private val buttonShape = RoundedCornerShape(14.dp)
 
 /** What the controls need to know and what they can do. */
@@ -63,6 +64,7 @@ internal class PlayerActions(
     val onFavorite: () -> Unit,
     /** Null if this device has no picture in picture. */
     val onPictureInPicture: (() -> Unit)?,
+    val canBeSmall: Boolean,
     val screen: PlayerScreenState,
 )
 
@@ -73,7 +75,7 @@ internal fun SmallControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().
     Row(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
         FavoriteButton(actions)
         actions.onPictureInPicture?.let {
-            IconAction(R.drawable.ic_picture_in_picture, stringResource(R.string.picture_in_picture), it)
+            IconAction(R.drawable.ic_picture_in_picture, stringResource(R.string.picture_in_picture), it, enabled = actions.canBeSmall)
         }
     }
     IconAction(
@@ -142,7 +144,7 @@ internal fun FullControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().b
                 TextAction(stringResource(R.string.audio), { screen.open(PlayerSheet.AUDIO) }, actions.hasAudio)
                 TextAction(stringResource(R.string.subtitles), { screen.open(PlayerSheet.SUBTITLES) }, actions.hasSubtitles)
                 TextAction(stringResource(R.string.aspect_ratio), { screen.open(PlayerSheet.ASPECT) })
-                actions.onPictureInPicture?.let { TextAction(stringResource(R.string.picture_in_picture), it) }
+                actions.onPictureInPicture?.let { TextAction(stringResource(R.string.picture_in_picture), it, actions.canBeSmall) }
                 TextAction(stringResource(R.string.lock), screen::lock)
             }
             IconAction(
@@ -217,11 +219,13 @@ internal fun LiveBadge(modifier: Modifier = Modifier) = Text(
 )
 
 @Composable
-internal fun IconAction(@DrawableRes icon: Int, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) = Box(
-    modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick),
+internal fun IconAction(
+    @DrawableRes icon: Int, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+) = Box(
+    modifier.size(48.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = onClick),
     Alignment.Center,
 ) {
-    Icon(painterResource(icon), description, Modifier.size(24.dp), tint = Color.White)
+    Icon(painterResource(icon), description, Modifier.size(24.dp), tint = if (enabled) Color.White else faded)
 }
 
 @Composable
@@ -234,7 +238,7 @@ private fun TextAction(text: String, onClick: () -> Unit, enabled: Boolean = tru
 ) {
     Text(
         text,
-        color = if (enabled) Color.White else Color.White.copy(alpha = 0.5f),
+        color = if (enabled) Color.White else faded,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         style = MaterialTheme.typography.bodySmall,
@@ -260,18 +264,19 @@ internal fun MessageButton(text: String, isMain: Boolean, onClick: () -> Unit) =
     )
 }
 
-/** A few words over the picture, such as how loud it is now. */
+/** A few words over the picture, such as how loud it is now. [isSmall] is for the small window. */
 @Composable
-internal fun Pill(modifier: Modifier = Modifier, content: @Composable () -> Unit) = Row(
-    modifier.background(panel, buttonShape).padding(horizontal = 14.dp, vertical = 10.dp),
-    Arrangement.spacedBy(10.dp),
+internal fun Pill(modifier: Modifier = Modifier, isSmall: Boolean = false, content: @Composable () -> Unit) = Row(
+    modifier.background(panel, buttonShape)
+        .then(if (isSmall) Modifier.padding(horizontal = 10.dp, vertical = 6.dp) else Modifier.padding(horizontal = 14.dp, vertical = 10.dp)),
+    Arrangement.spacedBy(if (isSmall) 6.dp else 10.dp),
     Alignment.CenterVertically,
 ) { content() }
 
 @Composable
-internal fun PillText(text: String) = Text(
+internal fun PillText(text: String, isSmall: Boolean = false) = Text(
     text,
     color = Color.White,
     fontWeight = FontWeight.SemiBold,
-    style = MaterialTheme.typography.bodyMedium,
+    style = if (isSmall) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium,
 )

@@ -90,7 +90,12 @@ class PlayerRandomTest {
                 2 -> ask("play the same") { play(item) }
                 3 -> if (controller.current.value != null) ask("resume") { resume() }
                 4 -> if (controller.current.value != null) ask("retry") { retry() }
-                5 -> { log += "pause"; quiet = true; asked = false; controller.pause() }
+                5 -> {
+                    log += "pause"
+                    // What failed has nothing to pause, and may still return.
+                    if (controller.state.value !is PlayState.Failed) { quiet = true; asked = false }
+                    controller.pause()
+                }
                 6 -> { log += "unplug"; if (headphones.isWatched) { quiet = true; asked = false }; headphones.unplug() }
                 7 -> if (random.nextInt(4) == 0) { log += "stop"; asked = false; controller.stop() }
                 8 -> tap("seek") { seekTo(random.nextLong(100_000)) }

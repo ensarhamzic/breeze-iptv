@@ -543,6 +543,21 @@ class LibraryTest {
         assertEquals(1, library.placeOn(ID, LIVE, Shelf.Favorites, "c"))
     }
 
+    @Test fun neighbors_in_an_older_order_skip_what_is_gone() = runBlocking {
+        refresh("a", "b", "c", "d")
+        listOf("a", "b", "c", "d", "x").forEachIndexed { at, key -> watch(key, at = at + 1L) }
+        val order = listOf("a", "x", "b", "c", "d")
+        suspend fun next(key: String, step: Int) = library.recentNeighbor(order, ID, LIVE, key, step)?.key
+
+        assertEquals(listOf("b", "d", "a"), listOf(next("a", 1), next("a", -1), next("b", -1)))
+        // Also from one that is gone itself.
+        assertEquals("b", next("x", 1))
+        library.removeRecent(ID, LIVE, "b")
+        assertEquals("c", next("a", 1))
+        listOf("c", "d").forEach { library.removeRecent(ID, LIVE, it) }
+        assertNull(next("a", 1))
+    }
+
     @Test fun an_empty_list_has_no_neighbors() = runBlocking {
         refresh("a")
 

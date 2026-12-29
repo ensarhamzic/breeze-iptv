@@ -3,6 +3,7 @@ package io.github.ensarhamzic.breeze.ui.live
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -127,17 +128,23 @@ private val settling = 500.milliseconds
 
 /**
  * Moves the list when [playing] changes, but no more than it takes to see that channel. [find] gives
- * the place of one that is not loaded.
+ * the place of one that is not loaded. [seen] remembers for which channel that was done, for as long as
+ * the list is only away or made again.
  */
 @Composable
 internal fun KeepInSight(
     playing: Item?,
+    seen: MutableState<String?>,
     list: LazyListState,
     channels: LazyPagingItems<Item>,
     find: suspend (key: String) -> Int?,
 ) = LaunchedEffect(list, playing?.playlistId, playing?.key) {
     val key = playing?.key ?: return@LaunchedEffect
-    val place = channels.itemSnapshotList.find(listOf(key))?.place ?: find(key) ?: return@LaunchedEffect
+    val name = "${playing.playlistId} $key"
+    if (seen.value == name) return@LaunchedEffect
+    val place = channels.itemSnapshotList.find(listOf(key))?.place ?: find(key)
+    seen.value = name
+    if (place == null) return@LaunchedEffect
     // The picture above the list makes it shorter only with the next layout.
     withTimeoutOrNull(settling) {
         snapshotFlow { list.layoutInfo.viewportSize }.collect { list.showRow(place) }

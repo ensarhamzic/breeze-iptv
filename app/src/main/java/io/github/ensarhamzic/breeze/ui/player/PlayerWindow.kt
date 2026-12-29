@@ -1,9 +1,11 @@
 package io.github.ensarhamzic.breeze.ui.player
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.media.AudioManager
 import android.os.Build
 import android.provider.Settings
@@ -79,6 +81,20 @@ internal fun PlayerWindow(player: PlayerViewModel) {
 /** How loud or bright it is now, to show it for a moment. A new one for every change. */
 internal class Level(val action: DragAction, val percent: Int)
 
+/** Where the setting for the brightness ends on phones that do not say it: 8 to 14 bits. */
+private val usualEnds = listOf(255, 1023, 2047, 4095, 8191, 16383)
+
+/**
+ * The brightness of the phone from 0 to 1. [stored] is its setting, which begins with 1 and ends with
+ * [most]. If it does not fit in there, the range is not known. Then it is the smallest usual one that
+ * has room for it, so that the first swipe does not make the picture dark.
+ */
+internal fun brightnessOf(stored: Int?, most: Int?): Float {
+    if (stored == null || stored < 1) return 0.5f
+    val end = most?.takeIf { it > 1 && stored <= it } ?: usualEnds.firstOrNull { stored <= it } ?: return 0.5f
+    return (stored - 1f) / (end - 1)
+}
+
 /** The volume of the phone and the brightness of this window alone. */
 internal class Levels(private val context: Context, private val activity: Activity?) {
     private val audio = context.getSystemService(AudioManager::class.java)
@@ -109,9 +125,13 @@ internal class Levels(private val context: Context, private val activity: Activi
         }
     }
 
+    @SuppressLint("DiscouragedApi")
     private fun phoneBrightness(): Float {
-        val stored = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
-        return ((stored - 1) / 254f).coerceIn(0f, 1f)
+        val stored = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1)
+        // Android has no question for this, but the makers of phones have to set it here.
+        val system = Resources.getSystem()
+        val id = system.getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android")
+        return brightnessOf(stored, if (id == 0) null else system.getInteger(id))
     }
 
     fun slide(action: DragAction, up: Float, height: Float) {

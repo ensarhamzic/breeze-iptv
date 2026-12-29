@@ -2,10 +2,7 @@ package io.github.ensarhamzic.breeze.ui.player
 
 import android.content.pm.ActivityInfo
 import android.os.Bundle
-import android.os.Looper
 import android.os.Parcel
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
@@ -18,149 +15,37 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
-import coil3.ImageLoader
 import io.github.ensarhamzic.breeze.data.Aspect
-import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.playback.FailReason
 import io.github.ensarhamzic.breeze.playback.PictureSize
 import io.github.ensarhamzic.breeze.playback.Track
 import io.github.ensarhamzic.breeze.playback.TrackKind
-import io.github.ensarhamzic.breeze.ui.FinishFrames
-import io.github.ensarhamzic.breeze.ui.HOUR
-import io.github.ensarhamzic.breeze.ui.NOW
-import io.github.ensarhamzic.breeze.ui.TestApp
 import io.github.ensarhamzic.breeze.ui.channel
-import io.github.ensarhamzic.breeze.ui.shell.BreezeShell
-import io.github.ensarhamzic.breeze.ui.shell.Pictures
-import io.github.ensarhamzic.breeze.ui.theme.BreezeTheme
-import java.util.concurrent.TimeUnit
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
-/** The player inside the whole app, with a player that plays nothing. */
-@RunWith(RobolectricTestRunner::class)
-@Config(qualifiers = "w400dp-h800dp-xhdpi")
-class PlayerScreenTest {
-    @get:Rule(order = 0) val folder = TemporaryFolder()
-
-    @get:Rule(order = 1) val frames = FinishFrames()
-
-    @get:Rule(order = 2) val rule = createAndroidComposeRule<ComponentActivity>()
-
-    private lateinit var app: TestApp
-    private lateinit var player: PlayerViewModel
-
-    @Before fun open() {
-        app = TestApp(folder.root)
-        app.stream.picture.value = PictureSize(1280, 720, 1f)
-    }
-
-    @After fun close() {
-        rule.activityRule.scenario.onActivity { it.setContent {} }
-        rule.waitForIdle()
-        app.close()
-    }
-
-    private val pictures by lazy { Pictures(ImageLoader(rule.activity)) }
-
-    private fun start(vararg channels: Item): Long {
-        val id = app.playlistWith(channels.toList())
-        rule.activityRule.scenario.onActivity { activity ->
-            activity.setContent {
-                BreezeTheme(dark = true) {
-                    BreezeShell(app.playlists, { app.live() }, { app.player().also { player = it } }, pictures, {})
-                }
-            }
-        }
-        awaitText(channels.first().name)
-        return id
-    }
-
-    private fun startWithThree() = start(channel("1"), channel("2"), channel("3"))
-
-    private fun pass(ms: Long) {
-        shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
-        rule.mainClock.advanceTimeBy(ms)
-        rule.waitForIdle()
-    }
-
-    private fun await(what: String, condition: () -> Boolean) = rule.waitUntil(what, 10_000) {
-        shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
-        rule.waitForIdle()
-        condition()
-    }
-
-    private fun there(matcher: SemanticsMatcher) = rule.onAllNodes(matcher).fetchSemanticsNodes().any { it.layoutInfo.isPlaced }
-
-    private fun awaitText(text: String) = await(text) { there(hasText(text, substring = true)) }
-
-    private fun row(name: String) =
-        rule.onNode(hasText(name) and hasClickAction() and hasAnyAncestor(hasScrollToIndexAction()))
-
-    private fun picture() = rule.onNodeWithContentDescription("Picture")
-
-    private fun button(name: String) = rule.onNode((hasText(name) or hasContentDescription(name)) and hasClickAction())
-
-    private fun hasButton(name: String) = there((hasText(name) or hasContentDescription(name)) and hasClickAction())
-
-    private fun play(name: String = "Channel 1") {
-        row(name).performClick()
-        await("$name plays") { app.stream.isOpen && app.stream.opens.last().item.title == name }
-    }
-
-    private fun showControls() {
-        if (!hasButton("Pause") && !hasButton("Play")) picture().performClick()
-        rule.waitForIdle()
-    }
-
-    private fun fullScreen() {
-        showControls()
-        button("Full screen").performClick()
-        rule.waitForIdle()
-    }
-
-    private fun back() {
-        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
-        rule.waitForIdle()
-    }
-
-    private fun swipe(from: Offset, by: Offset) {
-        picture().performTouchInput { swipe(from, from + by, 200) }
-        rule.waitForIdle()
-    }
-
-    private fun programme(id: Long, from: Int, title: String) = app.db.openHelper.writableDatabase.execSQL(
-        "INSERT INTO Programme (playlistId, epgId, start, stop, title) VALUES (?, 'one', ?, ?, ?)",
-        arrayOf<Any>(id, NOW + from * HOUR, NOW + (from + 1) * HOUR, title),
-    )
-
+class PlayerScreenTest : PlayerTest() {
     // Opening and closing
 
     @Test fun a_tap_opens_the_channel_above_the_same_list() {
@@ -170,7 +55,7 @@ class PlayerScreenTest {
         play()
 
         picture().assertIsDisplayed()
-        await("the program") { there(hasText("Evening News \u00b7 until", substring = true)) }
+        await("the program") { there(hasText("Evening News") and hasText("until", substring = true)) }
         rule.onNodeWithText("Next: Weather").assertIsDisplayed()
         row("Channel 1").assertIsSelected()
         row("Channel 2").assertIsDisplayed()
@@ -454,6 +339,7 @@ class PlayerScreenTest {
         assertFalse(there(busy))
         pass(700)
         assertTrue(there(busy))
+        rule.onNodeWithText("Connecting\u2026").assertIsDisplayed()
         rule.runOnUiThread { app.stream.ready() }
         pass(100)
         assertFalse(there(busy))
@@ -466,6 +352,16 @@ class PlayerScreenTest {
         rule.runOnUiThread { app.stream.fail(FailReason.UNREACHABLE) }
         pass(100)
         rule.onNodeWithText("Reconnecting\u2026").assertIsDisplayed()
+    }
+
+    @Test fun a_channel_that_never_played_does_not_reconnect() {
+        app.stream.onOpen = { app.stream.fail(FailReason.UNREACHABLE) }
+        startWithThree()
+        play0("Connecting\u2026")
+        pass(3_000)
+        rule.onNodeWithText("Connecting\u2026").assertIsDisplayed()
+        assertFalse(there(hasText("Reconnecting", substring = true)))
+        assertTrue("The screen stays on", app.stream.views.last()!!.keepScreenOn)
     }
 
     @Test fun a_channel_that_fails_says_why_and_offers_the_next() {
@@ -483,9 +379,30 @@ class PlayerScreenTest {
         assertFalse(there(hasText("This channel isn't working.")))
     }
 
-    private fun play0() {
+    private fun play0(until: String = "This channel isn't working.") {
         row("Channel 1").performClick()
-        awaitText("This channel isn't working.")
+        awaitText(until)
+    }
+
+    @Test fun the_only_channel_has_no_next_one() {
+        app.stream.onOpen = { app.stream.fail(FailReason.UNSUPPORTED, forGood = true) }
+        start(channel("1"))
+        play0()
+        await("no next channel") { !hasButton("Next channel") }
+        assertTrue(hasButton("Retry"))
+    }
+
+    @Test @Config(qualifiers = "w800dp-h400dp-land-xhdpi") fun a_swipe_on_the_only_channel_does_nothing() {
+        start(channel("1"))
+        play()
+        fullScreen()
+        pass(4_000)
+        assertFalse(hasButton("Exit full screen"))
+        swipe(Offset(800f, 400f), Offset(-300f, 0f))
+        pass(500)
+        assertFalse(hasButton("Exit full screen"))
+        assertEquals(1, app.stream.opens.size)
+        assertFalse(SemanticsActions.CustomActions in picture().fetchSemanticsNode().config)
     }
 
     @Test fun a_channel_without_a_picture_shows_its_name() {
@@ -512,6 +429,27 @@ class PlayerScreenTest {
         rule.waitForIdle()
         row("Channel 2").assertIsDisplayed()
         assertEquals(1, app.stream.opens.size)
+    }
+
+    @Test fun after_radio_nobody_sees_the_picture_from_before_it() {
+        startWithThree()
+        play()
+        app.stream.picture.value = null
+        play("Channel 2")
+        pass(800)
+        rule.onNodeWithContentDescription("Channel 2").assertIsDisplayed()
+
+        app.stream.onOpen = {}
+        play("Channel 3")
+        pass(1_000)
+        assertFalse(there(hasContentDescription("Channel 2")))
+        rule.onNode(hasTestTag("cover")).assertIsDisplayed()
+        rule.runOnUiThread {
+            app.stream.picture.value = PictureSize(1280, 720, 1f)
+            app.stream.ready()
+        }
+        pass(1_000)
+        assertFalse(there(hasTestTag("cover")))
     }
 
     // Other sizes
@@ -542,6 +480,23 @@ class PlayerScreenTest {
         app.stream.onOpen = { app.stream.fail(FailReason.REFUSED, forGood = true) }
         rule.runOnUiThread { app.stream.fail(FailReason.REFUSED, forGood = true) }
         awaitText("This channel isn't working.")
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f) fun the_end_time_is_never_cut_off() {
+        val id = start(channel("1", epgId = "one"), channel("2"))
+        programme(id, 0, "A very long title of a program that would need many lines on such a small screen")
+        play()
+        awaitText("until")
+        val end = rule.onNode(hasText("until", substring = true), useUnmergedTree = true).assertIsDisplayed()
+        val layouts = ArrayList<TextLayoutResult>()
+        end.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        val text = layouts.single()
+        assertEquals("On one line, and all of it", 1, text.lineCount)
+        assertEquals(text.layoutInput.text.length, text.getLineEnd(0, visibleEnd = true))
+        assertTrue(text.getLineRight(0) <= text.size.width)
+        assertFalse("long title" in text.layoutInput.text)
+        assertTrue(end.getUnclippedBoundsInRoot().right <= 320.dp)
     }
 
     // Logins

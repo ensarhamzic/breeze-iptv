@@ -87,13 +87,14 @@
     <string name="volume_level">Volume %1$d%%</string>
     <string name="next_channel">Next channel</string>
     <string name="previous_channel">Previous channel</string>
-    <!-- Example: Evening News · until 21:50 -->
-    <string name="on_until">%1$s · until %2$s</string>
+    <!-- Behind the name of a program. Example: Evening News · until 21:50 -->
+    <string name="until">· until %1$s</string>
     <string name="next_programme">Next: %1$s</string>
     <string name="next">Next</string>
     <!-- Example: 21:50 Weather -->
     <string name="at_time">%1$s %2$s</string>
     <string name="opening">Opening</string>
+    <string name="connecting">Connecting\u2026</string>
     <string name="reconnecting">Reconnecting\u2026</string>
     <string name="channel_failed">This channel isn\'t working.</string>
     <string name="failed_refused">The server refused it.</string>

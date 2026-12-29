@@ -17,51 +17,64 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.playback.PictureSize
 import io.github.ensarhamzic.breeze.playback.PlayState
+import kotlinx.coroutines.flow.combine
 
 /** Carries nothing: it only says that the button in the small window was pressed. */
 private const val TOGGLE = "io.github.ensarhamzic.breeze.TOGGLE_PLAYING"
 
+/** Whether there is something to watch in a small window: a picture that moves, or soon will again. */
+internal fun canBeSmall(state: PlayState, hasPlayed: Boolean): Boolean =
+    state == PlayState.Playing || (state is PlayState.Opening && hasPlayed)
+
 /** The window of Android that keeps the picture over other apps. */
 internal class SmallWindow(private val activity: ComponentActivity) {
-    /** Where the picture is now, so that the window grows out of it. */
-    var from by mutableStateOf<Rect?>(null)
-
+    /** Where the picture is, or was before the window became small, so that it grows out of there. */
+    private var from: Rect? = null
     private var picture: PictureSize? = null
-    private var isPlaying = false
-    private var isPaused = false
+    private var state: PlayState = PlayState.Idle
+    private var canStart = false
 
     fun enter() {
-        activity.enterPictureInPictureMode(params())
+        if (canStart) activity.enterPictureInPictureMode(params())
     }
 
     /** Before Android 12 the app has to ask when it is left. */
     fun appIsLeft() {
-        if (isPlaying && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) enter()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) enter()
     }
 
-    fun update(state: PlayState, picture: PictureSize?) {
-        isPlaying = state == PlayState.Playing
-        isPaused = state == PlayState.Paused
+    /** Tells only Android. Nothing in the app is drawn again for it. */
+    fun movedTo(bounds: Rect) {
+        // While it is small these are its own bounds.
+        if (bounds == from || activity.isInPictureInPictureMode) return
+        from = bounds
+        activity.setPictureInPictureParams(params())
+    }
+
+    fun update(state: PlayState, hasPlayed: Boolean, picture: PictureSize?) {
+        this.state = state
+        canStart = canBeSmall(state, hasPlayed)
         if (picture != null) this.picture = picture
         activity.setPictureInPictureParams(params())
     }
 
-    private fun params(): PictureInPictureParams {
-        val label = activity.getString(if (isPaused) R.string.play else R.string.pause)
-        val icon = Icon.createWithResource(activity, if (isPaused) R.drawable.ic_play else R.drawable.ic_pause)
+    internal fun params(): PictureInPictureParams {
+        val (text, image) = when (state) {
+            PlayState.Paused -> R.string.play to R.drawable.ic_play
+            is PlayState.Failed -> R.string.retry to R.drawable.ic_retry
+            else -> R.string.pause to R.drawable.ic_pause
+        }
+        val label = activity.getString(text)
+        val icon = Icon.createWithResource(activity, image)
         val toggle = PendingIntent.getBroadcast(
             activity, 0, Intent(TOGGLE).setPackage(activity.packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -70,7 +83,7 @@ internal class SmallWindow(private val activity: ComponentActivity) {
             .setAspectRatio(windowRatio(picture))
             .setActions(listOf(RemoteAction(icon, label, label, toggle)))
             .setSourceRectHint(from)
-            .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(isPlaying) }
+            .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAutoEnterEnabled(canStart) }
             .build()
     }
 }
@@ -83,11 +96,10 @@ internal fun rememberSmallWindow(player: PlayerViewModel): SmallWindow? {
         val isPossible = activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
         if (isPossible) SmallWindow(activity) else null
     } ?: return null
-    val state by player.controller.state.collectAsStateWithLifecycle()
-    val picture by player.controller.picture.collectAsStateWithLifecycle()
-    // Not while it is small: it would be asked to grow out of itself.
-    val from = window.from.takeIf { !player.screen.isPictureInPicture }
-    LaunchedEffect(state, picture, from) { window.update(state, picture) }
+    LaunchedEffect(window, player) {
+        with(player.controller) { combine(state, hasPlayed, picture, ::Triple) }
+            .collect { (state, hasPlayed, picture) -> window.update(state, hasPlayed, picture) }
+    }
 
     DisposableEffect(activity) {
         val left = Runnable { window.appIsLeft() }
@@ -117,6 +129,7 @@ internal fun rememberSmallWindow(player: PlayerViewModel): SmallWindow? {
 
 private fun PlayerViewModel.smallWindowChanged(activity: ComponentActivity, isSmall: Boolean) {
     screen.isPictureInPicture = isSmall
+    screen.hide()
     val isSeen = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     controller.setPictureInPicture(isSmall && isSeen)
     if (!isSmall && !isSeen) {
