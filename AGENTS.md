@@ -27,6 +27,7 @@ On Windows run these in Git Bash. `local.properties` must contain `sdk.dir`. Bui
 ./gradlew :app:testDebugUnitTest                        # unit tests
 ./gradlew :app:testDebugUnitTest --tests '*M3uParserTest'   # one class
 ./gradlew :app:assembleDebug                            # debug APK
+./gradlew :app:assembleBenchmark                        # like the release, with the debug key: only for measuring
 
 # Emulator: check the serial with `adb devices` first
 export ANDROID_SERIAL=emulator-5554
