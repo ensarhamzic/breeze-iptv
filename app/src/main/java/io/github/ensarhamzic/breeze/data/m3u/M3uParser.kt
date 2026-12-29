@@ -56,6 +56,12 @@ private const val GROUP = "#EXTGRP:"
 private val byteOrderMark = "efbbbf".decodeHex()
 private val episodeNumber =
     Regex("""^(.+?)\s+[Ss](\d{1,3})\s?[Ee](\d{1,4})(?=$|[\s\-–:|.\[(])""")
+private const val TITLE_SEPARATORS = "-–—:|"
+
+private val nextAttribute = Regex("""[A-Za-z][\w-]*=""")
+// Hyphenated, as playlist attributes are and words of a name are not.
+private val laterAttribute = Regex("""\s[A-Za-z]+-[\w-]*="""")
+private val fileOrId = Regex("""\d+|[^@]+\.[A-Za-z0-9]{2,4}""")
 
 /**
  * Checks the first character before any line is read, so that a large response of another kind is
@@ -105,7 +111,7 @@ private fun readAttributes(line: String, from: Int, into: MutableMap<String, Str
                 var end: Int
                 if (line.getOrNull(start) == '"') {
                     start++
-                    end = line.indexOf('"', start)
+                    end = closingQuote(line, start)
                     if (end < 0) {
                         // Never closed: read on as unquoted text so the name is still found.
                         i = start
@@ -127,6 +133,37 @@ private fun readAttributes(line: String, from: Int, into: MutableMap<String, Str
     return -1
 }
 
+/**
+ * The quote that ends the value starting at [from], or -1. Values can hold unescaped quotes, so a
+ * quote counts only if another attribute or the name can follow it. Failing that, the first one.
+ */
+private fun closingQuote(line: String, from: Int): Int {
+    val first = line.indexOf('"', from)
+    var quote = first
+    while (quote >= 0) {
+        var next = quote + 1
+        while (next < line.length && line[next].isWhitespace()) next++
+        val closes = when {
+            next == line.length -> true
+            line[next] == ',' -> laterAttribute.find(line, next) == null
+            else -> nextAttribute.matchesAt(line, next)
+        }
+        if (closes) return quote
+        quote = line.indexOf('"', quote + 1)
+    }
+    return first
+}
+
+/** The file name or id the URL ends in, or nothing if that could be part of a login. */
+private fun urlName(url: String): String {
+    val end = url.indexOfAny(charArrayOf('?', '#'))
+    // A slash further on can mean that the '?' or '#' belongs to a password.
+    if (end >= 0 && url.indexOf('/', end) >= 0) return ""
+    val address = if (end < 0) url else url.substring(0, end)
+    val last = address.substringAfter("://").substringAfter('/', "").substringAfterLast('/')
+    return if ('@' !in last && fileOrId.matches(last)) last else ""
+}
+
 private fun media(info: Info, url: String): M3uEntry.Media {
     // Without the query, which can hold the login.
     val address = url.substringBefore('?').substringBefore('#')
@@ -136,7 +173,7 @@ private fun media(info: Info, url: String): M3uEntry.Media {
     } else {
         address
     }
-    val name = info.name.ifEmpty { info.attributes["tvg-name"] ?: path.substringAfterLast('/') }
+    val name = info.name.ifEmpty { info.attributes["tvg-name"] ?: urlName(url) }
     var type = when {
         path.contains("/movie/", ignoreCase = true) -> ItemType.MOVIE
         path.contains("/series/", ignoreCase = true) -> ItemType.SERIES
@@ -159,5 +196,7 @@ private fun media(info: Info, url: String): M3uEntry.Media {
 
 private fun seriesPart(name: String): SeriesPart? {
     val (title, season, number) = episodeNumber.find(name)?.destructured ?: return null
-    return SeriesPart(title.trim(), season.toInt(), number.toInt())
+    val cleaned = title.trim().trimEnd { it.isWhitespace() || it in TITLE_SEPARATORS }
+    if (cleaned.isEmpty()) return null
+    return SeriesPart(cleaned, season.toInt(), number.toInt())
 }

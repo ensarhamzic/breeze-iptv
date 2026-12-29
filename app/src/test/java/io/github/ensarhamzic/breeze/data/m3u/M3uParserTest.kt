@@ -99,6 +99,21 @@ class M3uParserTest {
     }
 
     @Test
+    fun strips_separators_from_the_series_title() {
+        fun item(name: String) = entry("-1,$name", "http://example.test:8080/series/demo/secret/1.mkv")
+
+        for (name in listOf("Dark - S01 E02", "Dark | S01E02", "Dark: S01E02", "Dark \u2013 S01E02", "Dark \u2014 | S01E02")) {
+            assertEquals(name, "Dark", item(name).series?.title)
+        }
+        assertEquals("Dark (2017)", item("Dark (2017) S01 E02").series?.title)
+        assertEquals("Dark.", item("Dark. S01 E02").series?.title)
+
+        val bare = item("- S01 E02")
+        assertEquals(ItemType.MOVIE, bare.type)
+        assertNull(bare.series)
+    }
+
+    @Test
     fun series_url_without_number_is_a_movie() {
         for (name in listOf("Dark (2017)", "S01E02", "Dark S01E02x")) {
             val item = entry("-1,$name", "http://example.test:8080/series/demo/secret/1.mkv")
@@ -152,9 +167,59 @@ class M3uParserTest {
     fun falls_back_to_tvg_name_then_last_path_segment() {
         assertEquals("Backup", entry("-1 tvg-name=\"Backup\",").name)
         assertEquals("7.ts", entry("-1,", "http://example.test:8080/demo/secret/7.ts?token=secret").name)
-        assertEquals("get.php", entry("-1", "http://example.test:8080/get.php?password=a/secret").name)
+        assertEquals("get.php", entry("-1", "http://example.test:8080/get.php?password=secret").name)
+        assertEquals("", entry("-1", "http://example.test:8080/get.php?password=a/secret").name)
         assertEquals("", entry("-1,", "http://demo:secret@example.test:8080?password=secret").name)
         assertEquals("", entry("-1,", "http://example.test:8080/demo/secret/").name)
+    }
+
+    @Test
+    fun never_names_an_entry_after_a_login() {
+        val urls = listOf(
+            "http://example.test:8080/live/demo/se#cret/1.ts",
+            "http://example.test:8080/live/demo/se?cret/1.ts",
+            "http://example.test:8080/live/demo/se.cr?et/1.ts",
+            "http://example.test:8080/demo/secret",
+            "http://demo:se#cret@example.test:8080",
+            "demo:secret@example.test",
+            "http://example.test:8080/demo/secret@example.test",
+        )
+
+        for (url in urls) assertEquals(url, "", entry("-1,", url).name)
+    }
+
+    @Test
+    fun names_an_entry_after_a_file_or_an_id() {
+        assertEquals("12345", entry("-1,", "http://example.test:8080/demo/secret/12345").name)
+        assertEquals("film.mkv", entry("-1,", "http://example.test:8080/movie/demo/secret/film.mkv").name)
+    }
+
+    @Test
+    fun quote_and_comma_inside_a_value_stay_out_of_the_name() {
+        val item = entry(
+            "-1 tvg-name=\"A \"B\", C\" tvg-logo=\"http://example.test/a.png?password=secret\" " +
+                "group-title=\"X\",A",
+        )
+
+        assertEquals("A", item.name)
+        assertEquals("X", item.group)
+        assertEquals("http://example.test/a.png?password=secret", item.logo)
+    }
+
+    @Test
+    fun keeps_quotes_inside_values_and_names() {
+        val item = entry("-1 group-title=\"The \"Best\" TV\",The \"Best\", Ever")
+
+        assertEquals("The \"Best\" TV", item.group)
+        assertEquals("The \"Best\", Ever", item.name)
+    }
+
+    @Test
+    fun finds_the_name_after_an_unclosed_quote() {
+        val item = entry("-1 tvg-id=\"a.b\" group-title=\"News,One")
+
+        assertEquals("One", item.name)
+        assertEquals("a.b", item.epgId)
     }
 
     @Test
