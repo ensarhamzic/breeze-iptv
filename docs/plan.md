@@ -274,7 +274,7 @@ class RefreshService {
 }
 ```
 
-- [ ] **1.** Write the failing tests:
+- [x] **1.** Write the failing tests:
 ```kotlin
 @Test fun cut_m3u_keeps_old_list()               // 100 old; cut off after 10 → still 100, Failed(INTERRUPTED)
 @Test fun less_than_half_asks_first()            // 100 old, 49 new → 100 stay, MuchSmaller(100, 49)
@@ -287,11 +287,11 @@ class RefreshService {
 @Test fun missing_category_goes_to_other()       // categoryKey "" → category "Other" at the end
 @Test fun m3u_series_become_one_item()           // 3 episodes of one series → 1 SERIES Item and 3 Episode
 ```
-- [ ] **2.** Import: batches of 1,000 into `Staged*`, then one transaction deletes the old rows and runs `INSERT ... SELECT`. Room announces changes per table, so writing straight into `Item` would keep reloading the visible list. M3U replaces all types at once.
-- [ ] **3.** M3U key: the first 16 hex characters of SHA-256 of `withoutSpelling(hide(url))`, so a new password does not change it. Series key: SHA-256 of `searchText(title)` and the group. On a duplicate key, the first entry stays. An entry without a name is labeled "Untitled".
-- [ ] **4.** Run: `--tests '*RefreshServiceTest'`. Expected: PASS.
-- [ ] **5.** `ImportBenchmark`: a generated M3U of 150,000 entries from a local server. Expected on the device: under 30 s and less than 100 MB of extra memory.
-- [ ] **6.** Commit: `Refresh catalog without losing old list`
+- [x] **2.** Import: batches of 1,000 into `Staged*`, then one transaction deletes the old rows and runs `INSERT ... SELECT`. Room announces changes per table, so writing straight into `Item` would keep reloading the visible list. M3U replaces all types at once.
+- [x] **3.** M3U key: the first 16 hex characters of SHA-256 of `withoutSpelling(hide(url))`, so a new password does not change it. Series key: SHA-256 of `searchText(title)` and the group. On a duplicate key, the first entry stays. An entry without a name is labeled "Untitled".
+- [x] **4.** Run: `--tests '*RefreshServiceTest'`. Expected: PASS.
+- [x] **5.** `ImportBenchmark`: a generated M3U of 150,000 entries from a local server. Expected on the device: under 30 s and less than 100 MB of extra memory.
+- [x] **6.** Commit: `Refresh catalog without losing old list`
 
 ### Task 7: TV guide
 
