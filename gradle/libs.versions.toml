@@ -14,7 +14,8 @@ okhttp = "5.5.1"
 # The version OkHttp 5.5.1 brings; raise them together.
 okio = "3.18.1"
 moshi = "1.15.2"
-coil = "3.7.0"
+# 3.7.0 needs compileSdk 37.1.
+coil = "3.6.3"
 coroutines = "1.11.0"
 serialization = "1.13.0"
 # Raise media3 only together with org.jellyfin.media3:media3-ffmpeg-decoder.
@@ -44,6 +45,10 @@ datastore-preferences = { module = "androidx.datastore:datastore-preferences", v
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+paging-common = { module = "androidx.paging:paging-common", version.ref = "paging" }
+paging-compose = { module = "androidx.paging:paging-compose", version.ref = "paging" }
+coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
+coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
 work-testing = { module = "androidx.work:work-testing", version.ref = "work" }

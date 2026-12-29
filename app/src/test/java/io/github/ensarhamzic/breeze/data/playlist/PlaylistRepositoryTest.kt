@@ -12,6 +12,8 @@ import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.db.Playlist
 import io.github.ensarhamzic.breeze.data.db.PlaylistKind
+import io.github.ensarhamzic.breeze.data.db.Shelf
+import io.github.ensarhamzic.breeze.data.db.Watch
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
 import io.github.ensarhamzic.breeze.data.xtream.LoadException
@@ -248,12 +250,18 @@ class PlaylistRepositoryTest {
         db.catalogDao().insertEpisodes(listOf(Episode(id, "s", "e", 1, 1, "Pilot", null, null)))
         val columns = "playlistId, epgId, start, stop, title"
         db.openHelper.writableDatabase.execSQL("INSERT INTO Programme ($columns) VALUES ($id, 'one.hr', 0, 1, 'News')")
+        db.libraryDao().setFavorite(id, ItemType.LIVE, "1", true)
+        db.libraryDao().setHidden(id, ItemType.LIVE, "c", true)
+        db.libraryDao().recordWatch(Watch(id, ItemType.LIVE, "1", positionMs = 0, durationMs = 0, watchedAt = 1))
+        val owned = listOf("Item", "Category", "Episode", "Programme", "Favorite", "HiddenCategory", "Watch")
+        for (table in owned) assertEquals(table, 1, count(table))
+        settings.setShelf(id, Shelf.Of("c"))
 
         repository.remove(id)
 
-        for (table in listOf("Playlist", "Item", "Category", "Episode", "Programme")) {
-            assertEquals(table, 0, count(table))
-        }
+        for (table in owned + "Playlist") assertEquals(table, 0, count(table))
+        // It names a category, which is nobody's business once the playlist is gone.
+        assertEquals(Shelf.All, settings.shelf(id).first())
     }
 
     @Test fun renaming_keeps_the_refresh_state_and_asks_no_server() = runBlocking {

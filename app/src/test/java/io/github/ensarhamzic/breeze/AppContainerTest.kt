@@ -3,7 +3,12 @@ package io.github.ensarhamzic.breeze
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import io.github.ensarhamzic.breeze.data.db.Item
+import io.github.ensarhamzic.breeze.data.db.ItemType.LIVE
 import io.github.ensarhamzic.breeze.data.playlist.Source
+import io.github.ensarhamzic.breeze.data.refresh.RefreshState.Idle
+import io.github.ensarhamzic.breeze.data.refresh.RefreshState.MuchSmaller
+import io.github.ensarhamzic.breeze.data.refresh.Shrunk
 import io.github.ensarhamzic.breeze.ui.FakeSecretBox
 import io.github.ensarhamzic.breeze.ui.response
 import java.util.concurrent.CopyOnWriteArrayList
@@ -66,6 +71,33 @@ class AppContainerTest {
 
         assertEquals(listOf("/list.m3u", "/guide.xml"), requests)
     }
+
+    @Test fun a_smaller_list_is_asked_about_and_can_be_accepted() {
+        val id = add()
+        val old = (1..10).map { Item(id, LIVE, "old$it", "Old", "old", null, "c", it, "one.test", null, null) }
+        runBlocking { container.db.catalogDao().insertItems(old) }
+
+        runBlocking { container.loadPlaylist(id).join() }
+        assertEquals(MuchSmaller(listOf(Shrunk(LIVE, 10, 1))), container.refresh.state(id).value)
+
+        runBlocking { container.loadPlaylist(id, acceptSmaller = true).join() }
+        assertEquals(Idle, container.refresh.state(id).value)
+    }
+
+    @Test fun the_guide_loads_for_the_old_list_when_the_new_one_is_much_smaller() {
+        val id = add()
+        guideAddress(id)
+        val old = (1..10).map { Item(id, LIVE, "old$it", "Old", "old", null, "c", it, "one.test", null, null) }
+        runBlocking { container.db.catalogDao().insertItems(old) }
+
+        runBlocking { container.loadPlaylist(id).join() }
+
+        assertEquals(listOf("/list.m3u", "/guide.xml"), requests)
+    }
+
+    private fun guideAddress(id: Long) = container.db.openHelper.writableDatabase.execSQL(
+        "UPDATE Playlist SET guideUrl = ? WHERE id = ?", arrayOf<Any>(server.url("/guide.xml").toString(), id),
+    )
 
     @Test fun a_failed_list_is_not_followed_by_anything() {
         val id = add()

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.ensarhamzic.breeze.data.db.Shelf
 import java.io.File
 import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
@@ -35,6 +36,24 @@ data class Settings(
 private val refreshEvery = stringPreferencesKey("refreshEvery")
 private val themeKey = stringPreferencesKey("theme")
 private val activePlaylist = longPreferencesKey("activePlaylist")
+
+private fun shelfKey(playlistId: Long) = stringPreferencesKey("liveShelf.$playlistId")
+
+private const val CATEGORY = "category:"
+
+private fun writeShelf(shelf: Shelf): String = when (shelf) {
+    Shelf.All -> "all"
+    Shelf.Favorites -> "favorites"
+    Shelf.Recent -> "recent"
+    is Shelf.Of -> CATEGORY + shelf.categoryKey
+}
+
+private fun readShelf(text: String?): Shelf = when {
+    text == "favorites" -> Shelf.Favorites
+    text == "recent" -> Shelf.Recent
+    text?.startsWith(CATEGORY) == true -> Shelf.Of(text.removePrefix(CATEGORY))
+    else -> Shelf.All
+}
 
 private val readAgainAfter = 10.seconds
 
@@ -79,6 +98,19 @@ class SettingsStore(private val store: DataStore<Preferences>) {
             val id = new.activePlaylist
             if (id == null) preferences.remove(activePlaylist) else preferences[activePlaylist] = id
         }
+    }
+
+    /** What the Live tab of a playlist showed last. */
+    fun shelf(playlistId: Long): Flow<Shelf> =
+        store.data.map { readShelf(it[shelfKey(playlistId)]) }.distinctUntilChanged()
+
+    suspend fun setShelf(playlistId: Long, shelf: Shelf) {
+        store.edit { it[shelfKey(playlistId)] = writeShelf(shelf) }
+    }
+
+    /** For a playlist that is removed. */
+    suspend fun forgetShelf(playlistId: Long) {
+        store.edit { it.remove(shelfKey(playlistId)) }
     }
 
     private fun read(preferences: Preferences): Settings {

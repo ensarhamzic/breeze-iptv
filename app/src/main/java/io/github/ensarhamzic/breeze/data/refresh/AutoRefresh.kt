@@ -32,7 +32,8 @@ private fun isWaiting(triedAt: Long?, wait: Duration, now: Long) =
     triedAt != null && now - triedAt in 0 until wait.inWholeMilliseconds
 
 /**
- * The refreshing that nobody asked for, from the background job and from opening the app. It throws
+ * The refreshing that nobody asked for, from the background job and from opening the app, and the guide
+ * that comes with a list. It throws
  * only on cancellation and an [Error]: what goes wrong is tried again later.
  */
 class AutoRefresh(
@@ -65,6 +66,16 @@ class AutoRefresh(
         }
     }
 
+    /**
+     * Refreshes the guide of the playlist if it is due, whatever the settings and earlier failures say.
+     * For after a list refresh that the person asked for.
+     */
+    suspend fun loadGuide(playlistId: Long) {
+        checking.getOrPut(playlistId) { Mutex() }.withLock {
+            quietly { checkGuide(playlistId, asked = true) }
+        }
+    }
+
     private suspend fun checkList(playlistId: Long) {
         val every = settings.settings.first().refreshEvery
         val playlist = dao.playlist(playlistId) ?: return
@@ -77,15 +88,16 @@ class AutoRefresh(
         lists.refresh(playlistId)
     }
 
-    private suspend fun checkGuide(playlistId: Long) {
-        if (settings.settings.first().refreshEvery == RefreshEvery.MANUAL) return
+    private suspend fun checkGuide(playlistId: Long, asked: Boolean = false) {
+        if (!asked && settings.settings.first().refreshEvery == RefreshEvery.MANUAL) return
         // A stopped check leaves its list refresh running, and a server may allow only one connection.
         lists.awaitRunning(playlistId)
         // Read after the list, which can bring a new guide address.
         val playlist = dao.playlist(playlistId) ?: return
         val now = clock()
         if (!isStale(playlist.guideUpdatedAt, guideEvery, now)) return
-        if (isWaiting(playlist.guideTriedAt, guideWait, now) || !guides.hasSomethingToLoad(playlist)) return
+        if (!asked && isWaiting(playlist.guideTriedAt, guideWait, now)) return
+        if (!guides.hasSomethingToLoad(playlist)) return
         // Again, because the network can be gone after the list.
         if (!online()) return
         dao.setGuideTried(playlistId, playlist.secret, now)

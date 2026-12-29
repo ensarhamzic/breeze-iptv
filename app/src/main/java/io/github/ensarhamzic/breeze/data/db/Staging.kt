@@ -22,6 +22,7 @@ import androidx.room.RoomWarnings
 )
 data class StagedItem(@Embedded val item: Item)
 
+@Suppress(RoomWarnings.INDEX_FROM_EMBEDDED_ENTITY_IS_DROPPED)
 @Entity(
     primaryKeys = ["playlistId", "type", "key"],
     foreignKeys = [

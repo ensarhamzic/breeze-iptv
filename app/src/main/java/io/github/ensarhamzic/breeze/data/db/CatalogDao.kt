@@ -84,7 +84,8 @@ interface CatalogDao {
 }
 
 /**
- * Items whose name contains every word of [query], ignoring case and diacritics. Names that start
+ * Items whose name contains every word of [query], ignoring case and diacritics. Hidden categories are left
+ * out. Names that start
  * with the first word come first, then shorter names, then playlist order.
  */
 suspend fun CatalogDao.search(
@@ -98,14 +99,17 @@ suspend fun CatalogDao.search(
 
     // instr, not LIKE, so that % and _ in a query are ordinary characters.
     val matches = words.joinToString("") { " AND instr(searchName, ?) > 0" }
-    val sql = "SELECT * FROM Item WHERE playlistId = ? AND type = ?$matches " +
+    val sql = "SELECT * FROM Item WHERE playlistId = ? AND type = ? AND $NOT_HIDDEN$matches " +
         "ORDER BY instr(searchName, ?) = 1 DESC, length(searchName), position LIMIT ?"
 
     return items(
         RoomRawQuery(sql) { statement ->
             var index = 1
-            statement.bindLong(index++, playlistId)
-            statement.bindText(index++, type.name)
+            // The list, and then what is hidden in it.
+            repeat(2) {
+                statement.bindLong(index++, playlistId)
+                statement.bindText(index++, type.name)
+            }
             words.forEach { statement.bindText(index++, it) }
             statement.bindText(index++, words.first())
             statement.bindLong(index, limit.toLong())

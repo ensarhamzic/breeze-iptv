@@ -22,11 +22,14 @@ sealed interface RefreshState {
 
     /**
      * Some types have fewer than half as many items as before, so their old lists are still there;
-     * with M3U the others are too. The counts are of those types only, because growth in another one
-     * would hide the loss.
+     * with M3U the others are too. Only those types are in [types], because growth in another one would
+     * hide the loss.
      */
-    data class MuchSmaller(val before: Int, val after: Int) : RefreshState
+    data class MuchSmaller(val types: List<Shrunk>) : RefreshState
 }
+
+/** A type with the number of items it has, and that of the list that was held back. */
+data class Shrunk(val type: ItemType, val before: Int, val after: Int)
 
 /**
  * Refreshes playlists, each one at most once at a time. The work runs in [scope], so it goes on
@@ -60,6 +63,14 @@ class RefreshService(private val importer: CatalogImporter, private val scope: C
             } ?: return
             running.join()
         }
+    }
+
+    /** Takes the question of a [RefreshState.MuchSmaller] away until the next refresh. */
+    fun dismiss(playlistId: Long) {
+        val state = mutableState(playlistId)
+        val current = state.value
+        // Not if a refresh has begun in the meantime.
+        if (current is RefreshState.MuchSmaller) state.compareAndSet(current, RefreshState.Idle)
     }
 
     /**

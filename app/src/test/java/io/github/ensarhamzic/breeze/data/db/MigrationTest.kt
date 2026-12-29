@@ -84,6 +84,29 @@ class MigrationTest {
         }
     }
 
+    @Test fun from_4_keeps_the_list_and_adds_the_library() = runBlocking {
+        val file = File(folder.root, "test.db")
+        create(file, version = 4).use {
+            it.execSQL("INSERT INTO Playlist VALUES (5, 'Demo', 'M3U', x'0102', 1, 2, 3, 4, NULL, NULL, 6, 7)")
+            it.execSQL("INSERT INTO Item VALUES (5, 'LIVE', 'k', 'One', 'one', NULL, 'c', 0, 'one.hr', 'ts', NULL)")
+            it.execSQL("INSERT INTO Category VALUES (5, 'LIVE', 'c', 'News', 0)")
+        }
+
+        val db = openBreezeDb(RuntimeEnvironment.getApplication(), file.path)
+        try {
+            assertEquals(6L, db.catalogDao().playlist(5)!!.triedAt)
+            assertEquals(listOf("One"), db.catalogDao().search(5, ItemType.LIVE, "one").map { it.name })
+            val library = db.libraryDao()
+            library.setFavorite(5, ItemType.LIVE, "k", true)
+            library.recordWatch(Watch(5, ItemType.LIVE, "k", positionMs = 0, durationMs = 0, watchedAt = 1))
+            library.setHidden(5, ItemType.LIVE, "c", true)
+            val shelves = library.shelves(5, ItemType.LIVE).first()
+            assertEquals(Shelves(emptyList(), listOf(CategoryCount("c", "News", 1, true)), 1, 1), shelves)
+        } finally {
+            db.close()
+        }
+    }
+
     /** The database as an app with that [version] left it, made from the exported schema. */
     private fun create(file: File, version: Int): SQLiteDatabase {
         val schema = File("schemas/${BreezeDb::class.java.name}/$version.json").readText()

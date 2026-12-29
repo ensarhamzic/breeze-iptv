@@ -197,6 +197,35 @@ class AutoRefreshTest {
         assertEquals(emptyList<String>(), check(id))
     }
 
+    /** What a refresh the person asked for does after the list. */
+    private suspend fun askedGuide(id: Long): List<String> {
+        requests.clear()
+        auto.loadGuide(id)
+        return requests.toList()
+    }
+
+    @Test fun a_guide_that_was_asked_for_loads_whatever_the_setting() = runBlocking {
+        val id = add()
+        every(RefreshEvery.MANUAL)
+        service.refresh(id)
+
+        assertEquals(listOf(GUIDE), askedGuide(id))
+        assertEquals(START, row(id).guideUpdatedAt)
+        pass(11.hours)
+        assertEquals("still fresh", emptyList<String>(), askedGuide(id))
+        pass(1.hours)
+        assertEquals(listOf(GUIDE), askedGuide(id))
+    }
+
+    @Test fun a_guide_that_was_asked_for_does_not_wait_after_a_failure() = runBlocking {
+        val id = add()
+        reply(GUIDE, "", 500)
+        check(id)
+        assertEquals(emptyList<String>(), check(id))
+
+        assertEquals(listOf(GUIDE), askedGuide(id))
+    }
+
     @Test fun a_clock_moved_back_refreshes_both() = runBlocking {
         val id = add()
         check(id)

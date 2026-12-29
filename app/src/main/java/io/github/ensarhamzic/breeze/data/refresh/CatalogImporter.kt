@@ -424,7 +424,7 @@ class CatalogImporter(
                 RefreshResult(RefreshState.Idle)
             } else {
                 RefreshResult(
-                    RefreshState.MuchSmaller(smaller.before.values.sum(), smaller.after.values.sum()),
+                    RefreshState.MuchSmaller(smaller.types()),
                     TurnedDown(source, smaller.after),
                 )
             }
@@ -436,6 +436,8 @@ private fun isMuchSmaller(before: Int, after: Int) = after * 2 < before
 /** The old and new counts of the types that would become much smaller, and were held back. */
 private class Smaller(val before: Map<ItemType, Int>, val after: Map<ItemType, Int>) {
     operator fun plus(other: Smaller) = Smaller(before + other.before, after + other.after)
+
+    fun types(): List<Shrunk> = before.map { (type, count) -> Shrunk(type, count, after.getValue(type)) }
 }
 
 /** What is written in one transaction. */

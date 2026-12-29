@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.ensarhamzic.breeze.data.db.Shelf
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +48,17 @@ class SettingsStoreTest {
             val chosen = Settings(RefreshEvery.MANUAL, ThemeMode.DARK, activePlaylist = 7)
             store.update { chosen }
             assertEquals(chosen, store.settings.first())
+        }
+    }
+
+    @Test fun keeps_a_shelf_for_every_playlist() = runBlocking {
+        withStore { store, _ ->
+            val shelves = listOf(Shelf.Favorites, Shelf.Recent, Shelf.All, Shelf.Of("favorites"), Shelf.Of(""))
+            shelves.forEachIndexed { i, shelf -> store.setShelf(i.toLong(), shelf) }
+            store.update { it.copy(theme = ThemeMode.DARK) }
+
+            assertEquals(shelves, shelves.indices.map { store.shelf(it.toLong()).first() })
+            assertEquals(Shelf.All, store.shelf(99).first())
         }
     }
 

@@ -195,6 +195,9 @@ class RefreshServiceTest {
         db.catalogDao().insertCategories(listOf(Category(id, type, "c", "Old", 0)))
     }
 
+    private fun smaller(before: Int, after: Int, type: ItemType = LIVE) =
+        MuchSmaller(listOf(Shrunk(type, before, after)))
+
     // What is stored
 
     private fun <T> read(sql: String, row: (android.database.Cursor) -> T): List<T> =
@@ -247,13 +250,13 @@ class RefreshServiceTest {
         db.catalogDao().setLastError(id, row(id).secret, "UNREACHABLE")
         reply("/list", channels(49))
 
-        assertEquals(MuchSmaller(100, 49), service.refresh(id))
+        assertEquals(smaller(100, 49), service.refresh(id))
 
         assertOldKept(100)
         assertNothingStaged()
         assertNull(row(id).updatedAt)
         assertNull(row(id).lastError)
-        assertEquals(MuchSmaller(100, 49), service.state(id).value)
+        assertEquals(smaller(100, 49), service.state(id).value)
     }
 
     @Test fun exactly_half_is_not_much_smaller() = runBlocking {
@@ -270,7 +273,7 @@ class RefreshServiceTest {
         val id = addXtream()
         oldItems(id, 100)
 
-        assertEquals(MuchSmaller(100, 0), service.refresh(id))
+        assertEquals(smaller(100, 0), service.refresh(id))
 
         assertOldKept(100)
     }
@@ -280,7 +283,7 @@ class RefreshServiceTest {
         oldItems(id, 100)
         reply("/list", HEADER)
 
-        assertEquals(MuchSmaller(100, 0), service.refresh(id))
+        assertEquals(smaller(100, 0), service.refresh(id))
 
         assertOldKept(100)
     }
@@ -432,7 +435,7 @@ class RefreshServiceTest {
         reply("get_vod_streams", json(12))
         reply("get_series", json(1, id = "series_id"))
 
-        assertEquals(MuchSmaller(20, 5), service.refresh(id))
+        assertEquals(MuchSmaller(listOf(Shrunk(LIVE, 10, 4), Shrunk(SERIES, 10, 1))), service.refresh(id))
 
         assertOldKept(10, LIVE)
         assertEquals(12, names(id, MOVIE).size)
@@ -459,7 +462,7 @@ class RefreshServiceTest {
         oldItems(id, 10, MOVIE)
         reply("/list", channels(20) + movies(4))
 
-        assertEquals(MuchSmaller(10, 4), service.refresh(id))
+        assertEquals(smaller(10, 4, MOVIE), service.refresh(id))
 
         assertOldKept(10, LIVE)
         assertOldKept(10, MOVIE)
@@ -474,6 +477,30 @@ class RefreshServiceTest {
         assertEquals(0, count("Category"))
     }
 
+    @Test fun a_dismissed_question_comes_back_with_the_next_refresh() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 100)
+        reply("/list", channels(49))
+        service.refresh(id)
+
+        service.dismiss(id)
+        assertEquals(Idle, service.state(id).value)
+        assertOldKept(100)
+
+        assertEquals(smaller(100, 49), service.refresh(id))
+        assertEquals(smaller(100, 49), service.state(id).value)
+    }
+
+    @Test fun only_a_question_can_be_dismissed() = runBlocking {
+        val id = addM3u()
+        reply("/list", "", 500)
+        service.refresh(id)
+
+        service.dismiss(id)
+
+        assertEquals(Failed(LoadError.UNREACHABLE), service.state(id).value)
+    }
+
     // What accepting allows
 
     @Test fun accepting_does_not_allow_an_empty_list() = runBlocking {
@@ -483,7 +510,7 @@ class RefreshServiceTest {
         service.refresh(id)
         reply("/list", HEADER)
 
-        assertEquals(MuchSmaller(100, 0), service.refresh(id, acceptSmaller = true))
+        assertEquals(smaller(100, 0), service.refresh(id, acceptSmaller = true))
         assertOldKept(100)
 
         // Now the person has seen that it is empty.
@@ -509,10 +536,10 @@ class RefreshServiceTest {
         oldItems(id, 100, MOVIE)
         reply("get_live_streams", json(49))
         reply("get_vod_streams", json(100))
-        assertEquals(MuchSmaller(100, 49), service.refresh(id))
+        assertEquals(smaller(100, 49), service.refresh(id))
         reply("get_vod_streams", "[]")
 
-        assertEquals(MuchSmaller(100, 0), service.refresh(id, acceptSmaller = true))
+        assertEquals(smaller(100, 0, MOVIE), service.refresh(id, acceptSmaller = true))
 
         assertEquals(49, names(id, LIVE).size)
         assertEquals(100, names(id, MOVIE).size)
@@ -523,10 +550,10 @@ class RefreshServiceTest {
         oldItems(id, 100, LIVE)
         oldItems(id, 10, MOVIE)
         reply("/list", channels(49) + movies(10))
-        assertEquals(MuchSmaller(100, 49), service.refresh(id))
+        assertEquals(smaller(100, 49), service.refresh(id))
         reply("/list", channels(49))
 
-        assertEquals(MuchSmaller(110, 49), service.refresh(id, acceptSmaller = true))
+        assertEquals(MuchSmaller(listOf(Shrunk(LIVE, 100, 49), Shrunk(MOVIE, 10, 0))), service.refresh(id, acceptSmaller = true))
 
         assertOldKept(100, LIVE)
         assertOldKept(10, MOVIE)
@@ -540,7 +567,7 @@ class RefreshServiceTest {
         service.refresh(id)
         reply("/list", channels(49))
         // Both of the types that would shrink are in the counts.
-        assertEquals(MuchSmaller(110, 49), service.refresh(id, acceptSmaller = true))
+        assertEquals(MuchSmaller(listOf(Shrunk(LIVE, 100, 49), Shrunk(MOVIE, 10, 0))), service.refresh(id, acceptSmaller = true))
 
         assertEquals(Idle, service.refresh(id, acceptSmaller = true))
 
@@ -552,7 +579,7 @@ class RefreshServiceTest {
         val id = addXtream()
         oldItems(id, 100, LIVE)
         reply("get_live_streams", json(49))
-        assertEquals(MuchSmaller(100, 49), service.refresh(id))
+        assertEquals(smaller(100, 49), service.refresh(id))
         reply("get_vod_streams", "", 500)
         assertEquals(Failed(LoadError.UNREACHABLE), service.refresh(id, acceptSmaller = true))
         assertEquals(49, names(id, LIVE).size)
@@ -561,7 +588,7 @@ class RefreshServiceTest {
         reply("get_live_streams", json(49))
         reply("get_vod_streams", "[]")
 
-        assertEquals(MuchSmaller(100, 49), service.refresh(id, acceptSmaller = true))
+        assertEquals(smaller(100, 49), service.refresh(id, acceptSmaller = true))
 
         assertEquals(100, names(id, LIVE).size)
     }
@@ -571,7 +598,7 @@ class RefreshServiceTest {
         oldItems(id, 100)
         reply("/list", channels(49))
 
-        assertEquals(MuchSmaller(100, 49), service.refresh(id, acceptSmaller = true))
+        assertEquals(smaller(100, 49), service.refresh(id, acceptSmaller = true))
 
         assertOldKept(100)
     }
@@ -589,8 +616,8 @@ class RefreshServiceTest {
         val accepting = async(start = CoroutineStart.UNDISPATCHED) { service.refresh(id, acceptSmaller = true) }
         body.release.countDown()
 
-        assertEquals(MuchSmaller(100, 10), plain.await())
-        assertEquals(MuchSmaller(100, 10), accepting.await())
+        assertEquals(smaller(100, 10), plain.await())
+        assertEquals(smaller(100, 10), accepting.await())
         assertOldKept(100)
     }
 
@@ -799,7 +826,7 @@ class RefreshServiceTest {
         assertEquals(2, names(id, SERIES).size)
 
         oldItems(id, 5, MOVIE)
-        assertEquals(MuchSmaller(5, 0), service.refresh(id))
+        assertEquals(smaller(5, 0, MOVIE), service.refresh(id))
         assertOldKept(5, MOVIE)
     }
 
@@ -892,7 +919,7 @@ class RefreshServiceTest {
         val id = addM3u()
         oldItems(id, 100)
         reply("/list", channels(1))
-        assertEquals(MuchSmaller(100, 1), service.refresh(id))
+        assertEquals(smaller(100, 1), service.refresh(id))
         requests.clear()
         val body = Stalling(HEADER, channel(1))
         reply("/list", body)
@@ -907,7 +934,7 @@ class RefreshServiceTest {
         assertEquals(1, requests.size)
         body.release.countDown()
 
-        assertEquals(MuchSmaller(100, 1), plain.await())
+        assertEquals(smaller(100, 1), plain.await())
         assertEquals(Idle, accepting.await())
         assertEquals(1, count("Item"))
         assertEquals(2, requests.size)
@@ -1042,7 +1069,7 @@ class RefreshServiceTest {
         playlists.edit(id, "Demo", m3uSource(path = "/new"))
         body.release.countDown()
 
-        assertEquals(MuchSmaller(100, 3), running.await())
+        assertEquals(smaller(100, 3), running.await())
         assertOldKept(100)
     }
 

@@ -34,7 +34,8 @@ data class Playlist(
         ForeignKey(Playlist::class, ["id"], ["playlistId"], onDelete = ForeignKey.CASCADE),
     ],
     indices = [
-        Index("playlistId", "type", "position"),
+        // The category too, so that skipping hidden ones needs no look at the row.
+        Index("playlistId", "type", "position", "categoryKey"),
         Index("playlistId", "type", "categoryKey", "position"),
     ],
 )
@@ -58,6 +59,7 @@ data class Item(
     foreignKeys = [
         ForeignKey(Playlist::class, ["id"], ["playlistId"], onDelete = ForeignKey.CASCADE),
     ],
+    indices = [Index("playlistId", "type", "position")],
 )
 data class Category(
     val playlistId: Long,

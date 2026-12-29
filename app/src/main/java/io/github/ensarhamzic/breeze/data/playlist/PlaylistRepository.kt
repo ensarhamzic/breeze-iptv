@@ -86,6 +86,7 @@ class PlaylistRepository(
         dao.deletePlaylist(id)
         val next = dao.playlists().first().firstOrNull()?.id
         settings.update { if (it.activePlaylist == id) it.copy(activePlaylist = next) else it }
+        settings.forgetShelf(id)
     }
 
     suspend fun select(id: Long) = settings.update { it.copy(activePlaylist = id) }

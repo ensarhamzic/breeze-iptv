@@ -70,10 +70,13 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
         scope.launch { autoRefresh.checkActive() }
     }
 
-    /** Returns at once; the list, and after it the guide, load by themselves. */
-    fun loadPlaylist(id: Long): Job = scope.launch {
-        // After a failed list, the check would only ask the same server again.
-        if (refresh.refresh(id) == RefreshState.Idle) autoRefresh.check(id)
+    /**
+     * For when the person asks for it. Returns at once; the list, and after it the guide, load by
+     * themselves. [acceptSmaller] is as in [RefreshService.refresh].
+     */
+    fun loadPlaylist(id: Long, acceptSmaller: Boolean = false): Job = scope.launch {
+        // After a failed list, the guide would only ask the same server again.
+        if (refresh.refresh(id, acceptSmaller) !is RefreshState.Failed) autoRefresh.loadGuide(id)
     }
 
     /** Keeps the background job in line with the settings for as long as the process lives. */
