@@ -31,6 +31,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -67,6 +69,7 @@ class AutoRefreshTest {
     private val replies = HashMap<String, () -> MockResponse>()
 
     @Volatile private var now = START
+    @Volatile private var online = true
 
     private lateinit var db: BreezeDb
     private lateinit var settings: SettingsStore
@@ -95,7 +98,7 @@ class AutoRefreshTest {
         val labels = CatalogLabels(other = "Other", untitled = "Untitled")
         service = RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels, clock = { now }), scope)
         val guide = GuideImporter(db, playlists, http, clock = { now })
-        auto = AutoRefresh(db.catalogDao(), playlists, settings, service, guide, clock = { now })
+        auto = AutoRefresh(db.catalogDao(), playlists, settings, service, guide, online = { online }, clock = { now })
     }
 
     @After fun close() {
@@ -392,6 +395,61 @@ class AutoRefreshTest {
 
         assertTrue(check.isCancelled)
         assertEquals(START, row(id).guideTriedAt)
+    }
+
+    @Test fun without_a_network_nothing_is_asked_and_no_attempt_counts() = runBlocking {
+        val id = add()
+        db.openHelper.writableDatabase.execSQL("UPDATE Playlist SET lastError = 'UNREACHABLE'")
+        online = false
+
+        assertEquals(emptyList<String>(), check(id))
+        assertNull(row(id).triedAt)
+        assertNull(row(id).guideTriedAt)
+        assertEquals("UNREACHABLE", row(id).lastError)
+
+        online = true
+        val asked = check(id)
+        assertTrue(asked.askedForList() && asked.askedForGuide())
+    }
+
+    @Test fun a_network_lost_after_the_list_leaves_the_guide_for_later() = runBlocking {
+        val id = add()
+        replies["get_series"] = {
+            online = false
+            MockResponse.Builder().body("[]").build()
+        }
+
+        assertTrue(!check(id).askedForGuide())
+        assertEquals(START, row(id).triedAt)
+        assertEquals(START, row(id).updatedAt)
+        assertNull(row(id).guideTriedAt)
+    }
+
+    @Test fun the_guide_waits_for_a_list_that_a_stopped_check_left_running() = runBlocking {
+        val id = add()
+        check(id)
+        pass(24.hours)
+        requests.clear()
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        replies[LIVE] = {
+            asked.countDown()
+            answer.await(10, TimeUnit.SECONDS)
+            MockResponse.Builder().body("""[{"stream_id":1,"name":"One","epg_channel_id":"one.hr"}]""").build()
+        }
+        val stopped = launch(Dispatchers.Default) { auto.check(id) }
+        assertTrue(asked.await(10, TimeUnit.SECONDS))
+        stopped.cancelAndJoin()
+
+        val next = launch(Dispatchers.Default) { auto.check(id) }
+        // It cannot finish while the list is loading, however long it is given.
+        assertNull(withTimeoutOrNull(1_000) { next.join() })
+        assertTrue(!requests.askedForGuide())
+
+        answer.countDown()
+        withTimeout(10_000) { next.join() }
+        assertEquals(GUIDE, requests.last())
+        assertEquals(1, requests.count { it == GUIDE })
     }
 
     private object PlainBox : SecretBox {

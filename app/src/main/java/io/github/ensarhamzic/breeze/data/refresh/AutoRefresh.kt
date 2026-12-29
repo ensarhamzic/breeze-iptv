@@ -41,6 +41,7 @@ class AutoRefresh(
     private val settings: SettingsStore,
     private val lists: RefreshService,
     private val guides: GuideImporter,
+    private val online: () -> Boolean,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /** So that of two checks of a playlist, the second one sees what the first one did. */
@@ -69,6 +70,8 @@ class AutoRefresh(
         val playlist = dao.playlist(playlistId) ?: return
         val now = clock()
         if (!isStale(playlist.updatedAt, every, now) || isWaiting(playlist.triedAt, listWait, now)) return
+        // Without a network nothing is tried, so there is nothing to wait after either.
+        if (!online()) return
         // Before the request, so that it counts also if the process is killed during it.
         dao.setTried(playlistId, playlist.secret, now)
         lists.refresh(playlistId)
@@ -76,11 +79,15 @@ class AutoRefresh(
 
     private suspend fun checkGuide(playlistId: Long) {
         if (settings.settings.first().refreshEvery == RefreshEvery.MANUAL) return
+        // A stopped check leaves its list refresh running, and a server may allow only one connection.
+        lists.awaitRunning(playlistId)
         // Read after the list, which can bring a new guide address.
         val playlist = dao.playlist(playlistId) ?: return
         val now = clock()
         if (!isStale(playlist.guideUpdatedAt, guideEvery, now)) return
         if (isWaiting(playlist.guideTriedAt, guideWait, now) || !guides.hasSomethingToLoad(playlist)) return
+        // Again, because the network can be gone after the list.
+        if (!online()) return
         dao.setGuideTried(playlistId, playlist.secret, now)
         guides.refresh(playlistId)
     }

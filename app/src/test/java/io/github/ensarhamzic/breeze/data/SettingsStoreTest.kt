@@ -4,15 +4,23 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -50,6 +58,25 @@ class SettingsStoreTest {
             }
             assertEquals(Settings(RefreshEvery.H24, ThemeMode.SYSTEM), store.settings.first())
         }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun the_theme_is_the_default_while_unreadable_and_then_the_saved_one() = runTest {
+        var reads = 0
+        val store = SettingsStore(
+            object : DataStore<Preferences> {
+                override val data = flow {
+                    if (reads++ == 0) throw IOException("busy")
+                    emit(preferencesOf(stringPreferencesKey("theme") to "DARK"))
+                }
+
+                override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences) =
+                    error("Not written")
+            },
+        )
+
+        assertEquals(listOf(ThemeMode.SYSTEM, ThemeMode.DARK), store.theme.take(2).toList())
+        assertTrue(testScheduler.currentTime > 0)
     }
 
     private suspend fun withStore(block: suspend (SettingsStore, DataStore<Preferences>) -> Unit) {

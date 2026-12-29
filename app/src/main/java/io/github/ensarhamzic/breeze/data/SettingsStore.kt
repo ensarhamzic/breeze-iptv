@@ -9,11 +9,17 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
+import java.io.IOException
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 
 /** How often lists are refreshed by themselves. */
 enum class RefreshEvery(val hours: Int?) { H12(12), H24(24), H48(48), MANUAL(null) }
@@ -27,8 +33,22 @@ data class Settings(
 )
 
 private val refreshEvery = stringPreferencesKey("refreshEvery")
-private val theme = stringPreferencesKey("theme")
+private val themeKey = stringPreferencesKey("theme")
 private val activePlaylist = longPreferencesKey("activePlaylist")
+
+private val readAgainAfter = 10.seconds
+
+/**
+ * Reads again after a failed read, for as long as it takes. [meanwhile] can stand in for the value
+ * that could not be read.
+ */
+fun <T> Flow<T>.retryUnreadable(meanwhile: suspend FlowCollector<T>.() -> Unit = {}): Flow<T> =
+    retryWhen { cause, _ ->
+        if (cause !is IOException) return@retryWhen false
+        meanwhile()
+        delay(readAgainAfter)
+        true
+    }
 
 /** A damaged file is replaced by the defaults instead of stopping the app. */
 fun settingsStore(
@@ -45,11 +65,17 @@ fun settingsStore(
 class SettingsStore(private val store: DataStore<Preferences>) {
     val settings: Flow<Settings> = store.data.map(::read)
 
+    /** The default while the settings cannot be read. */
+    val theme: Flow<ThemeMode> = settings
+        .map { it.theme }
+        .retryUnreadable { emit(Settings().theme) }
+        .distinctUntilChanged()
+
     suspend fun update(change: (Settings) -> Settings) {
         store.edit { preferences ->
             val new = change(read(preferences))
             preferences[refreshEvery] = new.refreshEvery.name
-            preferences[theme] = new.theme.name
+            preferences[themeKey] = new.theme.name
             val id = new.activePlaylist
             if (id == null) preferences.remove(activePlaylist) else preferences[activePlaylist] = id
         }
@@ -59,7 +85,7 @@ class SettingsStore(private val store: DataStore<Preferences>) {
         val defaults = Settings()
         return Settings(
             refreshEvery = named(preferences[refreshEvery]) ?: defaults.refreshEvery,
-            theme = named(preferences[theme]) ?: defaults.theme,
+            theme = named(preferences[themeKey]) ?: defaults.theme,
             activePlaylist = preferences[activePlaylist],
         )
     }

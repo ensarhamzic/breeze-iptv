@@ -28,11 +28,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import io.github.ensarhamzic.breeze.data.Settings
 import io.github.ensarhamzic.breeze.data.ThemeMode
 import io.github.ensarhamzic.breeze.ui.theme.BreezeTheme
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
 
 // What enableEdgeToEdge puts behind the navigation buttons if nothing else is said.
 private val lightScrim = Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
@@ -42,10 +39,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val settings = (application as BreezeApp).container.settings.settings
+        val settings = (application as BreezeApp).container.settings
         setContent {
-            val theme by remember { settings.map { it.theme }.catch { emit(Settings().theme) } }
-                .collectAsState(initial = null)
+            val theme by remember { settings.theme }.collectAsState(initial = null)
             // Until it is read only the window shows, so that the wrong colors never do.
             theme?.let { Content(it) }
         }

@@ -16,6 +16,7 @@ import io.github.ensarhamzic.breeze.data.refresh.CatalogImporter
 import io.github.ensarhamzic.breeze.data.refresh.CatalogLabels
 import io.github.ensarhamzic.breeze.data.refresh.RefreshService
 import io.github.ensarhamzic.breeze.data.refresh.followSettings
+import io.github.ensarhamzic.breeze.data.refresh.isOnline
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +59,7 @@ class AppContainer(context: Context) {
     val guide: GuideImporter by lazy { GuideImporter(db, playlists, http) }
 
     val autoRefresh: AutoRefresh by lazy {
-        AutoRefresh(db.catalogDao(), playlists, settings, refresh, guide)
+        AutoRefresh(db.catalogDao(), playlists, settings, refresh, guide, online = { isOnline(appContext) })
     }
 
     /** Returns at once; the check goes on by itself. */

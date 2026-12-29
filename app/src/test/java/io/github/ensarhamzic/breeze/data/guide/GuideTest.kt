@@ -213,6 +213,18 @@ class GuideTest {
 
     // From the plan
 
+    @Test fun channels_without_guide_ids_ask_no_server() = runBlocking {
+        val id = addXtream()
+        db.catalogDao().insertItems(
+            listOf(Item(id, ItemType.LIVE, "1", "One", "one", null, "", 0, null, null, null)),
+        )
+        reply(guide(programme("a", 0.0, 1.0)))
+
+        assertFalse(importer.refresh(id))
+
+        assertEquals(0, requests.size)
+    }
+
     @Test fun respects_time_offset() {
         assertEquals(millis("2026-12-29T14:00:00Z"), startOf("20261229150000 +0100"))
         assertEquals(millis("2026-12-29T14:00:00Z"), startOf("20261229150000 +01:00"))

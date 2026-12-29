@@ -49,6 +49,9 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 | `AppContainer.kt` | creates and connects the parts by hand, no DI library |
 | `data/db/` | Room database |
 | `data/SearchText.kt` | turns names and queries into plain searchable text |
+| `data/playlist/` | saved playlists, sealed logins and stream links |
+| `data/refresh/` | list import, automatic refresh and its background job |
+| `data/guide/` | TV guide import |
 | `data/m3u/` | M3U reading |
 | `data/xtream/` | Xtream Codes API |
 | `ui/theme/` | colors and the Onest font |

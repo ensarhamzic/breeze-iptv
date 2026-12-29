@@ -11,9 +11,8 @@ import androidx.work.WorkerParameters
 import io.github.ensarhamzic.breeze.BreezeApp
 import io.github.ensarhamzic.breeze.data.RefreshEvery
 import io.github.ensarhamzic.breeze.data.SettingsStore
-import java.io.IOException
+import io.github.ensarhamzic.breeze.data.retryUnreadable
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -49,12 +48,12 @@ fun scheduleRefresh(work: WorkManager, every: RefreshEvery) {
     work.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
 }
 
-/** Schedules again whenever the setting changes. Does not return while the settings can be read. */
+/** Schedules again whenever the setting changes. Does not return. */
 suspend fun followSettings(settings: SettingsStore, work: WorkManager) {
     settings.settings
         .map { it.refreshEvery }
+        // The job that is already scheduled stays while the settings cannot be read.
+        .retryUnreadable()
         .distinctUntilChanged()
-        // The job that is already scheduled stays.
-        .catch { if (it !is IOException) throw it }
         .collect { scheduleRefresh(work, it) }
 }

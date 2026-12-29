@@ -52,6 +52,16 @@ class RefreshService(private val importer: CatalogImporter, private val scope: C
     /** How the last refresh in this process ended, or how far the current one is. */
     fun state(playlistId: Long): StateFlow<RefreshState> = mutableState(playlistId).asStateFlow()
 
+    /** Returns when no refresh of the playlist is running or waiting. Cancelling it stops none. */
+    suspend fun awaitRunning(playlistId: Long) {
+        while (true) {
+            val running = synchronized(lock) {
+                runs[playlistId]?.firstOrNull { !it.result.isCompleted }?.result
+            } ?: return
+            running.join()
+        }
+    }
+
     /**
      * Returns the state the refresh ends in. Joins one that is running or waiting, if that does the
      * same or more.
