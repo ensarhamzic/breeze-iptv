@@ -11,6 +11,7 @@ import io.github.ensarhamzic.breeze.data.guide.GuideImporter
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.playlist.KeystoreSecretBox
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
+import io.github.ensarhamzic.breeze.data.playlist.SecretBox
 import io.github.ensarhamzic.breeze.data.refresh.AutoRefresh
 import io.github.ensarhamzic.breeze.data.refresh.CatalogImporter
 import io.github.ensarhamzic.breeze.data.refresh.CatalogLabels
@@ -21,12 +22,13 @@ import io.github.ensarhamzic.breeze.data.refresh.isOnline
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /** The one place where the parts of the app are created and connected. */
-class AppContainer(context: Context) {
+class AppContainer(context: Context, private val secretBox: SecretBox = KeystoreSecretBox()) {
     val appContext: Context = context.applicationContext
 
     /** For work that goes on when the screen that started it is gone. */
@@ -46,7 +48,7 @@ class AppContainer(context: Context) {
     }
 
     val playlists: PlaylistRepository by lazy {
-        PlaylistRepository(db.catalogDao(), KeystoreSecretBox(), settings, xtream, m3u)
+        PlaylistRepository(db.catalogDao(), secretBox, settings, xtream, m3u)
     }
 
     val refresh: RefreshService by lazy {
@@ -69,11 +71,9 @@ class AppContainer(context: Context) {
     }
 
     /** Returns at once; the list, and after it the guide, load by themselves. */
-    fun loadPlaylist(id: Long) {
-        scope.launch {
-            // After a failed list, the check would only ask the same server again.
-            if (refresh.refresh(id) == RefreshState.Idle) autoRefresh.check(id)
-        }
+    fun loadPlaylist(id: Long): Job = scope.launch {
+        // After a failed list, the check would only ask the same server again.
+        if (refresh.refresh(id) == RefreshState.Idle) autoRefresh.check(id)
     }
 
     /** Keeps the background job in line with the settings for as long as the process lives. */

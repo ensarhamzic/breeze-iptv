@@ -1,7 +1,10 @@
 package io.github.ensarhamzic.breeze.ui.shell
 
+import android.os.Bundle
+import android.os.Parcel
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -23,6 +26,10 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.rememberNavController
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ensarhamzic.breeze.data.playlist.Source
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import io.github.ensarhamzic.breeze.ui.Held
@@ -50,6 +57,8 @@ class BreezeShellTest {
     @get:Rule(order = 1) val rule = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var app: TestApp
+    private lateinit var navController: NavHostController
+    private var load: (Long) -> Unit = { app.loads += it }
 
     @Before fun open() {
         app = TestApp(folder.root)
@@ -60,15 +69,80 @@ class BreezeShellTest {
     /** Always from the same place in the code, as in the app, or saved state would not be found again. */
     private fun start() = rule.activityRule.scenario.onActivity { activity ->
         activity.setContent {
-            BreezeTheme(dark = true) { BreezeShell(app.playlists, app.refresh, { app.loads += it }) }
+            navController = rememberNavController()
+            // The control for looking into what is saved.
+            rememberSaveable { "saved-control" }
+            BreezeTheme(dark = true) { BreezeShell(app.playlists, app.refresh, load, navController) }
         }
     }
 
-    private fun startWithPlaylist() {
-        runBlocking { app.playlists.add("Home", Source.Xtream(XtreamLogin(app.address, "demo", "secret"))) }
+    private fun startWithPlaylist(): Long {
+        val source = Source.Xtream(XtreamLogin(app.address, "demo", "secret"))
+        val id = runBlocking { app.playlists.add("Home", source) }
         app.requests.clear()
         start()
         awaitText("Home")
+        return id
+    }
+
+    private fun openTab(name: String) = rule.onNode(hasText(name) and isSelectable()).performClick()
+
+    private fun edit(id: Long) = rule.runOnUiThread { navController.navigate(AddPlaylist(id)) }
+
+    /** Everything Android would write to disk for this activity, as text. */
+    private fun savedState(): String {
+        val bundle = Bundle()
+        rule.runOnUiThread {
+            InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(rule.activity, bundle)
+        }
+        val parcel = Parcel.obtain()
+        val bytes = try {
+            parcel.writeBundle(bundle)
+            parcel.marshall()
+        } finally {
+            parcel.recycle()
+        }
+        // A string can be in either encoding, and in UTF-16 begin at an even or an odd place.
+        return String(bytes, Charsets.UTF_8) + String(bytes, Charsets.UTF_16LE) +
+            String(bytes, 1, bytes.size - 1, Charsets.UTF_16LE)
+    }
+
+    /** Looks once, because the activity is stopped after that. */
+    private fun assertNotSaved(vararg typed: String) {
+        // In the state of the form's own entry, to show that it is part of what is searched.
+        rule.runOnUiThread { navController.currentBackStackEntry!!.savedStateHandle["control"] = "entry-control" }
+
+        val saved = savedState()
+
+        for (control in listOf("saved-control", "entry-control")) assertTrue(control, control in saved)
+        for (text in typed) assertFalse(text, text in saved)
+    }
+
+    @Test fun a_typed_login_does_not_reach_the_saved_state() {
+        start()
+        awaitText("Add your playlist")
+        field("Server").performTextInput("typed-server.test")
+        field("Username").performTextInput("typed-username")
+        field("Password").performTextInput("typed-password")
+        rule.onNodeWithContentDescription("Show password").performClick()
+        for ((label, text) in listOf(
+            "Server" to "typed-server.test", "Username" to "typed-username", "Password" to "typed-password",
+        )) {
+            field(label).assertTextContains(text)
+        }
+
+        assertNotSaved("typed-server", "typed-username", "typed-password")
+    }
+
+    @Test fun a_typed_link_does_not_reach_the_saved_state() {
+        start()
+        awaitText("Add your playlist")
+        rule.onNodeWithText("M3U link").performClick()
+        field("M3U link").performTextInput("typed-link.test")
+        // Waits until the text has reached the screen; before that nothing could be saved anyway.
+        field("M3U link").assertTextContains("typed-link.test")
+
+        assertNotSaved("typed-link")
     }
 
     private fun awaitText(text: String) = rule.waitUntil(10_000) {
@@ -140,9 +214,14 @@ class BreezeShellTest {
 
         rule.onNodeWithText("Add playlist").assertIsEnabled()
         field("Username").assertTextContains("demo")
-        held.release()
         assertFalse("The next Back leaves the app", backIsHandled())
+        held.release()
+        // A new check begins only when the cancelled one has ended, so its result proves that it has.
+        app.reply = { response("", 401) }
+        rule.onNodeWithText("Add playlist").performClick()
+        awaitText("Wrong username or password.")
         assertEquals(emptyList<Any>(), app.saved())
+        assertEquals(emptyList<Long>(), app.loads)
     }
 
     @Test fun rotation_keeps_the_check_and_the_input() {
@@ -187,6 +266,93 @@ class BreezeShellTest {
 
         rule.onNode(hasText("Live") and isSelectable()).assertIsSelected()
         assertFalse(backIsHandled())
+    }
+
+    @Test fun a_tab_keeps_its_entry() {
+        startWithPlaylist()
+        openTab("Movies")
+        val entry = rule.runOnIdle { navController.currentBackStackEntry!! }
+        rule.runOnUiThread { entry.savedStateHandle["place"] = 7 }
+        fun assertKept() = rule.runOnIdle {
+            val current = navController.currentBackStackEntry!!
+            assertEquals(entry.id, current.id)
+            assertEquals(7, current.savedStateHandle.get<Int>("place"))
+        }
+
+        openTab("Series")
+        openTab("Movies")
+        assertKept()
+
+        back()
+        rule.onNode(hasText("Live") and isSelectable()).assertIsSelected()
+        openTab("Movies")
+        assertKept()
+    }
+
+    @Test fun a_lost_login_is_entered_again_and_saved() {
+        val id = startWithPlaylist()
+        app.box.lost = true
+        edit(id)
+        awaitText("Enter your login again.")
+        field("Name").assertTextContains("Home")
+        field("Server").performTextInput(app.address)
+        field("Username").performTextInput("demo")
+        field("Password").performTextInput("new")
+
+        rule.onNodeWithText("Save").performClick()
+
+        // The menu is there again only when the form is gone.
+        awaitText("Movies")
+        rule.onNode(hasText("Live") and isSelectable()).assertIsSelected()
+        assertEquals(listOf(id), app.loads)
+    }
+
+    @Test fun editing_a_playlist_that_is_gone_goes_back() {
+        val id = startWithPlaylist()
+
+        edit(id + 1)
+
+        rule.waitUntil(10_000) {
+            rule.waitForIdle()
+            navController.currentDestination?.hasRoute<Live>() == true
+        }
+        rule.onNode(hasText("Live") and isSelectable()).assertIsSelected()
+        rule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+    }
+
+    private fun announces(text: String) = SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion) and hasText(text)
+
+    @Test fun the_error_of_the_form_is_announced() {
+        app.reply = { response("", 401) }
+        start()
+        fill()
+        // There from the start, because only a change in it is announced.
+        rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertCountEquals(1)
+
+        field("Password").performImeAction()
+
+        awaitText("Wrong username or password.")
+        rule.onNode(announces("Wrong username or password.")).assertExists()
+    }
+
+    @Test fun live_shows_what_went_wrong_and_retries() {
+        load = app::load
+        val id = startWithPlaylist()
+        rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertCountEquals(1)
+        app.reply = { response("", 500) }
+        runBlocking { app.refresh.refresh(id) }
+        val error = "The server isn't responding. Check the address and your connection."
+        awaitText(error)
+        rule.onNode(announces(error)).assertExists()
+        // Lists for everything else, an account for the first question.
+        app.reply = { if (app.requests.last() == "account") account() else response("[]") }
+
+        rule.onNodeWithText("Retry").performClick()
+
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText(error)).fetchSemanticsNodes().isEmpty() }
+        rule.onAllNodes(hasText("Retry")).assertCountEquals(0)
+        assertEquals(listOf(id), app.loads)
+        rule.waitUntil(10_000) { app.saved().single().updatedAt != null }
     }
 
     @Test fun menu_is_at_the_bottom_on_a_phone() {

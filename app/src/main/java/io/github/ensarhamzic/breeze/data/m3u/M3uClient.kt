@@ -10,7 +10,21 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import okhttp3.OkHttpClient
+import okio.Buffer
 import okio.BufferedSource
+import okio.ForwardingSource
+import okio.Source
+import okio.buffer
+
+private const val CHECK_LIMIT = 1024L * 1024
+
+/** Throws [NotAPlaylistException] when more than [left] bytes are asked for. */
+private class AtMost(private var left: Long, source: Source) : ForwardingSource(source) {
+    override fun read(sink: Buffer, byteCount: Long): Long {
+        if (left == 0L) throw NotAPlaylistException()
+        return super.read(sink, minOf(byteCount, left)).also { if (it > 0) left -= it }
+    }
+}
 
 /**
  * Downloads M3U lists. Both calls throw [LoadException] when they cannot load, and pass on
@@ -19,10 +33,13 @@ import okio.BufferedSource
 class M3uClient(http: OkHttpClient, readTimeout: Duration = 60.seconds) {
     private val http = http.forLoading(readTimeout)
 
-    /** Reads only up to the first media entry, which a usable list must have. */
+    /**
+     * Reads only up to the first media entry, which a usable list must have within its first
+     * [CHECK_LIMIT] bytes.
+     */
     suspend fun check(url: String) {
         download(url, thrownByCaller = { null }) { source ->
-            if (parseM3u(source).none { it is M3uEntry.Media }) {
+            if (parseM3u(AtMost(CHECK_LIMIT, source).buffer()).none { it is M3uEntry.Media }) {
                 throw LoadException(LoadError.NOT_A_PLAYLIST)
             }
         }

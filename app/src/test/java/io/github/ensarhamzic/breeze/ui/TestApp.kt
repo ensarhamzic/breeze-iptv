@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
+import io.github.ensarhamzic.breeze.data.db.CatalogDao
 import io.github.ensarhamzic.breeze.data.db.Playlist
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
@@ -24,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -41,8 +43,11 @@ class TestApp(folder: File) : AutoCloseable {
     /** What the server answers with. */
     @Volatile var reply: () -> MockResponse = { account() }
 
-    /** Every path that was asked for. */
+    /** What was asked for: the action, "account" for the first question to an Xtream server, or the path. */
     val requests = CopyOnWriteArrayList<String>()
+
+    /** Runs when a checked playlist is about to be written. */
+    @Volatile var beforeWrite: suspend () -> Unit = {}
 
     /** The playlists that were asked to load. */
     val loads = CopyOnWriteArrayList<Long>()
@@ -59,7 +64,8 @@ class TestApp(folder: File) : AutoCloseable {
     init {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                requests += request.url.encodedPath
+                val path = request.url.encodedPath
+                requests += request.url.queryParameter("action") ?: if (path == "/player_api.php") "account" else path
                 return reply()
             }
         }
@@ -68,10 +74,28 @@ class TestApp(folder: File) : AutoCloseable {
         val http = OkHttpClient()
         val xtream = XtreamClient(http)
         val m3u = M3uClient(http)
-        playlists = PlaylistRepository(db.catalogDao(), box, settings, xtream, m3u)
+        val real = db.catalogDao()
+        val dao = object : CatalogDao by real {
+            override suspend fun insertPlaylist(playlist: Playlist): Long {
+                beforeWrite()
+                return real.insertPlaylist(playlist)
+            }
+
+            override suspend fun updatePlaylist(playlist: Playlist) {
+                beforeWrite()
+                real.updatePlaylist(playlist)
+            }
+        }
+        playlists = PlaylistRepository(dao, box, settings, xtream, m3u)
         refresh = RefreshService(
             CatalogImporter(db, playlists, xtream, m3u, CatalogLabels("Other", "Untitled")), scope,
         )
+    }
+
+    /** Really loads the playlist, unlike [loads] alone. */
+    fun load(id: Long) {
+        loads += id
+        scope.launch { refresh.refresh(id) }
     }
 
     fun saved(): List<Playlist> = runBlocking { playlists.playlists.first() }

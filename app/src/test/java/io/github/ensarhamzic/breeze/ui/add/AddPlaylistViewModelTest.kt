@@ -11,6 +11,7 @@ import io.github.ensarhamzic.breeze.ui.list
 import io.github.ensarhamzic.breeze.ui.response
 import io.github.ensarhamzic.breeze.ui.text
 import io.github.ensarhamzic.breeze.ui.waitUntil
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import org.junit.After
@@ -261,6 +262,48 @@ class AddPlaylistViewModelTest {
         app.reply = { account() }
         model.submitAndWait()
         assertEquals(1, app.saved().size)
+    }
+
+    /** Submits, and presses Back when the write has begun. [whileWriting] runs before it goes on. */
+    private fun AddPlaylistViewModel.cancelWhileWriting(whileWriting: () -> Unit = {}) {
+        val writing = CompletableDeferred<Unit>()
+        val goOn = CompletableDeferred<Unit>()
+        app.beforeWrite = {
+            writing.complete(Unit)
+            goOn.await()
+        }
+        submit()
+        waitUntil("write begins") { writing.isCompleted }
+        cancel()
+        assertFalse(state.checking)
+        whileWriting()
+        goOn.complete(Unit)
+        waitUntil("form ends") { state.result != null }
+    }
+
+    @Test fun back_while_an_added_playlist_is_written_comes_too_late() {
+        val model = filled()
+
+        // Trying again at once must not add it twice.
+        model.cancelWhileWriting { model.submit() }
+
+        val added = app.saved().single()
+        assertEquals(FormResult.ADDED, model.state.result)
+        assertEquals(listOf(added.id), app.loads)
+        assertEquals(added.id, app.activeId())
+        assertEquals(1, app.requests.size)
+    }
+
+    @Test fun back_while_an_edit_is_written_comes_too_late() {
+        val id = addSaved()
+        val model = model(id)
+        model.setPassword("new")
+
+        model.cancelWhileWriting()
+
+        assertEquals(FormResult.SAVED, model.state.result)
+        assertEquals(login("new"), runBlocking { app.playlists.source(id) })
+        assertEquals(listOf(id), app.loads)
     }
 
     @Test fun a_pasted_xtream_link_fills_the_login() {

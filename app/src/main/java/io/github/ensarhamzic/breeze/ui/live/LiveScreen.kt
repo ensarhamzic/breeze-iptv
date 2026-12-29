@@ -1,5 +1,6 @@
 package io.github.ensarhamzic.breeze.ui.live
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
@@ -18,7 +19,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -60,13 +63,19 @@ fun LiveScreen(playlists: PlaylistRepository, refresh: RefreshService, load: (pl
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
-        } else if (error != null) {
-            Text(
-                stringResource(error.text),
-                Modifier.padding(top = 14.dp, bottom = 10.dp),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+        }
+        // Always there, because a screen reader announces a change in it, not its arrival.
+        Box(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            if (error != null) {
+                Text(
+                    stringResource(error.text),
+                    Modifier.padding(top = 14.dp, bottom = 10.dp),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        if (error != null) {
             Button(
                 onClick = { load(playlist.id) },
                 modifier = Modifier.heightIn(min = 48.dp),

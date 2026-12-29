@@ -32,27 +32,37 @@ class NotAPlaylistException : Exception("Not a playlist")
  * Reads the entries one at a time as the sequence is consumed, which works only once. The caller
  * closes [source]. Throws [NotAPlaylistException] if the content is not a playlist, and passes on
  * what [source] throws.
+ *
+ * No more than [MAX_LINE] of a line is held in memory. A longer one loses its middle, and with it the
+ * value that was there; an entry whose address is that long is left out.
  */
 fun parseM3u(source: BufferedSource): Sequence<M3uEntry> = sequence {
     skipToContent(source)
     var info: Info? = null
     while (true) {
-        val line = source.readUtf8Line()?.trim() ?: break
+        val read = readLine(source) ?: break
+        val line = read.text
         when {
             line.isEmpty() -> {}
-            line.startsWith(INFO, ignoreCase = true) -> info = readInfo(line)
+            line.startsWith(INFO, ignoreCase = true) -> info = readInfo(read)
             line.startsWith(GROUP, ignoreCase = true) -> info?.let {
-                if (it.group == null) info = it.copy(group = line.substring(GROUP.length).trim())
+                if (it.group == null) info = it.copy(group = read.textFrom(GROUP.length))
             }
-            line.startsWith(HEADER, ignoreCase = true) -> yield(readHeader(line))
+            line.startsWith(HEADER, ignoreCase = true) -> yield(readHeader(read))
             line.startsWith('#') -> {}
             else -> {
-                info?.let { yield(media(it, line)) }
+                if (read.gap < 0) info?.let { yield(media(it, line)) }
                 info = null
             }
         }
     }
 }.constrainOnce()
+
+/** In bytes. Honest lines are far shorter, except for some with an image in them. */
+private const val MAX_LINE = 64L * 1024
+
+/** How much of that is kept for the end of a longer line, where the name of the entry is. */
+private const val LINE_END = 4L * 1024
 
 private const val HEADER = "#EXTM3U"
 private const val INFO = "#EXTINF:"
@@ -83,16 +93,51 @@ private fun skipToContent(source: BufferedSource) {
     throw NotAPlaylistException()
 }
 
+/** If the line was too long, the part that was left out was at [gap] in [text]. Otherwise it is -1. */
+private class Line(val text: String, val gap: Int = -1)
+
+private fun readLine(source: BufferedSource): Line? {
+    val end = source.indexOf(LINE_FEED, 0, MAX_LINE + 1)
+    if (end >= 0) {
+        val text = source.readUtf8(end)
+        source.skip(1)
+        return Line(text.trim())
+    }
+    if (!source.request(MAX_LINE + 1)) {
+        return if (source.exhausted()) null else Line(source.readUtf8().trim())
+    }
+    // A cut can go through a character, which then reads as a replacement character.
+    val start = source.readUtf8(MAX_LINE - LINE_END).trimStart()
+    return Line(start + readLineEnd(source).trimEnd(), gap = start.length)
+}
+
+/** The last [LINE_END] bytes of the line. What comes before them is dropped as it arrives. */
+private fun readLineEnd(source: BufferedSource): String {
+    while (true) {
+        val end = source.buffer.indexOf(LINE_FEED)
+        val size = if (end >= 0) end else source.buffer.size
+        if (size > LINE_END) source.skip(size - LINE_END)
+        val kept = minOf(size, LINE_END)
+        if (end >= 0) return source.readUtf8(kept).also { source.skip(1) }
+        if (!source.request(kept + 1)) return source.readUtf8()
+    }
+}
+
+/** The text from [from] on, up to where something is missing. */
+private fun Line.textFrom(from: Int) = text.substring(from, if (gap >= from) gap else text.length).trim()
+
+private const val LINE_FEED = '\n'.code.toByte()
+
 private data class Info(val attributes: Map<String, String>, val name: String, val group: String?)
 
-private fun readInfo(line: String): Info {
+private fun readInfo(line: Line): Info {
     val attributes = HashMap<String, String>()
     val comma = readAttributes(line, INFO.length, attributes)
-    val name = if (comma < 0) "" else line.substring(comma + 1).trim()
+    val name = if (comma < 0) "" else line.textFrom(comma + 1)
     return Info(attributes, name, attributes["group-title"])
 }
 
-private fun readHeader(line: String): M3uEntry.Header {
+private fun readHeader(line: Line): M3uEntry.Header {
     val attributes = HashMap<String, String>()
     readAttributes(line, HEADER.length, attributes)
     return M3uEntry.Header(attributes["url-tvg"] ?: attributes["x-tvg-url"])
@@ -100,9 +145,11 @@ private fun readHeader(line: String): M3uEntry.Header {
 
 /**
  * Collects `key="value"` pairs, with keys in lower case and blank values left out. Returns the
- * position of the first comma outside quotes, where reading stops, or -1.
+ * position of the first comma outside quotes, where reading stops, or -1. A value that lost its middle
+ * is left out.
  */
-private fun readAttributes(line: String, from: Int, into: MutableMap<String, String>): Int {
+private fun readAttributes(read: Line, from: Int, into: MutableMap<String, String>): Int {
+    val line = read.text
     var keyStart = from
     var i = from
     while (i < line.length) {
@@ -120,6 +167,11 @@ private fun readAttributes(line: String, from: Int, into: MutableMap<String, Str
                     if (end < 0) {
                         // Never closed: read on as unquoted text so the name is still found.
                         i = start
+                        if (read.gap >= start) {
+                            // Or it closed in the part that is missing, and then the name is after that.
+                            i = read.gap
+                            keyStart = i
+                        }
                         continue
                     }
                     i = end + 1
@@ -129,7 +181,7 @@ private fun readAttributes(line: String, from: Int, into: MutableMap<String, Str
                     i = end
                 }
                 val value = line.substring(start, end).trim()
-                if (value.isNotEmpty()) into[key] = value
+                if (value.isNotEmpty() && read.gap !in start..end) into[key] = value
                 keyStart = i
             }
             else -> i++
