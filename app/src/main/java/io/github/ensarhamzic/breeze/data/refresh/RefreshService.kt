@@ -1,6 +1,7 @@
 package io.github.ensarhamzic.breeze.data.refresh
 
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -27,48 +28,91 @@ sealed interface RefreshState {
  * when the caller goes away.
  */
 class RefreshService(private val importer: CatalogImporter, private val scope: CoroutineScope) {
-    private class Run(val acceptSmaller: Boolean, val result: Deferred<RefreshState>)
+    private class Run(val accepted: TurnedDown?) {
+        lateinit var result: Deferred<RefreshState>
 
+        /** Whether it is too late to join, because the source may have changed unnoticed. */
+        var closed = false
+    }
+
+    private val lock = Any()
     private val states = HashMap<Long, MutableStateFlow<RefreshState>>()
 
-    /** The running refresh of each playlist, and after it the one that waits for it. */
+    /** What the last [RefreshState.MuchSmaller] of each playlist was about. */
+    private val turnedDown = HashMap<Long, TurnedDown>()
+
+    /** The running refresh of each playlist, and after it the ones that wait for it. */
     private val runs = HashMap<Long, List<Run>>()
 
     /** How the last refresh in this process ended, or how far the current one is. */
     fun state(playlistId: Long): StateFlow<RefreshState> = mutableState(playlistId).asStateFlow()
 
     /**
-     * Returns the state the refresh ends in. Joins a refresh that is already running, unless that
-     * one would turn down a list that [acceptSmaller] allows; then a new one follows it.
+     * Returns the state the refresh ends in. Joins one that is running or waiting, if that does the
+     * same or more.
+     *
+     * [acceptSmaller] takes the list that the last [RefreshState.MuchSmaller] was about, and still
+     * asks if what arrives is much smaller than that. Without one it makes no difference.
      */
     suspend fun refresh(playlistId: Long, acceptSmaller: Boolean = false): RefreshState =
         run(playlistId, acceptSmaller).await()
 
     private fun run(playlistId: Long, acceptSmaller: Boolean): Deferred<RefreshState> =
-        synchronized(runs) {
+        synchronized(lock) {
+            // Taken now: what a refresh in between turns down is not what was accepted.
+            val accepted = if (acceptSmaller) turnedDown[playlistId] else null
             val current = runs[playlistId].orEmpty()
-            current.firstOrNull { it.acceptSmaller || !acceptSmaller }?.let { return it.result }
+            current.firstOrNull { !it.closed && (accepted == null || it.accepted === accepted) }
+                ?.let { return it.result }
 
             val previous = current.lastOrNull()?.result
-            val result = scope.async(start = CoroutineStart.LAZY) {
+            val run = Run(accepted)
+            run.result = scope.async(start = CoroutineStart.LAZY) {
                 previous?.join()
-                val state = mutableState(playlistId)
-                importer.refresh(playlistId, acceptSmaller) { state.value = RefreshState.Loading(it) }
-                    .also { state.value = it }
+                work(playlistId, run)
             }
-            val run = Run(acceptSmaller, result)
             runs[playlistId] = current + run
-            // Before anyone who waits for the result can ask for the next refresh.
-            result.invokeOnCompletion { forget(playlistId, run) }
-            result.start()
-            result
+            run.result.invokeOnCompletion { forget(playlistId, run) }
+            run.result.start()
+            run.result
         }
 
-    private fun forget(playlistId: Long, run: Run) = synchronized(runs) {
+    private suspend fun work(playlistId: Long, run: Run): RefreshState {
+        val state = mutableState(playlistId)
+        // For when the import breaks down and there is no result.
+        var end: RefreshState = RefreshState.Failed(LoadError.INTERRUPTED)
+        try {
+            val result = importer.refresh(playlistId, run.accepted, onClosing = { close(run) }) {
+                state.value = RefreshState.Loading(it)
+            }
+            end = result.state
+            remember(playlistId, result)
+            return end
+        } catch (e: CancellationException) {
+            end = RefreshState.Idle
+            throw e
+        } finally {
+            // First, so that whoever reacts to the state gets a new refresh and not this one.
+            close(run)
+            state.value = end
+        }
+    }
+
+    private fun close(run: Run) = synchronized(lock) { run.closed = true }
+
+    /** A failure leaves the last answer as it was: it can still be accepted. */
+    private fun remember(playlistId: Long, result: RefreshResult) = synchronized(lock) {
+        when {
+            result.turnedDown != null -> turnedDown[playlistId] = result.turnedDown
+            result.state == RefreshState.Idle -> turnedDown.remove(playlistId)
+        }
+    }
+
+    private fun forget(playlistId: Long, run: Run) = synchronized(lock) {
         val left = runs[playlistId].orEmpty() - run
         if (left.isEmpty()) runs.remove(playlistId) else runs[playlistId] = left
     }
 
     private fun mutableState(playlistId: Long): MutableStateFlow<RefreshState> =
-        synchronized(states) { states.getOrPut(playlistId) { MutableStateFlow(RefreshState.Idle) } }
+        synchronized(lock) { states.getOrPut(playlistId) { MutableStateFlow(RefreshState.Idle) } }
 }

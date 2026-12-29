@@ -29,11 +29,14 @@ import io.github.ensarhamzic.breeze.data.xtream.LoadError
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import java.io.File
+import java.security.GeneralSecurityException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -80,6 +83,9 @@ class RefreshServiceTest {
     private val requests = CopyOnWriteArrayList<String>()
     private val replies = HashMap<String, () -> MockResponse>()
 
+    /** Runs when a finished refresh is about to be recorded. */
+    @Volatile private var atTheEnd: () -> Unit = {}
+
     private lateinit var db: BreezeDb
     private lateinit var playlists: PlaylistRepository
     private lateinit var service: RefreshService
@@ -103,7 +109,9 @@ class RefreshServiceTest {
         val xtream = XtreamClient(http)
         val m3u = M3uClient(http)
         playlists = PlaylistRepository(db.catalogDao(), box, settings, xtream, m3u)
-        service = RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels, clock = { NOW }), scope)
+        service = RefreshService(
+            CatalogImporter(db, playlists, xtream, m3u, labels, clock = { atTheEnd(); NOW }), scope,
+        )
     }
 
     @After fun close() {
@@ -466,6 +474,92 @@ class RefreshServiceTest {
         assertEquals(0, count("Category"))
     }
 
+    // What accepting allows
+
+    @Test fun accepting_does_not_allow_an_empty_list() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 100)
+        reply("/list", channels(49))
+        service.refresh(id)
+        reply("/list", HEADER)
+
+        assertEquals(MuchSmaller(100, 0), service.refresh(id, acceptSmaller = true))
+        assertOldKept(100)
+
+        // Now the person has seen that it is empty.
+        assertEquals(Idle, service.refresh(id, acceptSmaller = true))
+        assertEquals(0, count("Item"))
+    }
+
+    @Test fun accepting_allows_about_what_was_shown() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 100)
+        reply("/list", channels(49))
+        service.refresh(id)
+        reply("/list", channels(48))
+
+        assertEquals(Idle, service.refresh(id, acceptSmaller = true))
+
+        assertEquals(48, count("Item"))
+    }
+
+    @Test fun accepting_channels_does_not_accept_missing_movies() = runBlocking {
+        val id = addXtream()
+        oldItems(id, 100, LIVE)
+        oldItems(id, 100, MOVIE)
+        reply("get_live_streams", json(49))
+        reply("get_vod_streams", json(100))
+        assertEquals(MuchSmaller(100, 49), service.refresh(id))
+        reply("get_vod_streams", "[]")
+
+        assertEquals(MuchSmaller(100, 0), service.refresh(id, acceptSmaller = true))
+
+        assertEquals(49, names(id, LIVE).size)
+        assertEquals(100, names(id, MOVIE).size)
+    }
+
+    @Test fun accepting_channels_of_an_m3u_does_not_accept_missing_movies() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 100, LIVE)
+        oldItems(id, 10, MOVIE)
+        reply("/list", channels(49) + movies(10))
+        assertEquals(MuchSmaller(110, 59), service.refresh(id))
+        reply("/list", channels(49))
+
+        assertEquals(MuchSmaller(110, 49), service.refresh(id, acceptSmaller = true))
+
+        assertOldKept(100, LIVE)
+        assertOldKept(10, MOVIE)
+    }
+
+    @Test fun accepting_what_was_never_shown_asks() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 100)
+        reply("/list", channels(49))
+
+        assertEquals(MuchSmaller(100, 49), service.refresh(id, acceptSmaller = true))
+
+        assertOldKept(100)
+    }
+
+    @Test fun a_waiting_accept_uses_the_counts_that_were_shown() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 100)
+        reply("/list", channels(49))
+        service.refresh(id)
+        val body = Stalling(channels(9), channel(10))
+        reply("/list", body)
+
+        val plain = async(Dispatchers.Default) { service.refresh(id) }
+        body.started.await(5, TimeUnit.SECONDS)
+        val accepting = async(start = CoroutineStart.UNDISPATCHED) { service.refresh(id, acceptSmaller = true) }
+        body.release.countDown()
+
+        assertEquals(MuchSmaller(100, 10), plain.await())
+        assertEquals(MuchSmaller(100, 10), accepting.await())
+        assertOldKept(100)
+    }
+
     // What gets stored
 
     @Test fun the_first_of_two_equal_keys_stays() = runBlocking {
@@ -614,7 +708,66 @@ class RefreshServiceTest {
         assertNotEquals(before[0], before[1])
     }
 
+    @Test fun m3u_keys_do_not_depend_on_the_spelling_of_the_login() = runBlocking {
+        val id = addM3u()
+        val list = channels(2) + movies(2) + episode(1, "Dark S01 E01") + episode(2, "Dark S01 E02")
+        reply("/list", list)
+        service.refresh(id)
+        val sql = "SELECT type || `key` FROM Item UNION SELECT `key` FROM Episode ORDER BY 1"
+        val before = texts(sql)
+        assertEquals(7, before.size)
+
+        for (spelling in listOf("a%2Fb%20c", "a%2fb%20c", "a/b c")) {
+            reply("/list", list.replace("secret", spelling))
+            playlists.edit(id, "Demo", m3uSource("a%2Fb%20c"))
+            service.refresh(id)
+
+            assertEquals(spelling, before, texts(sql))
+            assertEquals(
+                "http://example.test:8080/demo/$spelling/1.ts",
+                playlists.streamUrls(id).reveal(texts("SELECT url FROM Item WHERE type = 'LIVE' ORDER BY position")[0]!!),
+            )
+        }
+    }
+
+    @Test fun different_links_never_share_a_key() = runBlocking {
+        val id = addM3u()
+        val folders = listOf("demo", "secret", "\u00010\u0001", "\u0001\u00010\u0001\u0001", "0", "demo/demo", "demo\u0001")
+        reply("/list", folders.joinToString("", HEADER) { "#EXTINF:-1,One\nhttp://example.test:8080/$it/1.ts\n" })
+
+        service.refresh(id)
+
+        assertEquals(folders.size, count("Item"))
+    }
+
     // The account
+
+    @Test fun an_extension_that_cannot_be_sealed_does_not_stop_the_refresh() = runBlocking {
+        val id = addXtream()
+        replyAccount(formats = "\"m3u8\"", connections = 3)
+        reply("get_live_streams", json(2))
+        box.sealFails = true
+
+        assertEquals(Idle, service.refresh(id))
+
+        assertEquals("ts", playlists.streamUrls(id).liveExt)
+        assertEquals(3, row(id).maxConnections)
+        assertEquals(2, count("Item"))
+    }
+
+    @Test fun a_provider_without_movies_still_gets_its_series() = runBlocking {
+        val id = addXtream()
+        reply("get_vod_categories", "null")
+        reply("get_vod_streams", "null")
+        reply("get_series", json(2, id = "series_id"))
+
+        assertEquals(Idle, service.refresh(id))
+        assertEquals(2, names(id, SERIES).size)
+
+        oldItems(id, 5, MOVIE)
+        assertEquals(MuchSmaller(5, 0), service.refresh(id))
+        assertOldKept(5, MOVIE)
+    }
 
     @Test fun refresh_updates_the_account() = runBlocking {
         val id = addXtream()
@@ -704,6 +857,9 @@ class RefreshServiceTest {
     @Test fun accepting_waits_for_the_running_refresh() = runBlocking {
         val id = addM3u()
         oldItems(id, 100)
+        reply("/list", channels(1))
+        assertEquals(MuchSmaller(100, 1), service.refresh(id))
+        requests.clear()
         val body = Stalling(HEADER, channel(1))
         reply("/list", body)
 
@@ -739,6 +895,67 @@ class RefreshServiceTest {
         assertEquals(Idle, running.await())
         assertEquals(1_501, names(first, LIVE).size)
         assertEquals(1_200, names(second, LIVE).size)
+        assertNothingStaged()
+    }
+
+    @Test fun a_call_at_the_very_end_starts_another_refresh() = runBlocking {
+        for (id in listOf(addM3u(), addXtream())) {
+            requests.clear()
+            reply("/list", channels(1))
+            var late: Deferred<RefreshState>? = null
+            atTheEnd = {
+                atTheEnd = {}
+                assertNothingStagedFor(id)
+                late = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { service.refresh(id) }
+            }
+
+            assertEquals(Idle, service.refresh(id))
+            assertEquals(Idle, late!!.await())
+
+            val first = requests.first()
+            assertEquals(2, requests.count { it == first })
+        }
+    }
+
+    @Test fun a_retry_on_a_published_failure_asks_the_server_again() = runBlocking {
+        val id = addM3u()
+        reply("/list", "", 500)
+        var retried: Deferred<RefreshState>? = null
+        val watching = launch(Dispatchers.Unconfined) {
+            service.state(id).collect {
+                if (it is Failed && retried == null) {
+                    reply("/list", channels(1))
+                    retried = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { service.refresh(id) }
+                }
+            }
+        }
+
+        assertEquals(Failed(LoadError.UNREACHABLE), service.refresh(id))
+        assertEquals(Idle, retried!!.await())
+        watching.cancelAndJoin()
+
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun a_refresh_that_breaks_down_does_not_stay_loading() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 1)
+        reply("/list", channels(1))
+        atTheEnd = { throw OutOfMemoryError("test") }
+
+        val thrown = runCatching { service.refresh(id) }.exceptionOrNull()
+
+        assertTrue("$thrown", thrown is OutOfMemoryError)
+        assertEquals(Failed(LoadError.INTERRUPTED), service.state(id).value)
+        assertOldKept(1)
+        atTheEnd = {}
+        assertEquals(Idle, service.refresh(id))
+    }
+
+    /** Seen from the connection that writes, which knows what is not committed yet. */
+    private fun assertNothingStagedFor(id: Long) {
+        // Within an M3U swap that connection is busy, and other ones still see the old rows.
+        if (texts("SELECT kind FROM Playlist WHERE id = $id").single() == "M3U") return
         assertNothingStaged()
     }
 
@@ -780,6 +997,8 @@ class RefreshServiceTest {
     @Test fun accepting_does_not_carry_over_to_a_new_source() = runBlocking {
         val id = addM3u()
         oldItems(id, 100)
+        reply("/list", channels(1))
+        service.refresh(id)
         val body = Stalling(HEADER, channel(1))
         reply("/list", body)
         reply("/new", channels(3))
@@ -877,6 +1096,21 @@ class RefreshServiceTest {
         assertNothingStaged()
     }
 
+    @Test fun an_m3u_that_cannot_be_recorded_is_not_swapped() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 10)
+        reply("/list", channels(20))
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TEMP TRIGGER full BEFORE UPDATE OF updatedAt ON Playlist BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+
+        assertEquals(Failed(LoadError.STORAGE), service.refresh(id))
+
+        assertOldKept(10)
+        assertEquals("STORAGE", row(id).lastError)
+        assertNothingStaged()
+    }
+
     @Test fun states_and_errors_hold_no_login() = runBlocking {
         val id = addXtream()
         reply("get_live_streams", "<html>demo secret</html>")
@@ -914,9 +1148,12 @@ class RefreshServiceTest {
     private class FakeSecretBox : SecretBox {
         private val sealed = AtomicInteger()
         @Volatile var lost = false
+        @Volatile var sealFails = false
 
-        override fun seal(text: String): ByteArray =
-            byteArrayOf(sealed.incrementAndGet().toByte()) + text.reversed().toByteArray()
+        override fun seal(text: String): ByteArray {
+            if (sealFails) throw GeneralSecurityException("test")
+            return byteArrayOf(sealed.incrementAndGet().toByte()) + text.reversed().toByteArray()
+        }
 
         override fun open(data: ByteArray): String {
             if (lost) throw SecretLostException()

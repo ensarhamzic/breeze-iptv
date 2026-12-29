@@ -18,6 +18,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.BufferedSource
 import okio.ByteString.Companion.decodeHex
+import okio.ByteString.Companion.encodeUtf8
 import okio.blackholeSink
 
 private val scheme = Regex("""^[A-Za-z][A-Za-z0-9+.-]*://""")
@@ -66,7 +67,7 @@ class XtreamClient(
             ItemType.MOVIE -> "get_vod_categories"
             ItemType.SERIES -> "get_series_categories"
         }
-        return call(login, action) { json ->
+        return call(login, action, whenNull = { emptyList() }) { json ->
             buildList {
                 json.forEachElement { _ ->
                     val fields = json.scalarFields() ?: return@forEachElement
@@ -90,7 +91,7 @@ class XtreamClient(
         val id = if (type == ItemType.SERIES) "series_id" else "stream_id"
         // Kept apart so that a failure of the caller is not taken for one of the download.
         var fromCaller: Throwable? = null
-        call(login, action, thrownByCaller = { fromCaller }) { json ->
+        call(login, action, thrownByCaller = { fromCaller }, whenNull = {}) { json ->
             json.forEachElement { _ ->
                 currentCoroutineContext().ensureActive()
                 val fields = json.scalarFields() ?: return@forEachElement
@@ -118,12 +119,14 @@ class XtreamClient(
     suspend fun series(login: XtreamLogin, key: String): SeriesInfo =
         call(login, "get_series_info", "series_id" to key) { readSeries(it) }
 
+    /** [whenNull] gives the result for a response that is just `null`, which is otherwise an error. */
     private suspend fun <T> call(
         login: XtreamLogin,
         action: String?,
         parameter: Pair<String, String>? = null,
         badLoginCodes: Set<Int> = setOf(401, 403),
         thrownByCaller: () -> Throwable? = { null },
+        whenNull: (() -> T)? = null,
         parse: suspend (JsonReader) -> T,
     ): T {
         val url = serverUrl(login.server).newBuilder()
@@ -138,7 +141,9 @@ class XtreamClient(
             thrownByCaller,
             ::formatError,
         ) { source ->
-            skipToJson(source)
+            skipToContent(source)
+            if (whenNull != null && readNull(source)) return@load whenNull()
+            checkOpeningBracket(source)
             val result = parse(JsonReader.of(source))
             // A response shorter than announced only shows when read to its end.
             source.readAll(blackholeSink())
@@ -251,19 +256,33 @@ class XtreamClient(
 private val year = Regex("""(?<!\d)(19|20)\d{2}(?!\d)""")
 private val byteOrderMark = "efbbbf".decodeHex()
 
-/**
- * Stops at the opening bracket. Anything else is turned down before it is parsed, so that a large
- * page of another kind is never held in memory.
- */
-private fun skipToJson(source: BufferedSource) {
+private val nullLiteral = "null".encodeUtf8()
+
+private fun skipToContent(source: BufferedSource) {
     if (source.rangeEquals(0, byteOrderMark)) source.skip(byteOrderMark.size.toLong())
-    while (source.request(1)) {
-        val next = source.buffer[0].toInt().toChar()
-        if (next == '{' || next == '[') return
-        if (!next.isWhitespace()) break
-        source.skip(1)
-    }
+    skipWhitespace(source)
+}
+
+private fun skipWhitespace(source: BufferedSource) {
+    while (source.request(1) && source.buffer[0].toInt().toChar().isWhitespace()) source.skip(1)
+}
+
+/**
+ * Anything but an object or a list is turned down before it is parsed, so that a large page of
+ * another kind is never held in memory.
+ */
+private fun checkOpeningBracket(source: BufferedSource) {
+    if (source.request(1) && source.buffer[0].toInt().toChar() in "{[") return
     throw LoadException(LoadError.NOT_A_PLAYLIST)
+}
+
+/** Whether the whole rest is `null`, which some servers send for a list without entries. */
+private fun readNull(source: BufferedSource): Boolean {
+    if (!source.rangeEquals(0, nullLiteral)) return false
+    source.skip(nullLiteral.size.toLong())
+    skipWhitespace(source)
+    if (!source.exhausted()) throw LoadException(LoadError.NOT_A_PLAYLIST)
+    return true
 }
 
 /**

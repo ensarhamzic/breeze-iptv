@@ -13,6 +13,7 @@ import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import io.github.ensarhamzic.breeze.data.xtream.normalizeServer
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -93,14 +94,21 @@ class PlaylistRepository(
     /**
      * Stores what the server now says about the account of [playlist]. Returns the secret that is
      * stored from then on, or null if the playlist is gone or has a new source since it was read;
-     * then nothing changes.
+     * then nothing changes. If a new live extension cannot be sealed, the old one stays.
      */
     suspend fun updateAccount(playlist: Playlist, account: Account): ByteArray? {
         val old = secret(playlist)
         val secret = if (old.liveExt == account.liveExt) {
             playlist.secret
         } else {
-            seal(Secret(old.source, account.liveExt))
+            try {
+                seal(Secret(old.source, account.liveExt))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keystores fail in many ways. The next refresh tries again.
+                playlist.secret
+            }
         }
         val updated = dao.updateAccount(
             playlist.id, playlist.secret, secret, account.expiresAt, account.maxConnections,

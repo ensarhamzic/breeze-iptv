@@ -315,6 +315,24 @@ class XtreamClientTest {
         }
     }
 
+    @Test fun null_instead_of_a_list_is_an_empty_list() {
+        for (body in listOf("null", " \n null \n", "\uFEFFnull")) {
+            reply(body)
+            assertEquals(emptyList<XtreamItem>(), items(ItemType.MOVIE))
+            reply(body)
+            assertEquals(emptyList<XtreamCategory>(), runBlocking { client.categories(login, ItemType.MOVIE) })
+        }
+    }
+
+    @Test fun other_answers_without_a_list_are_not_a_playlist() {
+        for (body in listOf("", "false", "0", "\"\"", "nul", "nullable", "null []", "nothing here", "{\"error\":1}")) {
+            reply(body)
+            assertError(LoadError.NOT_A_PLAYLIST) { items(ItemType.MOVIE) }
+        }
+        reply("null")
+        assertError(LoadError.NOT_A_PLAYLIST) { client.account(login) }
+    }
+
     @Test fun errors_from_on_item_pass_through() {
         for (thrown in listOf(IllegalStateException("boom"), java.io.IOException("disk"), CancellationException("stop"))) {
             reply("""[{"stream_id":1}]""")

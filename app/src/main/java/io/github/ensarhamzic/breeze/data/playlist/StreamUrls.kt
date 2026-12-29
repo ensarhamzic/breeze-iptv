@@ -293,6 +293,32 @@ class StreamUrls(private val source: Source, val liveExt: String = "ts") {
     }
 }
 
+/**
+ * A link made by [StreamUrls.hide], keeping which part of the login is where but not how it was
+ * written. So it stays the same when the login changes to one that is escaped differently.
+ */
+fun withoutSpelling(hiddenUrl: String): String {
+    var i = hiddenUrl.indexOf(MARK)
+    if (i < 0) return hiddenUrl
+    val result = StringBuilder().append(hiddenUrl, 0, i)
+    while (i < hiddenUrl.length) {
+        val close = if (hiddenUrl[i] == MARK) hiddenUrl.indexOf(MARK, i + 1) else -1
+        when {
+            close < 0 -> result.append(hiddenUrl[i++])
+            // Doubled, so it stands for itself. It stays doubled, unlike any placeholder.
+            close == i + 1 -> {
+                result.append(MARK).append(MARK)
+                i += 2
+            }
+            else -> {
+                result.append(MARK).append(hiddenUrl[i + 1]).append(MARK)
+                i = close + 1
+            }
+        }
+    }
+    return result.toString()
+}
+
 /** The login a list address carries, as [StreamUrls] keeps it. */
 private fun loginsOf(url: HttpUrl): List<String> {
     fun parameter(names: List<String>): String? = names.firstNotNullOfOrNull { wanted ->

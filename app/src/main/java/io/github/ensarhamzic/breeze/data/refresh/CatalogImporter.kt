@@ -18,6 +18,7 @@ import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
 import io.github.ensarhamzic.breeze.data.playlist.Source
 import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
+import io.github.ensarhamzic.breeze.data.playlist.withoutSpelling
 import io.github.ensarhamzic.breeze.data.searchText
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
 import io.github.ensarhamzic.breeze.data.xtream.LoadException
@@ -35,6 +36,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.encodeUtf8
+
+/** The types of [source] whose new list was turned down as much smaller, with its count. */
+class TurnedDown(val source: Source, val counts: Map<ItemType, Int>)
+
+/** How a refresh ended. [turnedDown] says what is behind a [RefreshState.MuchSmaller]. */
+class RefreshResult(val state: RefreshState, val turnedDown: TurnedDown? = null)
 
 /** The names given to what a server leaves without one. */
 class CatalogLabels(val other: String, val untitled: String)
@@ -64,53 +71,48 @@ class CatalogImporter(
     private var leftoversCleared = false
 
     /**
-     * Returns the state the refresh ends in, and throws only on cancellation. [onCount] gets the
-     * number of entries loaded so far. If the playlist gets a new source meanwhile, that one is
-     * loaded instead; if the playlist is removed, nothing is left behind.
+     * Throws only on cancellation and an [Error]. [accepted] is what the person has seen turned down
+     * and wants all the same. [onCount] gets the number of entries loaded so far. [onClosing] is
+     * called before the source is checked for the last time: a change after that needs a new refresh.
+     *
+     * If the playlist gets a new source before that, the new one is loaded instead. If the playlist
+     * is removed, nothing is left behind.
      */
     suspend fun refresh(
         playlistId: Long,
-        acceptSmaller: Boolean,
+        accepted: TurnedDown?,
+        onClosing: () -> Unit,
         onCount: (Int) -> Unit,
-    ): RefreshState {
-        var accept = acceptSmaller
+    ): RefreshResult {
         while (true) {
             try {
-                return attempt(playlistId, accept, onCount)
+                return attempt(playlistId, accepted, onClosing, onCount)
             } catch (e: SourceChangedException) {
-                // What was accepted was the list of the old source.
-                accept = false
+                // Once more, with what is stored now.
             }
         }
     }
 
     private suspend fun attempt(
         playlistId: Long,
-        acceptSmaller: Boolean,
+        accepted: TurnedDown?,
+        onClosing: () -> Unit,
         onCount: (Int) -> Unit,
-    ): RefreshState {
+    ): RefreshResult {
         var loading: Import? = null
-        return try {
+        try {
             clearLeftovers()
             clear(playlistId)
-            val playlist = catalog.playlist(playlistId) ?: return RefreshState.Idle
-            loading = Import(playlist, acceptSmaller, Counter(onCount))
-            loading.run()
-        } catch (e: SourceChangedException) {
-            throw e
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
+            val playlist = catalog.playlist(playlistId) ?: return RefreshResult(RefreshState.Idle)
+            loading = Import(playlist, accepted, onClosing, Counter(onCount))
+            return loading.run()
+        } catch (e: Throwable) {
+            withContext(NonCancellable) { clearIfPossible(playlistId) }
+            if (e !is Exception || e is SourceChangedException || e is CancellationException) throw e
+            onClosing()
             val error = loadError(e)
-            loading?.fail(error) ?: RefreshState.Failed(error)
-        } finally {
-            withContext(NonCancellable) {
-                try {
-                    clear(playlistId)
-                } catch (e: SQLException) {
-                    // The next refresh starts by clearing again.
-                }
-            }
+            loading?.fail(error)
+            return RefreshResult(RefreshState.Failed(error))
         }
     }
 
@@ -140,10 +142,19 @@ class CatalogImporter(
         staging.clearEpisodes(playlistId)
     }
 
+    private suspend fun clearIfPossible(playlistId: Long) {
+        try {
+            clear(playlistId)
+        } catch (e: SQLException) {
+            // The next refresh starts by clearing again.
+        }
+    }
+
     /** One attempt at loading the source that [playlist] had when it was read. */
     private inner class Import(
         private val playlist: Playlist,
-        private val acceptSmaller: Boolean,
+        private val accepted: TurnedDown?,
+        private val onClosing: () -> Unit,
         private val counter: Counter,
     ) {
         private val id = playlist.id
@@ -154,12 +165,12 @@ class CatalogImporter(
         private var batch = Batch()
         private lateinit var fullBatches: SendChannel<Batch>
 
-        suspend fun run(): RefreshState = when (val source = playlists.source(playlist)) {
+        suspend fun run(): RefreshResult = when (val source = playlists.source(playlist)) {
             is Source.Xtream -> loadXtream(source)
             is Source.M3u -> loadM3u(source)
         }
 
-        suspend fun fail(error: LoadError): RefreshState {
+        suspend fun fail(error: LoadError) {
             val written = try {
                 catalog.setLastError(id, secret, error.name) > 0
             } catch (e: SQLException) {
@@ -167,24 +178,23 @@ class CatalogImporter(
                 true
             }
             if (!written) throw SourceChangedException()
-            return RefreshState.Failed(error)
         }
 
-        private suspend fun loadXtream(source: Source.Xtream): RefreshState {
+        private suspend fun loadXtream(source: Source.Xtream): RefreshResult {
             val account = xtream.account(source.login)
             secret = playlists.updateAccount(playlist, account) ?: throw SourceChangedException()
             val urls = StreamUrls(source)
-            var kept: RefreshState.MuchSmaller? = null
+            val turnedDown = ArrayList<Smaller>()
             // Channels first: they are ready to watch while the rest is still loading.
             for (type in listOf(ItemType.LIVE, ItemType.MOVIE, ItemType.SERIES)) {
                 loadXtream(source, type, urls)
-                val smaller = replace(listOf(type)) ?: continue
-                kept = RefreshState.MuchSmaller(
-                    before = (kept?.before ?: 0) + smaller.before,
-                    after = (kept?.after ?: 0) + smaller.after,
-                )
+                replace(source, listOf(type))?.let(turnedDown::add)
             }
-            return finish(kept, guideUrl = null)
+            val smaller = if (turnedDown.isEmpty()) null else turnedDown.reduce(Smaller::plus)
+            clearIfPossible(id)
+            onClosing()
+            record(smaller, guideUrl = null)
+            return result(source, smaller)
         }
 
         private suspend fun loadXtream(source: Source.Xtream, type: ItemType, urls: StreamUrls) {
@@ -210,7 +220,7 @@ class CatalogImporter(
             }
         }
 
-        private suspend fun loadM3u(source: Source.M3u): RefreshState {
+        private suspend fun loadM3u(source: Source.M3u): RefreshResult {
             val urls = StreamUrls(source)
             var guideUrl: String? = null
             val types = ItemType.entries
@@ -226,7 +236,16 @@ class CatalogImporter(
                     }
                 }
             }
-            return finish(replace(types), guideUrl?.let { hideGuide(it, urls) })
+            val hiddenGuide = guideUrl?.let { hideGuide(it, urls) }
+            onClosing()
+            // All in one step, so that a list that is in place is never reported as failed.
+            val smaller = db.withTransaction {
+                val smaller = replace(source, types)
+                clear(id)
+                record(smaller, hiddenGuide)
+                smaller
+            }
+            return result(source, smaller)
         }
 
         /**
@@ -267,7 +286,7 @@ class CatalogImporter(
             } else {
                 add(
                     type = entry.type,
-                    key = shortHash(url),
+                    key = keyOf(url),
                     name = entry.name,
                     logo = entry.logo?.let(urls::hide),
                     categoryKey = entry.group,
@@ -327,7 +346,7 @@ class CatalogImporter(
                 Episode(
                     playlistId = id,
                     seriesKey = series.key,
-                    key = shortHash(url),
+                    key = keyOf(url),
                     season = part.season,
                     number = part.number,
                     name = entry.name.ifBlank { labels.untitled },
@@ -378,19 +397,23 @@ class CatalogImporter(
 
         /**
          * Replaces the old rows of [types] in one step. If one of them has become much smaller and
-         * that was not accepted, it changes nothing and returns the counts of all of them.
+         * that was not accepted, it changes nothing and returns the counts.
          */
-        private suspend fun replace(types: List<ItemType>): RefreshState.MuchSmaller? =
+        private suspend fun replace(source: Source, types: List<ItemType>): Smaller? =
             db.withTransaction {
                 checkSource()
-                val counts = types.map {
-                    staging.currentCount(id, it) to staging.stagedCount(id, it)
+                val before = types.associateWith { staging.currentCount(id, it) }
+                val after = types.associateWith { staging.stagedCount(id, it) }
+                // Accepting the list of an earlier source says nothing about this one.
+                val shown = accepted?.takeIf { it.source == source }?.counts.orEmpty()
+                val turnedDown = after.filter { (type, count) ->
+                    // An accepted type is held against what the person saw, which an empty list
+                    // passes only if they saw an empty one.
+                    isMuchSmaller(before.getValue(type), count) &&
+                        (type !in shown || isMuchSmaller(shown.getValue(type), count))
                 }
-                if (!acceptSmaller && counts.any { (before, after) -> after * 2 < before }) {
-                    return@withTransaction RefreshState.MuchSmaller(
-                        before = counts.sumOf { it.first },
-                        after = counts.sumOf { it.second },
-                    )
+                if (turnedDown.isNotEmpty()) {
+                    return@withTransaction Smaller(before.values.sum(), after.values.sum(), turnedDown)
                 }
                 for (type in types) {
                     staging.deleteItems(id, type)
@@ -405,20 +428,37 @@ class CatalogImporter(
                 null
             }
 
-        private suspend fun finish(kept: RefreshState.MuchSmaller?, guideUrl: String?): RefreshState {
-            val written = if (kept == null) {
+        private suspend fun record(smaller: Smaller?, guideUrl: String?) {
+            val written = if (smaller == null) {
                 catalog.setRefreshed(id, secret, clock(), guideUrl)
             } else {
                 catalog.setLastError(id, secret, null)
             }
             if (written == 0) throw SourceChangedException()
-            return kept ?: RefreshState.Idle
         }
+
+        private fun result(source: Source, smaller: Smaller?): RefreshResult =
+            if (smaller == null) {
+                RefreshResult(RefreshState.Idle)
+            } else {
+                RefreshResult(
+                    RefreshState.MuchSmaller(smaller.before, smaller.after),
+                    TurnedDown(source, smaller.turnedDown),
+                )
+            }
 
         private suspend fun checkSource() {
             if (!catalog.hasSecret(id, secret)) throw SourceChangedException()
         }
     }
+}
+
+private fun isMuchSmaller(before: Int, after: Int) = after * 2 < before
+
+/** The counts of lists that were held back together, and of the types that are the reason. */
+private class Smaller(val before: Int, val after: Int, val turnedDown: Map<ItemType, Int>) {
+    operator fun plus(other: Smaller) =
+        Smaller(before + other.before, after + other.after, turnedDown + other.turnedDown)
 }
 
 /** What is written in one transaction. */
@@ -461,6 +501,9 @@ private class Counter(private val onCount: (Int) -> Unit) {
         onCount(count)
     }
 }
+
+/** Favorites hold on to it, so it must not change with the password. */
+private fun keyOf(hiddenUrl: String): String = shortHash(withoutSpelling(hiddenUrl))
 
 private fun shortHash(text: String): String = text.encodeUtf8().sha256().substring(0, 8).hex()
 

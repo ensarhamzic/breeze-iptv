@@ -288,7 +288,7 @@ class RefreshService {
 @Test fun m3u_series_become_one_item()           // 3 episodes of one series → 1 SERIES Item and 3 Episode
 ```
 - [ ] **2.** Import: batches of 1,000 into `Staged*`, then one transaction deletes the old rows and runs `INSERT ... SELECT`. Room announces changes per table, so writing straight into `Item` would keep reloading the visible list. M3U replaces all types at once.
-- [ ] **3.** M3U key: the first 16 hex characters of SHA-256 of `hide(url)`. Series key: SHA-256 of `searchText(title)` and the group. On a duplicate key, the first entry stays. An entry without a name is labeled "Untitled".
+- [ ] **3.** M3U key: the first 16 hex characters of SHA-256 of `withoutSpelling(hide(url))`, so a new password does not change it. Series key: SHA-256 of `searchText(title)` and the group. On a duplicate key, the first entry stays. An entry without a name is labeled "Untitled".
 - [ ] **4.** Run: `--tests '*RefreshServiceTest'`. Expected: PASS.
 - [ ] **5.** `ImportBenchmark`: a generated M3U of 150,000 entries from a local server. Expected on the device: under 30 s and less than 100 MB of extra memory.
 - [ ] **6.** Commit: `Refresh catalog without losing old list`
