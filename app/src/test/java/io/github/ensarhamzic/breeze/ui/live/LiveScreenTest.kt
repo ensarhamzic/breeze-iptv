@@ -3,6 +3,10 @@ package io.github.ensarhamzic.breeze.ui.live
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
@@ -49,6 +53,7 @@ import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import io.github.ensarhamzic.breeze.data.db.Item
+import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.db.ItemType.LIVE
 import io.github.ensarhamzic.breeze.data.db.Shelf
 import io.github.ensarhamzic.breeze.data.db.Watch
@@ -64,6 +69,7 @@ import io.github.ensarhamzic.breeze.ui.account
 import io.github.ensarhamzic.breeze.ui.channel
 import io.github.ensarhamzic.breeze.ui.response
 import io.github.ensarhamzic.breeze.ui.shell.firstLetter
+import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.theme.BreezeTheme
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -97,7 +103,9 @@ class LiveScreenTest {
     private val logos = CopyOnWriteArrayList<String>()
 
     /** Knows every logo except the broken ones, without a network. */
-    private val images by lazy {
+    private val pictures by lazy { Pictures(loader) }
+
+    private val loader by lazy {
         ImageLoader.Builder(rule.activity).components {
             add(object : Interceptor {
                 override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
@@ -120,11 +128,20 @@ class LiveScreenTest {
         app.close()
     }
 
+    /** Whether the Live tab is the open one. */
+    private var onTab by mutableStateOf(true)
+
     private fun start() {
         live = app.live()
         rule.activityRule.scenario.onActivity { activity ->
             activity.setContent {
-                BreezeTheme(dark = true) { LiveScreen(live, images, onPlay = { played += it.key }) }
+                // Like the menu: a tab that is left keeps only what it saves.
+                val tabs = rememberSaveableStateHolder()
+                BreezeTheme(dark = true) {
+                    if (onTab) {
+                        tabs.SaveableStateProvider("live") { LiveScreen(live, pictures, onPlay = { played += it.key }) }
+                    }
+                }
             }
         }
         await("the state") { live.state.value != null }
@@ -339,6 +356,79 @@ class LiveScreenTest {
         awaitInPlace("Channel 501", before) { live.state.value!!.count == 1399 }
     }
 
+    /** Leaves the tab with channel 501 near the top, replaces the list, and comes back. */
+    private fun replacedWhileAway(new: (List<Item>) -> List<Item>, whileAway: () -> Unit = {}): Dp {
+        val old = many(0..999)
+        val id = app.playlistWith(old)
+        start()
+        awaitText("Channel 0")
+        list().performScrollToIndex(500)
+        awaitText("Channel 500")
+        list().performTouchInput { swipeBy(-23f) }
+        rule.waitForIdle()
+        val before = top("Channel 501")
+        onTab = false
+        await("away") { !there(hasScrollToIndexAction()) }
+
+        val list = new(old)
+        runBlocking { app.replace(id, list) }
+        await("the new list") { live.state.value!!.count == list.size }
+        whileAway()
+        // Long enough for the list behind to load again too.
+        repeat(10) { shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS); Thread.sleep(10) }
+        onTab = true
+        return before
+    }
+
+    private fun awaitBackAt(name: String, top: Dp) {
+        await("back at $name") { there(hasText(name)) && top(name) == top }
+        awaitInPlace(name, top) { true }
+    }
+
+    @Test fun the_first_visible_channel_is_still_there_after_another_tab() {
+        val before = replacedWhileAway({ old -> many(1..400, "new") + old.drop(50) })
+        awaitBackAt("Channel 501", before)
+    }
+
+    @Test fun it_is_there_too_when_there_are_fewer_above_it() {
+        val before = replacedWhileAway({ old -> old.drop(300) })
+        awaitBackAt("Channel 501", before)
+    }
+
+    @Test fun after_another_tab_the_neighbor_takes_the_place_of_a_channel_that_is_gone() {
+        val before = replacedWhileAway({ old -> many(1..400, "new") + old.filter { it.key != "500" } })
+        awaitBackAt("Channel 501", before)
+    }
+
+    @Test fun it_is_found_after_the_app_was_stopped_too() {
+        val before = replacedWhileAway({ old -> many(1..400, "new") + old.drop(50) }) {
+            // What was loaded is gone, and only what was saved is left.
+            live.viewModelScope.cancel()
+            live = app.live()
+            await("the state") { live.state.value != null }
+        }
+        awaitBackAt("Channel 501", before)
+    }
+
+    @Test fun another_shelf_does_not_take_over_the_place() {
+        val id = app.playlistWith(many(0..999) + many(1..200, "kid").map { it.copy(categoryKey = "Kids") })
+        shelf(id, Shelf.Of("Kids"))
+        start()
+        awaitText("Channel kid1")
+        list().performScrollToIndex(100)
+        awaitText("Channel kid101")
+        onTab = false
+        await("away") { !there(hasScrollToIndexAction()) }
+
+        // Its category goes away.
+        runBlocking { app.replace(id, many(0..999)) }
+        await("the new list") { live.state.value!!.count == 1000 }
+        onTab = true
+
+        awaitText("Channel 0")
+        row("Channel 0").assertIsDisplayed()
+    }
+
     private fun androidx.compose.ui.test.TouchInjectionScope.swipeBy(y: Float) {
         down(center)
         // First beyond the slop, then by exactly this much.
@@ -359,6 +449,38 @@ class LiveScreenTest {
 
         awaitText("Channel kid1")
         row("Channel kid1").assertIsDisplayed()
+    }
+
+    @Test fun a_dead_logo_is_not_asked_for_again_until_something_changes() {
+        val broken = "http://example.test:8080/broken.png"
+        app.playlistWith(many(0..200).mapIndexed { i, item -> if (i == 0) item.copy(logo = broken) else item })
+        start()
+        awaitText("Channel 0")
+        await("asked") { logos.size == 1 }
+
+        repeat(2) {
+            list().performScrollToIndex(150)
+            awaitText("Channel 150")
+            list().performScrollToIndex(0)
+            awaitText("Channel 0")
+        }
+        assertEquals(listOf(broken), logos)
+
+        pictures.forgetDead()
+
+        await("asked again") { logos.size == 2 }
+    }
+
+    // Saving
+
+    @Test fun what_cannot_be_saved_is_said() {
+        startWith(channel("1"))
+        app.makeFull("Favorite")
+
+        row("Channel 1").act("Add to favorites")
+
+        awaitText("Couldn't save. Check the free space on this device.")
+        row("Channel 1").assertIsDisplayed()
     }
 
     // The panel
@@ -420,7 +542,8 @@ class LiveScreenTest {
         val panel = rule.onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog()))
         panel.performScrollToIndex(61)
 
-        inDialog("Hidden categories (2)").performClick()
+        inDialog("Hidden categories (2)").assert(hasStateDescription("Collapsed")).performClick()
+        await("said") { there(hasText("Hidden categories (2)") and hasStateDescription("Expanded")) }
 
         await("both") {
             listOf("Show Category 1", "Show Category 2").all { rule.onNode(hasContentDescription(it)).isDisplayed() }
@@ -462,7 +585,7 @@ class LiveScreenTest {
         // The panel would cover the offer.
         awaitGone("Find a category")
         awaitText("Kids is hidden.")
-        rule.onNode(titleButton).assert(hasText("All channels"))
+        await("all channels") { there(titleButton and hasText("All channels")) }
         rule.onNodeWithText("Undo").performClick()
         await("back") { live.state.value!!.shelf == Shelf.Of("Kids") }
         awaitGone("Kids is hidden.")
@@ -680,6 +803,26 @@ class LiveScreenTest {
 
         awaitText("Not everything has loaded.")
         awaitText("Channel 1")
+    }
+
+    @Test fun a_playlist_without_channels_asks_about_a_much_smaller_list_too() {
+        val id = app.playlistWith(emptyList())
+        runBlocking { app.db.catalogDao().insertItems(many(1..10).map { it.copy(playlistId = id, type = ItemType.MOVIE) }) }
+        app.reply = {
+            when (app.requests.last()) {
+                "account" -> account()
+                "get_vod_streams" -> response("""[{"stream_id":1,"name":"One"}]""")
+                else -> response("[]")
+            }
+        }
+        start()
+        app.load(id)
+        val question = "The new list has 1 movie instead of 10."
+
+        awaitText(question)
+        rule.onNodeWithText("This playlist has no channels.").assertExists()
+        rule.onNodeWithText("Use new list").performClick()
+        awaitGone(question)
     }
 
     @Test fun a_much_smaller_list_is_a_question() {

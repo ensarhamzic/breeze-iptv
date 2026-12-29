@@ -1,5 +1,6 @@
 package io.github.ensarhamzic.breeze.ui.live
 
+import android.database.SQLException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
@@ -8,6 +9,7 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.db.CategoryCount
+import io.github.ensarhamzic.breeze.data.db.Found
 import io.github.ensarhamzic.breeze.data.db.GuideDao
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType.LIVE
@@ -19,6 +21,7 @@ import io.github.ensarhamzic.breeze.data.db.Shelves
 import io.github.ensarhamzic.breeze.data.db.Watch
 import io.github.ensarhamzic.breeze.data.db.items
 import io.github.ensarhamzic.breeze.data.db.nowNext
+import io.github.ensarhamzic.breeze.data.db.placeOf
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
 import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
@@ -28,6 +31,7 @@ import io.github.ensarhamzic.breeze.data.refresh.Shrunk
 import io.github.ensarhamzic.breeze.data.retryUnreadable
 import io.github.ensarhamzic.breeze.data.searchText
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
+import java.io.IOException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -76,13 +80,12 @@ data class LiveState(
     val playlist: Playlist,
     val shelves: Shelves,
     val list: ChannelList,
-    val refresh: RefreshState,
+    val isLoading: Boolean,
+    val notice: Notice?,
 ) {
     val shelf: Shelf get() = list.shelf
 
     val count: Int get() = shelves.count(shelf)
-
-    val notice: Notice? get() = noticeOf(refresh, playlist)
 
     /** Whether the playlist has channels, hidden ones too. */
     val hasChannels: Boolean get() = shelves.categories.isNotEmpty() || shelves.hidden.isNotEmpty()
@@ -109,16 +112,21 @@ sealed interface Undo {
         override val name get() = category.name
     }
 
-    class Removed(val watch: Watch, override val name: String) : Undo
+    class Removed(val watches: List<Watch>, override val name: String) : Undo
 }
 
-/** The categories whose name has every word of [query], without regard to case and accents. */
-fun List<CategoryCount>.matching(query: String): List<CategoryCount> {
-    val words = searchText(query).split(' ').filter { it.isNotEmpty() }
-    if (words.isEmpty()) return this
-    return filter { category ->
-        val name = searchText(category.name)
-        words.all { it in name }
+/** One time that something could not be saved. */
+class NotSaved
+
+/** Finds categories by name. Their names are prepared once, at the first search. */
+class CategoryNames(private val categories: List<CategoryCount>, private val prepare: (String) -> String = ::searchText) {
+    private val names by lazy { categories.map { prepare(it.name) } }
+
+    /** The categories whose name has every word of [query], without regard to case and accents. */
+    fun matching(query: String): List<CategoryCount> {
+        val words = prepare(query).split(' ').filter { it.isNotEmpty() }
+        if (words.isEmpty()) return categories
+        return categories.filterIndexed { index, _ -> words.all { it in names[index] } }
     }
 }
 
@@ -142,6 +150,12 @@ class LiveViewModel(
     val state: StateFlow<LiveState?> = playlistId
         .flatMapLatest { if (it == null) flowOf(null) else live(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** How many items the running refresh has loaded so far. Apart from [state], because it changes all the time. */
+    val loaded: StateFlow<Int> = playlistId
+        .flatMapLatest { if (it == null) flowOf(RefreshState.Idle) else refresh.state(it) }
+        .map { (it as? RefreshState.Loading)?.count ?: 0 }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), 0)
 
     /** The keys of the favorite channels. */
     val favorites: StateFlow<Set<String>> = playlistId
@@ -174,6 +188,15 @@ class LiveViewModel(
     private val mutableUndo = MutableStateFlow<Undo?>(null)
     val undo: StateFlow<Undo?> = mutableUndo.asStateFlow()
 
+    private val mutableNotSaved = MutableStateFlow<NotSaved?>(null)
+
+    /** Something the person did that could not be written down, until they are told. */
+    val notSaved: StateFlow<NotSaved?> = mutableNotSaved.asStateFlow()
+
+    fun notSavedShown(shown: NotSaved) {
+        mutableNotSaved.compareAndSet(shown, null)
+    }
+
     private val mutableReordering = MutableStateFlow<List<Item>?>(null)
 
     /** The favorites while they are being put in another order. */
@@ -199,7 +222,7 @@ class LiveViewModel(
 
     private fun live(id: Long): Flow<LiveState> =
         combine(active.filterNotNull().filter { it.id == id }, shown(id), refresh.state(id)) { playlist, shown, refresh ->
-            LiveState(playlist, shown.shelves, shown.list, refresh)
+            LiveState(playlist, shown.shelves, shown.list, refresh is RefreshState.Loading, noticeOf(refresh, playlist))
         }
 
     private fun shown(id: Long): Flow<Shown> = flow {
@@ -212,7 +235,7 @@ class LiveViewModel(
                     // Without this, the list would change by itself when the category comes back. A
                     // playlist that has not loaded yet says nothing about its categories.
                     val isLoaded = shelves.categories.isNotEmpty() || shelves.hidden.isNotEmpty()
-                    if (shelf != wanted && isLoaded) settings.setShelf(id, shelf)
+                    if (shelf != wanted && isLoaded) saved { settings.setShelf(id, shelf) }
                     if (list?.shelf != shelf) {
                         loading?.cancel()
                         loading = CoroutineScope(viewModelScope.coroutineContext + Job(viewModelScope.coroutineContext.job))
@@ -237,9 +260,13 @@ class LiveViewModel(
         return ChannelList(id, shelf, Pager(config) { library.items(id, LIVE, shelf) }.flow.cachedIn(scope))
     }
 
+    /** The place where the first of [keys] that is left is now, with its number among them. */
+    suspend fun placeOf(list: ChannelList, keys: List<String>): Found? =
+        library.placeOf(list.playlistId, LIVE, list.shelf, keys)
+
     fun open(shelf: Shelf) {
         val id = state.value?.playlist?.id ?: return
-        viewModelScope.launch { settings.setShelf(id, shelf) }
+        change { settings.setShelf(id, shelf) }
     }
 
     /** The guide ids of the channels that are on the screen now. */
@@ -263,16 +290,35 @@ class LiveViewModel(
 
     // What the person changes
 
+    /** Returns false if [write] fails, which it does when the storage is full. */
+    private suspend fun saved(write: suspend () -> Unit): Boolean = try {
+        write()
+        true
+    } catch (e: IOException) {
+        false
+    } catch (e: SQLException) {
+        false
+    }
+
+    /** Like [saved], for what the person did: they are told if it fails. */
+    private suspend fun savedOrSaid(write: suspend () -> Unit) {
+        if (!saved(write)) mutableNotSaved.value = NotSaved()
+    }
+
+    private fun change(write: suspend () -> Unit) {
+        viewModelScope.launch { savedOrSaid(write) }
+    }
+
     fun setFavorite(channel: Item, on: Boolean) {
-        viewModelScope.launch { library.setFavorite(channel.playlistId, LIVE, channel.key, on) }
+        change { library.setFavorite(channel.playlistId, LIVE, channel.key, on) }
     }
 
     fun hide(category: CategoryCount) {
         val current = state.value ?: return
         val id = current.playlist.id
         val wasOpen = current.shelf == Shelf.Of(category.key)
-        viewModelScope.launch {
-            if (wasOpen) settings.setShelf(id, Shelf.All)
+        // If it is open, All opens because it is gone.
+        change {
             library.setHidden(id, LIVE, category.key, true)
             mutableUndo.value = Undo.Hidden(id, category, wasOpen)
         }
@@ -280,25 +326,25 @@ class LiveViewModel(
 
     fun show(category: CategoryCount) {
         val id = state.value?.playlist?.id ?: return
-        viewModelScope.launch { library.setHidden(id, LIVE, category.key, false) }
+        change { library.setHidden(id, LIVE, category.key, false) }
     }
 
     fun removeRecent(channel: Item) {
-        viewModelScope.launch {
-            val watch = library.removeRecent(channel.playlistId, LIVE, channel.key) ?: return@launch
-            mutableUndo.value = Undo.Removed(watch, channel.name)
+        change {
+            val watches = library.removeRecent(channel.playlistId, LIVE, channel.key)
+            if (watches.isNotEmpty()) mutableUndo.value = Undo.Removed(watches, channel.name)
         }
     }
 
     fun undo(undo: Undo) {
         undoExpired(undo)
-        viewModelScope.launch {
+        change {
             when (undo) {
-                is Undo.Removed -> library.restoreWatch(undo.watch)
+                is Undo.Removed -> library.restoreRecent(undo.watches)
                 is Undo.Hidden -> {
                     val key = undo.category.key
                     library.setHidden(undo.playlistId, LIVE, key, false)
-                    if (!undo.wasOpen) return@launch
+                    if (!undo.wasOpen) return@change
                     // Opened before the screen knows of the category, it would count as gone. If a
                     // refresh took it away, there is nothing to return to.
                     val shown = withTimeoutOrNull(5.seconds) {
@@ -319,7 +365,11 @@ class LiveViewModel(
 
     fun startReordering() {
         val id = state.value?.playlist?.id ?: return
-        viewModelScope.launch { mutableReordering.value = library.favorites(id, LIVE) }
+        viewModelScope.launch {
+            val favorites = library.favorites(id, LIVE)
+            // Another playlist may have been opened in the meantime.
+            if (active.value?.id == id) mutableReordering.value = favorites
+        }
     }
 
     /** Moves a favorite to another place in [reordering]. */
@@ -334,12 +384,12 @@ class LiveViewModel(
      * the new order already when reordering ends.
      */
     fun saveOrder() {
-        viewModelScope.launch { save() }
+        change { save() }
     }
 
     fun finishReordering() {
         viewModelScope.launch {
-            save()
+            savedOrSaid { save() }
             mutableReordering.value = null
         }
     }

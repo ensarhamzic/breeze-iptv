@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,7 +95,8 @@ internal fun CategorySheet(
 ) = Sheet(onClosed) { close ->
     var query by rememberSaveable { mutableStateOf("") }
     var hiddenOpen by rememberSaveable { mutableStateOf(false) }
-    val found = remember(shelves.categories, query) { shelves.categories.matching(query) }
+    val names = remember(shelves.categories) { CategoryNames(shelves.categories) }
+    val found = remember(names, query) { names.matching(query) }
     val searching = query.isNotBlank()
     val list = rememberLazyListState()
     val open = { shelf: Shelf -> close { onOpen(shelf) } }
@@ -136,6 +138,7 @@ internal fun CategorySheet(
                     item {
                         TextRow(
                             stringResource(R.string.hidden_categories, shelves.hidden.size),
+                            stringResource(if (hiddenOpen) R.string.expanded else R.string.collapsed),
                             onClick = { hiddenOpen = !hiddenOpen },
                         )
                     }
@@ -247,10 +250,11 @@ private fun ShelfRow(name: String, count: Int, isCurrent: Boolean, onOpen: () ->
 }
 
 @Composable
-private fun TextRow(text: String, onClick: () -> Unit) = Box(
+private fun TextRow(text: String, state: String, onClick: () -> Unit) = Box(
     Modifier
         .fillMaxWidth()
         .clip(panelRowShape)
+        .semantics { stateDescription = state }
         .combinedClickable(role = Role.Button, onClick = onClick)
         .heightIn(min = 48.dp)
         .padding(horizontal = 4.dp, vertical = 12.dp),

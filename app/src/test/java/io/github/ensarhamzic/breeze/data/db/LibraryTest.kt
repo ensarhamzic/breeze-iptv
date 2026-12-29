@@ -8,6 +8,7 @@ import androidx.paging.PagingState
 import androidx.room.withTransaction
 import io.github.ensarhamzic.breeze.data.db.ItemType.LIVE
 import io.github.ensarhamzic.breeze.data.db.ItemType.MOVIE
+import io.github.ensarhamzic.breeze.data.db.ItemType.SERIES
 import io.github.ensarhamzic.breeze.data.searchText
 import java.io.File
 import java.util.concurrent.CompletableFuture
@@ -70,9 +71,10 @@ class LibraryTest {
         at: Int? = null,
         size: Int = 1_000,
         after: PagingState<Int, Item>? = null,
+        type: ItemType = LIVE,
     ): Opened {
         while (true) {
-            val source = library.items(ID, LIVE, shelf)
+            val source = library.items(ID, type, shelf)
             val key = if (after == null) at else source.getRefreshKey(after)
             val page = source.load(LoadParams.Refresh(key, size, true))
             if (page is LoadResult.Page) return Opened(source, page)
@@ -81,7 +83,7 @@ class LibraryTest {
 
     private suspend fun Opened.next(params: LoadParams<Int>) = source.load(params) as LoadResult.Page<Int, Item>
 
-    private suspend fun keys(shelf: Shelf): List<String> = open(shelf).page.data.map { it.key }
+    private suspend fun keys(shelf: Shelf, type: ItemType = LIVE): List<String> = open(shelf, type = type).page.data.map { it.key }
 
     private suspend fun favorite(vararg keys: String) = keys.forEach { library.setFavorite(ID, LIVE, it, true) }
 
@@ -289,9 +291,9 @@ class LibraryTest {
         watch("a", at = 1)
         watch("b", at = 2)
         watch("c", at = 3)
-        val removed = library.removeRecent(ID, LIVE, "b")!!
+        val removed = library.removeRecent(ID, LIVE, "b")
 
-        library.restoreWatch(removed)
+        library.restoreRecent(removed)
 
         assertEquals(listOf("c", "b", "a"), keys(Shelf.Recent))
     }
@@ -300,13 +302,13 @@ class LibraryTest {
         refresh("a", "b")
         watch("a", at = 1)
         watch("b", at = 2)
-        val removed = library.removeRecent(ID, LIVE, "a")!!
+        val removed = library.removeRecent(ID, LIVE, "a")
         watch("a", at = 3)
 
-        library.restoreWatch(removed)
+        library.restoreRecent(removed)
 
         assertEquals(listOf("a", "b"), keys(Shelf.Recent))
-        assertNull(library.removeRecent(ID, LIVE, "never watched"))
+        assertEquals(emptyList<Watch>(), library.removeRecent(ID, LIVE, "never watched"))
     }
 
     @Test fun only_channels_beyond_the_newest_50_are_forgotten() = runBlocking {
@@ -316,6 +318,49 @@ class LibraryTest {
         val live = rows("SELECT `key` FROM Watch WHERE type = 'LIVE' ORDER BY watchedAt")
         assertEquals((11..60).map { "$it" }, live)
         assertEquals("60", rows("SELECT COUNT(*) FROM Watch WHERE type = 'MOVIE'").single())
+    }
+
+    private suspend fun episode(series: String, episode: String, at: Long) =
+        library.recordWatch(Watch(ID, SERIES, series, episode, positionMs = at * 10, durationMs = 1_000, watchedAt = at))
+
+    private suspend fun recentSeries() = keys(Shelf.Recent, SERIES).also {
+        assertEquals(it.size, library.shelves(ID, SERIES).first().recent)
+    }
+
+    private fun progress() = rows("SELECT episodeKey || ':' || positionMs FROM Watch WHERE `key` = 's' ORDER BY episodeKey")
+
+    @Test fun a_series_is_recent_once_by_its_newest_episode() = runBlocking {
+        db.catalogDao().insertItems(listOf(item("s", 0, type = SERIES), item("t", 1, type = SERIES)))
+        episode("s", "e1", at = 1)
+        episode("s", "e2", at = 2)
+        episode("t", "e1", at = 3)
+        assertEquals(listOf("t", "s"), recentSeries())
+
+        // At the same time as another one, which must not make it appear twice or not at all.
+        episode("s", "e3", at = 4)
+        episode("s", "e1", at = 4)
+
+        assertEquals(listOf("s", "t"), recentSeries())
+    }
+
+    @Test fun a_series_that_leaves_recent_keeps_its_progress() = runBlocking {
+        db.catalogDao().insertItems(listOf(item("s", 0, type = SERIES), item("t", 1, type = SERIES)))
+        for (i in 1L..3) episode("s", "e$i", at = i)
+        episode("t", "e1", at = 9)
+        val before = listOf("e1:10", "e2:20", "e3:30")
+
+        val removed = library.removeRecent(ID, SERIES, "s")
+        assertEquals(listOf("t"), recentSeries())
+        assertEquals(before, progress())
+
+        library.restoreRecent(removed)
+        assertEquals(listOf("t", "s"), recentSeries())
+        assertEquals(before, progress())
+
+        library.removeRecent(ID, SERIES, "s")
+        episode("s", "e2", at = 10)
+        assertEquals(listOf("s", "t"), recentSeries())
+        assertEquals(listOf("e1:10", "e2:100", "e3:30"), progress())
     }
 
     // Reading long lists
@@ -403,13 +448,39 @@ class LibraryTest {
         assertTrue("$next", next is LoadResult.Invalid)
     }
 
+    /** In the end, because a list that is not told of a change has nothing to wait for. */
+    private suspend fun assertNotTold(shelf: Shelf, others: Shelf, change: suspend () -> Unit) {
+        val source = open(shelf).source
+        val other = open(others).source
+        val told = CompletableFuture<Unit>()
+        other.registerInvalidatedCallback { told.complete(Unit) }
+
+        change()
+
+        told.get(5, TimeUnit.SECONDS)
+        assertFalse("$shelf", source.invalid)
+    }
+
+    @Test fun a_favorite_or_a_watch_leaves_the_other_lists_alone() = runBlocking {
+        refresh("a", "b", "c")
+        for (shelf in listOf(Shelf.All, Shelf.Of("news"), Shelf.Recent)) {
+            assertNotTold(shelf, Shelf.Favorites) { library.setFavorite(ID, LIVE, "a", shelf != Shelf.Of("news")) }
+        }
+        for ((at, shelf) in listOf(Shelf.All, Shelf.Of("news"), Shelf.Favorites).withIndex()) {
+            assertNotTold(shelf, Shelf.Recent) { watch("a", at = at.toLong()) }
+        }
+    }
+
     @Test fun a_change_makes_the_list_load_again() = runBlocking {
         refresh("a", "b")
-        val changes: Map<Shelf, suspend () -> Unit> = mapOf(
+        val changes: List<Pair<Shelf, suspend () -> Unit>> = listOf(
             Shelf.All to { hide("news") },
-            Shelf.Of("news") to { refresh("a") },
+            Shelf.All to { refresh("a", "b") },
+            Shelf.Of("news") to { refresh("a", "b") },
             Shelf.Favorites to { favorite("a") },
+            Shelf.Favorites to { refresh("a", "b") },
             Shelf.Recent to { watch("a", at = 1) },
+            Shelf.Recent to { refresh("a", "b") },
         )
         for ((shelf, change) in changes) {
             val source = open(shelf).source

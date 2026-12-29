@@ -41,7 +41,7 @@ data class HiddenCategory(val playlistId: Long, val type: ItemType, val key: Str
     foreignKeys = [
         ForeignKey(Playlist::class, ["id"], ["playlistId"], onDelete = ForeignKey.CASCADE),
     ],
-    indices = [Index("playlistId", "type", "watchedAt")],
+    indices = [Index("playlistId", "type", "inRecent", "watchedAt")],
 )
 data class Watch(
     val playlistId: Long,
@@ -51,6 +51,8 @@ data class Watch(
     val positionMs: Long,
     val durationMs: Long,
     val watchedAt: Long,
+    /** False after it was taken off that list. The progress stays. */
+    val inRecent: Boolean = true,
 )
 
 /** One of the lists of a tab. */
@@ -149,29 +151,44 @@ abstract class LibraryDao(internal val db: BreezeDb) {
         if (watch.type == ItemType.LIVE) forgetOldWatches(watch.playlistId, watch.type, REMEMBERED_CHANNELS)
     }
 
-    /** Returns what was removed, for [restoreWatch]. */
+    /**
+     * Takes an item off the recent ones. A channel is forgotten; a movie and all episodes of a series
+     * keep their progress. Returns what was removed, for [restoreRecent].
+     */
     @Transaction
-    open suspend fun removeRecent(playlistId: Long, type: ItemType, key: String): Watch? {
-        val watch = watch(playlistId, type, key)
-        deleteWatch(playlistId, type, key)
-        return watch
+    open suspend fun removeRecent(playlistId: Long, type: ItemType, key: String): List<Watch> {
+        val removed = recentWatches(playlistId, type, key)
+        if (type == ItemType.LIVE) deleteWatches(playlistId, type, key) else hideWatches(playlistId, type, key)
+        return removed
     }
 
-    /** Puts back what [removeRecent] returned, unless it has been watched again since. */
+    /** Puts back what [removeRecent] returned. What has been watched again since stays as it is. */
+    @Transaction
+    open suspend fun restoreRecent(removed: List<Watch>) {
+        addMissingWatches(removed)
+        for (watch in removed) showWatch(watch.playlistId, watch.type, watch.key, watch.episodeKey)
+    }
+
+    @Query("UPDATE Watch SET inRecent = 0 WHERE playlistId = :playlistId AND type = :type AND `key` = :key")
+    protected abstract suspend fun hideWatches(playlistId: Long, type: ItemType, key: String)
+
+    @Query(
+        "UPDATE Watch SET inRecent = 1 WHERE playlistId = :playlistId AND type = :type AND `key` = :key " +
+            "AND episodeKey = :episodeKey",
+    )
+    protected abstract suspend fun showWatch(playlistId: Long, type: ItemType, key: String, episodeKey: String)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    abstract suspend fun restoreWatch(watch: Watch)
+    protected abstract suspend fun addMissingWatches(watches: List<Watch>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract suspend fun putWatch(watch: Watch)
 
-    @Query(
-        "SELECT * FROM Watch WHERE playlistId = :playlistId AND type = :type AND `key` = :key " +
-            "ORDER BY watchedAt DESC LIMIT 1",
-    )
-    protected abstract suspend fun watch(playlistId: Long, type: ItemType, key: String): Watch?
+    @Query("SELECT * FROM Watch WHERE playlistId = :playlistId AND type = :type AND `key` = :key AND inRecent = 1")
+    protected abstract suspend fun recentWatches(playlistId: Long, type: ItemType, key: String): List<Watch>
 
     @Query("DELETE FROM Watch WHERE playlistId = :playlistId AND type = :type AND `key` = :key")
-    protected abstract suspend fun deleteWatch(playlistId: Long, type: ItemType, key: String)
+    protected abstract suspend fun deleteWatches(playlistId: Long, type: ItemType, key: String)
 
     @Query(
         "DELETE FROM Watch WHERE playlistId = :playlistId AND type = :type AND rowid NOT IN (" +
@@ -218,7 +235,7 @@ abstract class LibraryDao(internal val db: BreezeDb) {
 
     @Query(
         "SELECT COUNT(*) FROM (SELECT 1 FROM $RECENT WHERE w.playlistId = :playlistId AND w.type = :type " +
-            "ORDER BY w.watchedAt DESC LIMIT $MAX_RECENT)",
+            "AND $IN_RECENT ORDER BY w.watchedAt DESC LIMIT $MAX_RECENT)",
     )
     protected abstract fun recentCount(playlistId: Long, type: ItemType): Flow<Int>
 
@@ -236,6 +253,18 @@ abstract class LibraryDao(internal val db: BreezeDb) {
 
     @Query("SELECT `key` FROM Item WHERE playlistId = :playlistId AND type = :type AND `key` IN (:keys)")
     internal abstract suspend fun existing(playlistId: Long, type: ItemType, keys: List<String>): List<String>
+}
+
+/** [place] in a list of the item that was number [index] of those that were looked for. */
+class Found(val index: Int, val place: Int)
+
+/** Where the first of [keys] that is still there is now. Not for the lists that are short. */
+suspend fun LibraryDao.placeOf(playlistId: Long, type: ItemType, shelf: Shelf, keys: List<String>): Found? {
+    if (keys.isEmpty() || shelf == Shelf.Favorites || shelf == Shelf.Recent) return null
+    val existing = existing(playlistId, type, keys).toSet()
+    val index = keys.indexOfFirst { it in existing }
+    if (index < 0) return null
+    return Found(index, number(placeQuery(playlistId, type, shelf, keys[index]).toRoom()))
 }
 
 /** The items on [shelf], in pages. Loads again when they change. */

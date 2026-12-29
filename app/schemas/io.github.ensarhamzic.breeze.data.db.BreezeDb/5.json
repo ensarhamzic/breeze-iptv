@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 5,
-    "identityHash": "7ba040f18eac099195fbd9b6cee52b3e",
+    "identityHash": "6683ce5a2d5ed86fd131d947223d1d2f",
     "entities": [
       {
         "tableName": "Playlist",
@@ -806,7 +806,7 @@
       },
       {
         "tableName": "Watch",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`playlistId` INTEGER NOT NULL, `type` TEXT NOT NULL, `key` TEXT NOT NULL, `episodeKey` TEXT NOT NULL, `positionMs` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `watchedAt` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `type`, `key`, `episodeKey`), FOREIGN KEY(`playlistId`) REFERENCES `Playlist`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`playlistId` INTEGER NOT NULL, `type` TEXT NOT NULL, `key` TEXT NOT NULL, `episodeKey` TEXT NOT NULL, `positionMs` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `watchedAt` INTEGER NOT NULL, `inRecent` INTEGER NOT NULL, PRIMARY KEY(`playlistId`, `type`, `key`, `episodeKey`), FOREIGN KEY(`playlistId`) REFERENCES `Playlist`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "playlistId",
@@ -849,6 +849,12 @@
             "columnName": "watchedAt",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "inRecent",
+            "columnName": "inRecent",
+            "affinity": "INTEGER",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -862,15 +868,16 @@
         },
         "indices": [
           {
-            "name": "index_Watch_playlistId_type_watchedAt",
+            "name": "index_Watch_playlistId_type_inRecent_watchedAt",
             "unique": false,
             "columnNames": [
               "playlistId",
               "type",
+              "inRecent",
               "watchedAt"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_Watch_playlistId_type_watchedAt` ON `${TABLE_NAME}` (`playlistId`, `type`, `watchedAt`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_Watch_playlistId_type_inRecent_watchedAt` ON `${TABLE_NAME}` (`playlistId`, `type`, `inRecent`, `watchedAt`)"
           }
         ],
         "foreignKeys": [
@@ -890,7 +897,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7ba040f18eac099195fbd9b6cee52b3e')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6683ce5a2d5ed86fd131d947223d1d2f')"
     ]
   }
 }

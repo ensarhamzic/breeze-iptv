@@ -2,29 +2,87 @@ package io.github.ensarhamzic.breeze.ui.live
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.paging.ItemSnapshotList
 import androidx.paging.compose.LazyPagingItems
+import io.github.ensarhamzic.breeze.data.db.Found
 import io.github.ensarhamzic.breeze.data.db.Item
+import kotlin.math.abs
 
 /** A lazy list looks for its first row only about this far from where it was. */
 private const val FOUND_BY_LIST = 60
 
+/** The keys of the visible rows, the first one first, and how far that one is scrolled out. */
+private class Place(val keys: List<String>, val offset: Int)
+
+/** [current] is the place to save, and [returnTo] the one to go back to first. */
+private class SavedPlace(returnTo: Place?) {
+    var returnTo by mutableStateOf(returnTo)
+    var current: () -> Place? = { null }
+}
+
+private val placeSaver = Saver<SavedPlace, ArrayList<String>>(
+    save = { saved -> (saved.returnTo ?: saved.current())?.let { ArrayList(listOf("${it.offset}") + it.keys) } },
+    restore = { SavedPlace(Place(it.drop(1), it[0].toInt())) },
+)
+
 /**
  * Keeps the first visible channel where it is when [channels] is replaced by a list in which it has
- * another place, or if it is gone, the next one that is left. With [fromTop] a list that is at its
- * top stays there instead, so that what is new is seen.
+ * another place, or if it is gone, the next one that is left. That also holds when this happens while
+ * the list is not on the screen. With [fromTop] a list that is at its top stays there instead, so that
+ * what is new is seen.
+ *
+ * Returns false while [find] looks for a place that is not loaded. The list must not be drawn then.
  */
 @Composable
-internal fun KeepPlace(list: LazyListState, channels: LazyPagingItems<Item>, fromTop: Boolean) {
+internal fun keepPlace(
+    list: LazyListState,
+    channels: LazyPagingItems<Item>,
+    fromTop: Boolean,
+    find: suspend (keys: List<String>) -> Found?,
+): Boolean {
     val before = remember(list) { arrayOfNulls<ItemSnapshotList<Item>>(1) }
     val now = channels.itemSnapshotList
+    val saved = rememberSaveable(saver = placeSaver) { SavedPlace(null) }
+    saved.current = {
+        val shown = channels.itemSnapshotList
+        val first = list.firstVisibleItemIndex
+        val isTop = first == 0 && list.firstVisibleItemScrollOffset == 0
+        // Without the first one there is nothing the offset belongs to.
+        if ((fromTop && isTop) || shown.getOrNull(first) == null) {
+            null
+        } else {
+            val keys = (first until first + list.layoutInfo.visibleItemsInfo.size).mapNotNull { shown.getOrNull(it)?.key }
+            Place(keys, list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    val returnTo = saved.returnTo
+    val loaded = remember(now, returnTo) { returnTo?.let { now.find(it.keys) } }
+    if (returnTo != null && loaded == null) {
+        LaunchedEffect(returnTo) {
+            find(returnTo.keys)?.let { list.requestScrollToItem(it.firstRow, returnTo.offset) }
+            saved.returnTo = null
+        }
+        return false
+    }
     // After the list has its new rows and before they are laid out.
     SideEffect {
         val old = before[0]
         before[0] = now
+        if (returnTo != null && loaded != null) {
+            list.requestScrollToItem(loaded.firstRow, returnTo.offset)
+            saved.returnTo = null
+            return@SideEffect
+        }
         if (old == null || old === now) return@SideEffect
         Snapshot.withoutReadObservation {
             val first = list.firstVisibleItemIndex
@@ -34,19 +92,28 @@ internal fun KeepPlace(list: LazyListState, channels: LazyPagingItems<Item>, fro
             list.requestScrollToItem(place, offset)
         }
     }
+    return true
+}
+
+/** Where the first visible row has to be, for the one that was found to be in its old place. */
+private val Found.firstRow: Int get() = (place - index).coerceAtLeast(0)
+
+/** The first of [keys] that is loaded. */
+private fun ItemSnapshotList<Item>.find(keys: List<String?>): Found? {
+    var found: Found? = null
+    // Not the whole list, which is mostly rows that are not loaded.
+    items.forEachIndexed { i, item ->
+        val index = keys.indexOf(item.key)
+        if (index >= 0 && index < (found?.index ?: Int.MAX_VALUE)) found = Found(index, placeholdersBefore + i)
+    }
+    return found
 }
 
 /** The new index of the first row, or null if the list finds it by itself or nothing is known. */
-internal fun placeAfter(old: List<Item?>, now: List<Item?>, first: Int, visible: Int): Int? {
+private fun placeAfter(old: ItemSnapshotList<Item>, now: ItemSnapshotList<Item>, first: Int, visible: Int): Int? {
     val shown = old.getOrNull(first) ?: return null
     if (now.getOrNull(first)?.key == shown.key) return null
-    val places = HashMap<String, Int>()
-    now.forEachIndexed { index, item -> if (item != null) places[item.key] = index }
-    for (row in 0..visible) {
-        val key = old.getOrNull(first + row)?.key ?: continue
-        val place = places[key] ?: continue
-        if (row == 0 && kotlin.math.abs(place - first) <= FOUND_BY_LIST) return null
-        return (place - row).coerceAtLeast(0)
-    }
-    return null
+    val found = now.find((first..first + visible).map { old.getOrNull(it)?.key }) ?: return null
+    if (found.index == 0 && abs(found.place - first) <= FOUND_BY_LIST) return null
+    return found.firstRow
 }

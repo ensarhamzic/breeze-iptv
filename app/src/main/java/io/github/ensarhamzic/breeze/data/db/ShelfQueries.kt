@@ -21,6 +21,11 @@ internal const val FAVORITES =
 internal const val RECENT =
     "Watch AS w CROSS JOIN Item AS i ON i.playlistId = w.playlistId AND i.type = w.type AND i.`key` = w.`key`"
 
+/** One row for each item that belongs there: of a series, the episode that was watched last. */
+internal const val IN_RECENT = "w.inRecent = 1 AND NOT EXISTS (SELECT 1 FROM Watch AS n " +
+    "WHERE n.playlistId = w.playlistId AND n.type = w.type AND n.`key` = w.`key` AND n.inRecent = 1 AND " +
+    "(n.watchedAt > w.watchedAt OR (n.watchedAt = w.watchedAt AND n.episodeKey > w.episodeKey)))"
+
 /** A query with what goes in the place of each `?`: numbers and texts. */
 internal class ShelfQuery(val sql: String, val arguments: List<Any>) {
     fun toRoom() = RoomRawQuery(sql) { statement ->
@@ -45,7 +50,7 @@ private fun rows(playlistId: Long, type: ItemType, shelf: Shelf): ShelfRows {
             "Item AS i WHERE i.playlistId = ? AND i.type = ? AND i.categoryKey = ?", "i.position", owner + shelf.categoryKey,
         )
         Shelf.Favorites -> ShelfRows("$FAVORITES WHERE f.playlistId = ? AND f.type = ?", "f.position", owner)
-        Shelf.Recent -> ShelfRows("$RECENT WHERE w.playlistId = ? AND w.type = ?", "w.watchedAt DESC", owner)
+        Shelf.Recent -> ShelfRows("$RECENT WHERE w.playlistId = ? AND w.type = ? AND $IN_RECENT", "w.watchedAt DESC", owner)
     }
 }
 

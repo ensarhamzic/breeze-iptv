@@ -1,7 +1,10 @@
 package io.github.ensarhamzic.breeze.ui
 
 import android.os.Looper
+import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
 import androidx.room.withTransaction
 import io.github.ensarhamzic.breeze.data.SettingsStore
@@ -25,13 +28,14 @@ import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -65,13 +69,25 @@ class TestApp(folder: File) : AutoCloseable {
     val box = FakeSecretBox()
     val db =
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), BreezeDb::class.java).build()
-    val settings =
-        SettingsStore(PreferenceDataStoreFactory.create(scope = scope) { File(folder, "settings.preferences_pb") })
+
+    /** As with full storage: settings can be read but not written. */
+    @Volatile var settingsFull = false
+
+    val settings: SettingsStore
     val playlists: PlaylistRepository
     val refresh: RefreshService
     val address: String
 
     init {
+        val store = PreferenceDataStoreFactory.create(scope = scope) { File(folder, "settings.preferences_pb") }
+        settings = SettingsStore(
+            object : DataStore<Preferences> by store {
+                override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+                    if (settingsFull) throw IOException("full")
+                    return store.updateData(transform)
+                }
+            },
+        )
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath
@@ -133,12 +149,19 @@ class TestApp(folder: File) : AutoCloseable {
         )
     }
 
+    /** As with full storage: nothing can be added to [table]. */
+    fun makeFull(table: String) = db.openHelper.writableDatabase.execSQL(
+        "CREATE TRIGGER full$table BEFORE INSERT ON $table BEGIN SELECT RAISE(ABORT, 'full'); END",
+    )
+
     fun saved(): List<Playlist> = runBlocking { playlists.playlists.first() }
 
     fun activeId(): Long? = runBlocking { playlists.active.first()?.id }
 
     override fun close() {
-        runBlocking { scope.coroutineContext.job.cancelAndJoin() }
+        scope.coroutineContext.job.cancel()
+        // Settings that are being saved for a screen need the main thread once more, so do not block it.
+        waitUntil("the end") { scope.coroutineContext.job.isCompleted }
         db.close()
         server.close()
     }
@@ -178,6 +201,18 @@ class Held(private val answer: MockResponse) : () -> MockResponse {
  * no later test gets a list.
  */
 class FinishFrames : ExternalResource() {
+    /**
+     * Something in the background can still ask for a frame after [after], if the computer is busy. The
+     * clock is told here that none is on its way, so that it asks again.
+     */
+    override fun before() {
+        val clock = AndroidUiDispatcher.Main[ContinuationInterceptor]!!
+        for (name in listOf("scheduledTrampolineDispatch", "scheduledFrameDispatch")) {
+            val field = clock.javaClass.getDeclaredField(name).apply { isAccessible = true }
+            field.setBoolean(clock, false)
+        }
+    }
+
     override fun after() = shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
 }
 

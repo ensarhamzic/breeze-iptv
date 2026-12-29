@@ -76,11 +76,11 @@ class BreezeShellTest {
             navController = rememberNavController()
             // The control for looking into what is saved.
             rememberSaveable { "saved-control" }
-            BreezeTheme(dark = true) { BreezeShell(app.playlists, { app.live() }, images, load, navController) }
+            BreezeTheme(dark = true) { BreezeShell(app.playlists, { app.live() }, pictures, load, navController) }
         }
     }
 
-    private val images by lazy { ImageLoader(rule.activity) }
+    private val pictures by lazy { Pictures(ImageLoader(rule.activity)) }
 
     private fun startWithPlaylist(): Long {
         val source = Source.Xtream(XtreamLogin(app.address, "demo", "secret"))
@@ -343,7 +343,8 @@ class BreezeShellTest {
 
     @Test fun live_shows_what_went_wrong_and_retries() {
         val id = startWithPlaylist()
-        rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertCountEquals(1)
+        // Both are there before they say something: one for a question, one for what is in the middle.
+        rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertCountEquals(2)
         app.reply = { response("", 500) }
         runBlocking { app.refresh.refresh(id) }
         val error = "The server isn't responding. Check the address and your connection."

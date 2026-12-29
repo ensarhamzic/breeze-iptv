@@ -3,6 +3,7 @@ package io.github.ensarhamzic.breeze.ui.live
 import android.os.Looper
 import androidx.lifecycle.viewModelScope
 import androidx.paging.testing.asSnapshot
+import io.github.ensarhamzic.breeze.data.db.CategoryCount
 import io.github.ensarhamzic.breeze.data.db.GuideDao
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType.LIVE
@@ -23,6 +24,8 @@ import io.github.ensarhamzic.breeze.ui.response
 import io.github.ensarhamzic.breeze.ui.waitUntil
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -31,6 +34,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -144,6 +148,43 @@ class LiveViewModelTest {
         }
 
         assertEquals(2, model().awaitShelf(Shelf.All).count)
+    }
+
+    @Test fun a_category_that_is_gone_opens_all_even_if_that_cannot_be_saved() {
+        val id = app.playlistWith(threeCategories)
+        runBlocking { app.settings.setShelf(id, Shelf.Of("Gone")) }
+        app.settingsFull = true
+
+        val live = model()
+
+        assertEquals(4, live.awaitShelf(Shelf.All).count)
+        // Nobody asked for anything.
+        assertNull(live.notSaved.value)
+        app.settingsFull = false
+        live.open(Shelf.Of("Kids"))
+        live.awaitShelf(Shelf.Of("Kids"))
+    }
+
+    @Test fun what_cannot_be_saved_is_said_and_nothing_stops() {
+        val id = app.playlistWith(threeCategories)
+        watch(id, "1", 1)
+        val live = model()
+        val kids = live.awaitShelf(Shelf.All).shelves.category("Kids")!!
+        app.makeFull("Favorite")
+        app.makeFull("HiddenCategory")
+        app.settingsFull = true
+        val item = channel("1").copy(playlistId = id)
+
+        for (action in listOf({ live.setFavorite(item, true) }, { live.hide(kids) }, { live.open(Shelf.Favorites) })) {
+            action()
+            waitUntil("said") { live.notSaved.value != null }
+            live.notSavedShown(live.notSaved.value!!)
+            assertNull(live.notSaved.value)
+        }
+
+        assertNull(live.undo.value)
+        live.removeRecent(item)
+        live.await("still works") { it.shelves.recent == 0 }
     }
 
     @Test fun an_empty_playlist_does_not_forget_the_shelf() {
@@ -296,6 +337,33 @@ class LiveViewModelTest {
         assertEquals(listOf("4", "2", "3", "1"), keys(id, Shelf.Favorites))
     }
 
+    @Test fun favorites_of_another_playlist_do_not_open_for_reordering() {
+        val second = app.playlistWith(threeCategories)
+        val first = app.playlistWith(threeCategories)
+        runBlocking { app.db.libraryDao().setFavorite(first, LIVE, "1", true) }
+        val live = model()
+        live.await("the first") { it.playlist.id == first }
+        waitUntil("the login") { live.urls.value != null }
+        val urls = live.urls.value
+        val busy = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        // The database has one connection here, so reading waits for this.
+        val holding = Thread {
+            app.db.runInTransaction { busy.countDown(); done.await(10, TimeUnit.SECONDS) }
+        }.apply { start() }
+        busy.await()
+
+        live.startReordering()
+        runBlocking { app.playlists.select(second) }
+        waitUntil("the switch") { live.urls.value !== urls }
+        done.countDown()
+        holding.join()
+        live.await("the second") { it.playlist.id == second }
+        pass(1_000)
+
+        assertNull(live.reordering.value)
+    }
+
     @Test fun moving_outside_the_list_does_nothing() {
         val live = reordering(app.playlistWith(threeCategories))
 
@@ -390,10 +458,38 @@ class LiveViewModelTest {
         live.refresh()
 
         val state = live.await("the channels") { it.count == 1 }
-        assertEquals(RefreshState.Loading(1), state.refresh)
+        assertTrue(state.isLoading)
+        live.viewModelScope.launch { live.loaded.collect {} }
+        waitUntil("the count") { live.loaded.value == 1 }
         assertEquals(listOf(id), app.loads)
         movies.release()
-        live.await("the end") { it.refresh == RefreshState.Idle && it.playlist.updatedAt != null }
+        live.await("the end") { !it.isLoading && it.playlist.updatedAt != null }
+    }
+
+    @Test fun counting_does_not_change_the_screen() {
+        app.playlistWith(threeCategories)
+        val streams = (1..4_000).joinToString(",", "[", "]") { """{"stream_id":$it,"name":"One"}""" }
+        app.reply = {
+            when (app.requests.last()) {
+                "account" -> account()
+                "get_live_streams" -> response(streams).newBuilder().throttleBody(20_000, 250, TimeUnit.MILLISECONDS).build()
+                else -> response("[]")
+            }
+        }
+        val live = model()
+        live.awaitShelf(Shelf.All)
+        val states = ArrayList<LiveState>()
+        val counts = LinkedHashSet<Int?>()
+        live.viewModelScope.launch { live.state.collect { it?.let(states::add) } }
+        live.viewModelScope.launch { live.loaded.collect(counts::add) }
+
+        live.refresh()
+        live.await("the new list") { it.count == 4_000 }
+
+        assertTrue("$counts", counts.size > 3)
+        // When it begins, and when the time of the attempt is written down. Later the new list is news.
+        val seen = states.count { it.isLoading && it.count == 4 }
+        assertTrue("$seen", seen <= 2)
     }
 
     @Test fun a_failure_from_before_the_restart_is_still_shown() {
@@ -446,10 +542,21 @@ class LiveViewModelTest {
     @Test fun categories_are_found_like_channels() {
         app.playlistWith(listOf(channel("1", "Šport Klub"), channel("2", "Sport HD"), channel("3", "Kids")))
         val categories = model().awaitShelf(Shelf.All).shelves.categories
+        val names = CategoryNames(categories)
 
-        assertEquals(listOf("Šport Klub", "Sport HD"), categories.matching("SPORT").map { it.name })
-        assertEquals(listOf("Šport Klub"), categories.matching(" klub  šp ").map { it.name })
-        assertEquals(emptyList<String>(), categories.matching("%").map { it.name })
-        assertEquals(3, categories.matching(" ").size)
+        assertEquals(listOf("Šport Klub", "Sport HD"), names.matching("SPORT").map { it.name })
+        assertEquals(listOf("Šport Klub"), names.matching(" klub  šp ").map { it.name })
+        assertEquals(emptyList<String>(), names.matching("%").map { it.name })
+        assertEquals(3, names.matching(" ").size)
+    }
+
+    @Test fun the_names_of_categories_are_prepared_once() {
+        val prepared = ArrayList<String>()
+        val categories = (1..500).map { CategoryCount("$it", "Name $it", 1, false) }
+        val names = CategoryNames(categories) { prepared += it; it.lowercase() }
+
+        for (query in listOf("n", "na", "name 7")) names.matching(query)
+
+        assertEquals(categories.map { it.name }, prepared - listOf("n", "na", "name 7").toSet())
     }
 }

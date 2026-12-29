@@ -67,18 +67,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.paging.compose.LazyPagingItems
+import androidx.paging.ItemSnapshotList
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import coil3.ImageLoader
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.Shelf
-import io.github.ensarhamzic.breeze.data.refresh.RefreshState
 import io.github.ensarhamzic.breeze.ui.shell.ChannelRow
 import io.github.ensarhamzic.breeze.ui.shell.ChannelRowPlaceholder
+import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.shell.rowShape
 import io.github.ensarhamzic.breeze.ui.text
+import kotlinx.coroutines.flow.combine
 
 /** From this window width on the list is a column on the left. */
 private val columnFrom = 840.dp
@@ -86,7 +86,7 @@ private val columnWidth = 400.dp
 
 /** The channels of the active playlist. [onPlay] gets the one that was tapped. */
 @Composable
-fun LiveScreen(live: LiveViewModel, images: ImageLoader, onPlay: (Item) -> Unit) {
+fun LiveScreen(live: LiveViewModel, pictures: Pictures, onPlay: (Item) -> Unit) {
     val state = live.state.collectAsStateWithLifecycle().value ?: return
     val reordering by live.reordering.collectAsStateWithLifecycle()
     val undo by live.undo.collectAsStateWithLifecycle()
@@ -100,28 +100,29 @@ fun LiveScreen(live: LiveViewModel, images: ImageLoader, onPlay: (Item) -> Unit)
         }
     }
     OfferUndo(undo, snackbars, live)
+    SayNotSaved(snackbars, live)
     BackHandler(enabled = reordering != null, live::finishReordering)
 
     val wide = LocalWindowInfo.current.containerDpSize.width >= columnFrom
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(if (wide) Modifier.widthIn(max = columnWidth) else Modifier) {
             Header(state, reordering != null, live) { panelOpen = true }
-            if (state.hasChannels) {
-                NoticeBar(state.notice, live.clock, live::refresh, live::useNewList, live::keepCurrentList)
-            }
+            // Without channels the reason is in the middle. A question is asked here all the same.
+            val notice = state.notice.takeIf { state.hasChannels || it is Notice.Smaller }
+            NoticeBar(notice, live.clock, live::refresh, live::useNewList, live::keepCurrentList)
             // Another shelf is another list, with its own place in it.
             key(state.list.playlistId, state.list.shelf) {
                 val list = rememberLazyListState()
                 val moving = reordering
                 if (moving == null) {
-                    Content(state, list, live, images, onPlay) { chosen = it }
+                    Content(state, list, live, pictures, onPlay) { chosen = it }
                 } else {
                     val urls by live.urls.collectAsStateWithLifecycle()
                     ReorderList(moving, list, live::move, live::saveOrder) { channel, handle ->
                         ChannelRow(
                             channel.name,
                             remember(channel.logo, urls) { channel.logo?.let { urls?.reveal(it) } },
-                            images,
+                            pictures,
                             trailing = handle,
                         )
                     }
@@ -153,6 +154,19 @@ private fun OfferUndo(undo: Undo?, snackbars: SnackbarHostState, live: LiveViewM
             resources.getString(message, undo.name), resources.getString(R.string.undo), duration = SnackbarDuration.Long,
         )
         if (result == SnackbarResult.ActionPerformed) live.undo(undo) else live.undoExpired(undo)
+    }
+}
+
+@Composable
+private fun SayNotSaved(snackbars: SnackbarHostState, live: LiveViewModel) {
+    val notSaved = live.notSaved.collectAsStateWithLifecycle().value
+    val message = stringResource(R.string.not_saved)
+    LaunchedEffect(notSaved) {
+        if (notSaved == null) return@LaunchedEffect
+        // It must not wait until an offer to undo something else is over.
+        snackbars.currentSnackbarData?.dismiss()
+        snackbars.showSnackbar(message)
+        live.notSavedShown(notSaved)
     }
 }
 
@@ -217,7 +231,7 @@ private fun Header(state: LiveState, reordering: Boolean, live: LiveViewModel, o
         }
         // It has its room all the time, so that the list does not move when a refresh begins.
         Box(Modifier.fillMaxWidth().height(9.dp).padding(start = 18.dp, end = 18.dp, bottom = 6.dp)) {
-            if (state.refresh is RefreshState.Loading) {
+            if (state.isLoading) {
                 val updating = stringResource(R.string.updating)
                 LinearProgressIndicator(
                     Modifier.fillMaxWidth().height(3.dp).semantics { contentDescription = updating },
@@ -246,7 +260,7 @@ private fun Content(
     state: LiveState,
     list: LazyListState,
     live: LiveViewModel,
-    images: ImageLoader,
+    pictures: Pictures,
     onPlay: (Item) -> Unit,
     onChoose: (Item) -> Unit,
 ) = PullToRefreshBox(
@@ -258,7 +272,7 @@ private fun Content(
 ) {
     when {
         !state.hasChannels -> NoList(state, live)
-        state.count > 0 -> Channels(state, list, live, images, onPlay, onChoose)
+        state.count > 0 -> Channels(state, list, live, pictures, onPlay, onChoose)
         else -> Message(
             stringResource(
                 when (state.shelf) {
@@ -275,19 +289,20 @@ private fun Content(
 /** For a playlist without any channel: it is loading, that failed, or there are none. */
 @Composable
 private fun NoList(state: LiveState, live: LiveViewModel) {
-    val loading = state.refresh as? RefreshState.Loading
+    // Read here and not with the rest, because it changes several times in a second.
+    val loaded by live.loaded.collectAsStateWithLifecycle()
     val error = (state.notice as? Notice.Failed)?.error
     val message = when {
-        loading != null -> null
+        state.isLoading -> null
         error != null -> stringResource(error.text)
         state.playlist.updatedAt == null -> stringResource(R.string.nothing_loaded)
         else -> stringResource(R.string.no_channels)
     }
     Message(message) {
         when {
-            // Outside of what is announced, because it changes several times in a second.
-            loading != null -> Text(
-                pluralStringResource(R.plurals.items_loaded, loading.count, loading.count),
+            // Outside of what is announced, because it changes all the time.
+            state.isLoading -> Text(
+                pluralStringResource(R.plurals.items_loaded, loaded, loaded),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -329,27 +344,32 @@ private fun Channels(
     state: LiveState,
     list: LazyListState,
     live: LiveViewModel,
-    images: ImageLoader,
+    pictures: Pictures,
     onPlay: (Item) -> Unit,
     onChoose: (Item) -> Unit,
 ) {
     val channels = state.list.channels.collectAsLazyPagingItems()
     // Drawn without rows, the list would forget the place it is returning to.
     if (channels.itemCount == 0) return
-    KeepPlace(list, channels, fromTop = state.shelf == Shelf.Recent)
+    val inPlace = keepPlace(list, channels, fromTop = state.shelf == Shelf.Recent) { live.placeOf(state.list, it) }
+    if (!inPlace) return
     LaunchedEffect(list, channels) {
-        snapshotFlow {
-            list.layoutInfo.visibleItemsInfo
-                .mapNotNull { if (it.index < channels.itemCount) channels.peek(it.index)?.epgId else null }
-                .toSet()
-        }.collect(live::showing)
+        val rows = snapshotFlow {
+            val visible = list.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) IntRange.EMPTY else visible.first().index..visible.last().index
+        }
+        // Wrapped, because comparing two long lists takes a while.
+        val loaded = snapshotFlow { Loaded(channels.itemSnapshotList) }
+        // Only when other rows are visible, not for every step of a scroll.
+        combine(rows, loaded) { visible, now -> visible.mapNotNullTo(HashSet()) { now.items.getOrNull(it)?.epgId } }
+            .collect(live::showing)
     }
     val favorites by live.favorites.collectAsStateWithLifecycle()
     val urls by live.urls.collectAsStateWithLifecycle()
     val guide by live.guide.collectAsStateWithLifecycle()
 
     LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
-        items(channels.itemCount, channels.itemKey { it.key }, { "channel" }) { index ->
+        items(channels.itemCount, channels.itemKey { it.key }, { if (channels.peek(it) == null) "placeholder" else "channel" }) { index ->
             val channel = channels[index]
             if (channel == null) {
                 ChannelRowPlaceholder()
@@ -361,7 +381,7 @@ private fun Channels(
             ChannelRow(
                 name = channel.name,
                 logo = remember(channel.logo, urls) { channel.logo?.let { urls?.reveal(it) } },
-                images = images,
+                pictures = pictures,
                 modifier = Modifier
                     .clip(rowShape)
                     .semantics {
@@ -385,6 +405,8 @@ private fun Channels(
         }
     }
 }
+
+private class Loaded(val items: ItemSnapshotList<Item>)
 
 @Composable
 private fun RemoveButton(onClick: () -> Unit) = IconButton(onClick, Modifier.size(48.dp)) {

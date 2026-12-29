@@ -22,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
@@ -35,7 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import io.github.ensarhamzic.breeze.data.db.Programme
@@ -56,7 +54,7 @@ val rowShape = RoundedCornerShape(14.dp)
 fun ChannelRow(
     name: String,
     logo: String?,
-    images: ImageLoader,
+    pictures: Pictures,
     modifier: Modifier = Modifier,
     programme: Programme? = null,
     at: Long = 0,
@@ -70,7 +68,7 @@ fun ChannelRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Logo(name, logo, images)
+        Logo(name, logo, pictures)
         Column(
             // Only the least it can be: a set height would cut off the progress if the text were higher.
             Modifier.weight(1f).heightIn(min = if (mayHaveGuide) lines else 0.dp),
@@ -136,18 +134,18 @@ private fun Progress(done: Float) {
 
 /** The logo, or the first letter of the name if there is none or it cannot be loaded. */
 @Composable
-private fun Logo(name: String, address: String?, images: ImageLoader) {
-    var failed by remember(address) { mutableStateOf(address == null) }
+private fun Logo(name: String, address: String?, pictures: Pictures) {
+    var failed by remember(address, pictures.chance) { mutableStateOf(address == null || pictures.isDead(address)) }
     Box(
         Modifier
             .size(logoSize)
-            .clip(logoShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            // Not clipped, because the space around the picture keeps it inside the corners.
+            .background(MaterialTheme.colorScheme.surfaceVariant, logoShape)
             // The name is read out already.
             .clearAndSetSemantics {},
         Alignment.Center,
     ) {
-        if (failed) {
+        if (failed || address == null) {
             Text(
                 remember(name) { firstLetter(name) },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -163,9 +161,12 @@ private fun Logo(name: String, address: String?, images: ImageLoader) {
                     ImageRequest.Builder(context).data(address).size(pixels).build()
                 },
                 contentDescription = null,
-                imageLoader = images,
+                imageLoader = pictures.loader,
                 modifier = Modifier.fillMaxSize().padding(4.dp),
-                onError = { failed = true },
+                onError = {
+                    pictures.died(address)
+                    failed = true
+                },
                 contentScale = ContentScale.Fit,
             )
         }

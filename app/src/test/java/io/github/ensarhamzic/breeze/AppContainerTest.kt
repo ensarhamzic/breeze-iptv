@@ -19,6 +19,7 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -93,6 +94,19 @@ class AppContainerTest {
         runBlocking { container.loadPlaylist(id).join() }
 
         assertEquals(listOf("/list.m3u", "/guide.xml"), requests)
+    }
+
+    @Test fun pictures_get_another_chance_with_a_refresh_and_a_network() {
+        val id = add()
+        val pictures = container.pictures
+        pictures.died("a")
+        runBlocking { container.loadPlaylist(id).join() }
+        assertFalse(pictures.isDead("a"))
+
+        pictures.died("a")
+        val manager = app.getSystemService(ConnectivityManager::class.java)
+        shadowOf(manager).networkCallbacks.forEach { it.onAvailable(manager.activeNetwork!!) }
+        assertFalse(pictures.isDead("a"))
     }
 
     private fun guideAddress(id: Long) = container.db.openHelper.writableDatabase.execSQL(

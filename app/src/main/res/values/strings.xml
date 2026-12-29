@@ -45,10 +45,13 @@
     <string name="no_category_found">No categories found.</string>
     <string name="hide_category">Hide category</string>
     <string name="hidden_categories">Hidden categories (%1$,d)</string>
+    <string name="expanded">Expanded</string>
+    <string name="collapsed">Collapsed</string>
     <string name="show_category">Show</string>
     <string name="show_named_category">Show %1$s</string>
     <string name="category_hidden">%1$s is hidden.</string>
     <string name="undo">Undo</string>
+    <string name="not_saved">Couldn\'t save. Check the free space on this device.</string>
 
     <string name="play">Play</string>
     <string name="channel_options">Options</string>

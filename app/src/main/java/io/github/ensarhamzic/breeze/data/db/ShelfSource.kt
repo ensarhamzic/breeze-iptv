@@ -10,6 +10,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/** What changes the list, and nothing else: a refresh of a long list costs a lot. */
+private fun tablesOf(shelf: Shelf): Array<String> = when (shelf) {
+    Shelf.All -> arrayOf("Item", "HiddenCategory")
+    is Shelf.Of -> arrayOf("Item")
+    Shelf.Favorites -> arrayOf("Item", "Favorite")
+    Shelf.Recent -> arrayOf("Item", "Watch")
+}
+
 /** How many items next to the one on the screen can take its place if it is gone. */
 private const val NEIGHBORS = 50
 
@@ -80,13 +88,7 @@ internal class ShelfSource(
         )
     }
 
-    private suspend fun anchorPlace(): Int? {
-        // The other lists are short and hardly change.
-        if (anchors.isEmpty() || shelf == Shelf.Favorites || shelf == Shelf.Recent) return null
-        val existing = library.existing(playlistId, type, anchors).toSet()
-        val anchor = anchors.firstOrNull { it in existing } ?: return null
-        return library.number(placeQuery(playlistId, type, shelf, anchor).toRoom())
-    }
+    private suspend fun anchorPlace(): Int? = library.placeOf(playlistId, type, shelf, anchors)?.place
 
     /** Before anything is read, so that no change is missed. */
     private suspend fun watchOnce() = watching.withLock {
@@ -100,7 +102,7 @@ internal class ShelfSource(
 
     /** Does not keep a source alive that nobody shows any more, and goes away with it. */
     private class Watcher(source: ShelfSource, private val tracker: InvalidationTracker) :
-        InvalidationTracker.Observer(arrayOf("Item", "HiddenCategory", "Favorite", "Watch")) {
+        InvalidationTracker.Observer(tablesOf(source.shelf)) {
         private val source = WeakReference(source)
 
         override fun onInvalidated(tables: Set<String>) {

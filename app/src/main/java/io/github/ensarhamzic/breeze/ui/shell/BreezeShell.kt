@@ -58,7 +58,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
-import coil3.ImageLoader
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.ui.add.AddPlaylistScreen
@@ -107,7 +106,7 @@ private val railFrom = 840.dp
 fun BreezeShell(
     playlists: PlaylistRepository,
     live: () -> LiveViewModel,
-    images: ImageLoader,
+    pictures: Pictures,
     load: (playlistId: Long) -> Unit,
     navController: NavHostController = rememberNavController(),
 ) {
@@ -134,7 +133,7 @@ fun BreezeShell(
                 else -> WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
             }
             Screens(
-                navController, start, playlists, live, images, load,
+                navController, start, playlists, live, pictures, load,
                 Modifier.weight(1f).consumeWindowInsets(covered),
             )
             if (menu && !rail) BottomBar(selected, open)
@@ -148,7 +147,7 @@ private fun Screens(
     start: Any,
     playlists: PlaylistRepository,
     live: () -> LiveViewModel,
-    images: ImageLoader,
+    pictures: Pictures,
     load: (playlistId: Long) -> Unit,
     modifier: Modifier,
 ) {
@@ -159,7 +158,7 @@ private fun Screens(
         enterTransition = { EnterTransition.None },
         exitTransition = { ExitTransition.None },
     ) {
-        composable<Live> { LiveScreen(viewModel { live() }, images, onPlay = {}) }
+        composable<Live> { LiveScreen(viewModel { live() }, pictures, onPlay = {}) }
         composable<Movies> { NotReady(Tab.MOVIES, navController) }
         composable<Series> { NotReady(Tab.SERIES, navController) }
         composable<Search> { NotReady(Tab.SEARCH, navController) }
