@@ -1,0 +1,63 @@
+package io.github.ensarhamzic.breeze.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.RawQuery
+import androidx.room.RoomRawQuery
+import io.github.ensarhamzic.breeze.data.searchText
+
+private const val MAX_WORDS = 6
+private val whitespace = Regex("\\s+")
+
+@Dao
+interface CatalogDao {
+    @Insert
+    suspend fun insertPlaylist(playlist: Playlist): Long
+
+    /** Also removes the playlist's items, categories and episodes. */
+    @Query("DELETE FROM Playlist WHERE id = :id")
+    suspend fun deletePlaylist(id: Long)
+
+    @Insert
+    suspend fun insertItems(items: List<Item>)
+
+    @Insert
+    suspend fun insertCategories(categories: List<Category>)
+
+    @Insert
+    suspend fun insertEpisodes(episodes: List<Episode>)
+
+    @RawQuery
+    suspend fun items(query: RoomRawQuery): List<Item>
+}
+
+/**
+ * Items whose name contains every word of [query], ignoring case and diacritics. Names that start
+ * with the first word come first, then shorter names, then playlist order.
+ */
+suspend fun CatalogDao.search(
+    playlistId: Long,
+    type: ItemType,
+    query: String,
+    limit: Int = 200,
+): List<Item> {
+    val words = searchText(query).split(whitespace).filter { it.isNotEmpty() }.take(MAX_WORDS)
+    if (words.isEmpty()) return emptyList()
+
+    // instr, not LIKE, so that % and _ in a query are ordinary characters.
+    val matches = words.joinToString("") { " AND instr(searchName, ?) > 0" }
+    val sql = "SELECT * FROM Item WHERE playlistId = ? AND type = ?$matches " +
+        "ORDER BY instr(searchName, ?) = 1 DESC, length(searchName), position LIMIT ?"
+
+    return items(
+        RoomRawQuery(sql) { statement ->
+            var index = 1
+            statement.bindLong(index++, playlistId)
+            statement.bindText(index++, type.name)
+            words.forEach { statement.bindText(index++, it) }
+            statement.bindText(index++, words.first())
+            statement.bindLong(index, limit.toLong())
+        },
+    )
+}

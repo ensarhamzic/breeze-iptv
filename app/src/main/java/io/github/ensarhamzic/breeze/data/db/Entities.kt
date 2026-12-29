@@ -1,0 +1,81 @@
+package io.github.ensarhamzic.breeze.data.db
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+enum class ItemType { LIVE, MOVIE, SERIES }
+
+enum class PlaylistKind { XTREAM, M3U }
+
+@Entity
+data class Playlist(
+    @PrimaryKey(autoGenerate = true) val id: Long,
+    val name: String,
+    val kind: PlaylistKind,
+    val secret: ByteArray,
+    val expiresAt: Long?,
+    val maxConnections: Int?,
+    val updatedAt: Long?,
+    val guideUpdatedAt: Long?,
+    val lastError: String?,
+)
+
+@Entity(
+    primaryKeys = ["playlistId", "type", "key"],
+    foreignKeys = [
+        ForeignKey(Playlist::class, ["id"], ["playlistId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [
+        Index("playlistId", "type", "position"),
+        Index("playlistId", "type", "categoryKey", "position"),
+    ],
+)
+data class Item(
+    val playlistId: Long,
+    val type: ItemType,
+    val key: String,
+    val name: String,
+    val searchName: String,
+    val logo: String?,
+    val categoryKey: String,
+    val position: Int,
+    val epgId: String?,
+    val ext: String?,
+    /** Set only for M3U playlists. */
+    val url: String?,
+)
+
+@Entity(
+    primaryKeys = ["playlistId", "type", "key"],
+    foreignKeys = [
+        ForeignKey(Playlist::class, ["id"], ["playlistId"], onDelete = ForeignKey.CASCADE),
+    ],
+)
+data class Category(
+    val playlistId: Long,
+    val type: ItemType,
+    val key: String,
+    val name: String,
+    val position: Int,
+)
+
+@Entity(
+    primaryKeys = ["playlistId", "key"],
+    foreignKeys = [
+        ForeignKey(Playlist::class, ["id"], ["playlistId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("playlistId", "seriesKey", "season", "number")],
+)
+data class Episode(
+    val playlistId: Long,
+    val seriesKey: String,
+    val key: String,
+    val season: Int,
+    val number: Int,
+    val name: String,
+    val ext: String?,
+    /** Set only for M3U playlists. */
+    val url: String?,
+)
