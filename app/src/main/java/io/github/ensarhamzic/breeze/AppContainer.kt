@@ -3,6 +3,12 @@ package io.github.ensarhamzic.breeze
 import android.content.Context
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.work.WorkManager
+import coil3.ImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import coil3.serviceLoaderEnabled
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.settingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
@@ -20,12 +26,17 @@ import io.github.ensarhamzic.breeze.data.refresh.RefreshState
 import io.github.ensarhamzic.breeze.data.refresh.followSettings
 import io.github.ensarhamzic.breeze.data.refresh.isOnline
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
+import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+
+private const val PICTURE_CACHE = 64L * 1024 * 1024
 
 /** The one place where the parts of the app are created and connected. */
 class AppContainer(context: Context, private val secretBox: SecretBox = KeystoreSecretBox()) {
@@ -64,6 +75,26 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
     val autoRefresh: AutoRefresh by lazy {
         AutoRefresh(db.catalogDao(), playlists, settings, refresh, guide, online = { isOnline(appContext) })
     }
+
+    /** Loads logos and pictures. It never logs, because their addresses can hold a login. */
+    val images: ImageLoader by lazy {
+        // With its own queue, so that a screen full of logos does not hold up a list or a stream.
+        val pictures = http.newBuilder().dispatcher(Dispatcher()).callTimeout(15.seconds).build()
+        ImageLoader.Builder(appContext)
+            // Otherwise a second client is found and used.
+            .serviceLoaderEnabled(false)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { pictures })) }
+            .diskCache {
+                DiskCache.Builder().directory(appContext.cacheDir.resolve("pictures")).maxSizeBytes(PICTURE_CACHE).build()
+            }
+            .crossfade(false)
+            .build()
+    }
+
+    fun liveViewModel() = LiveViewModel(
+        playlists, db.libraryDao(), db.guideDao(), settings, refresh,
+        load = { id, acceptSmaller -> loadPlaylist(id, acceptSmaller) },
+    )
 
     /** Returns at once; the check goes on by itself. */
     fun appOpened() {

@@ -4,6 +4,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,6 +49,25 @@ class ThemeTest {
             )
             for ((text, behind) in pairs) {
                 assertTrue("$text on $behind: ${contrast(text, behind)}", contrast(text, behind) >= 4.5f)
+            }
+        }
+    }
+
+    /** A press lays 10 % of the color of the text over a row or a button, its text included. */
+    @Test fun pressed_text_has_enough_contrast() {
+        for (colors in listOf(DarkColors, LightColors)) with(colors) {
+            val rows = listOf(background, surface).flatMap { behind ->
+                listOf(onSurface, onSurfaceVariant, primary).map { Triple(it, behind, onSurface) }
+            }
+            val buttons = listOf(
+                Triple(onSurface, surfaceVariant, onSurface),
+                Triple(onPrimary, primary, onPrimary),
+                Triple(inverseOnSurface, inverseSurface, inverseOnSurface),
+            )
+            for ((text, behind, press) in rows + buttons) {
+                val over = press.copy(alpha = 0.1f)
+                val pressed = contrast(over.compositeOver(text), over.compositeOver(behind))
+                assertTrue("$text on $behind: $pressed", pressed >= 4.5f)
             }
         }
     }

@@ -22,6 +22,63 @@
         <item quantity="other">%1$,d items loaded</item>
     </plurals>
 
+    <string name="count">%1$,d</string>
+    <plurals name="channels">
+        <item quantity="one">%1$,d channel</item>
+        <item quantity="other">%1$,d channels</item>
+    </plurals>
+    <plurals name="movies">
+        <item quantity="one">%1$,d movie</item>
+        <item quantity="other">%1$,d movies</item>
+    </plurals>
+    <plurals name="series">
+        <item quantity="one">%1$,d series</item>
+        <item quantity="other">%1$,d series</item>
+    </plurals>
+
+    <string name="all_channels">All channels</string>
+    <string name="favorites">Favorites</string>
+    <string name="recently_watched">Recently watched</string>
+    <string name="open_categories">Open categories</string>
+    <string name="categories">Categories</string>
+    <string name="find_category">Find a category</string>
+    <string name="no_category_found">No categories found.</string>
+    <string name="hide_category">Hide category</string>
+    <string name="hidden_categories">Hidden categories (%1$,d)</string>
+    <string name="show_category">Show</string>
+    <string name="show_named_category">Show %1$s</string>
+    <string name="category_hidden">%1$s is hidden.</string>
+    <string name="undo">Undo</string>
+
+    <string name="play">Play</string>
+    <string name="channel_options">Options</string>
+    <string name="favorite">Favorite</string>
+    <string name="add_to_favorites">Add to favorites</string>
+    <string name="remove_from_favorites">Remove from favorites</string>
+    <string name="reorder">Reorder</string>
+    <string name="done">Done</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="remove_recent">Remove from recently watched</string>
+    <string name="recent_removed">%1$s was removed.</string>
+
+    <string name="no_favorites">No favorites yet. Touch and hold a channel to add one.</string>
+    <string name="no_recent">Nothing watched yet.</string>
+    <string name="no_channels">This playlist has no channels.</string>
+    <string name="all_hidden">All categories are hidden. Tap the title to bring them back.</string>
+    <string name="nothing_loaded">Nothing has loaded yet.</string>
+    <string name="refresh">Refresh</string>
+    <string name="updating">Updating the list</string>
+    <string name="not_updated_since">Not updated since %1$s</string>
+    <string name="not_all_loaded">Not everything has loaded.</string>
+    <!-- Example: The new list has 10 channels instead of 100 and 1 movie instead of 50. -->
+    <string name="smaller_list">The new list has %1$s.</string>
+    <string name="smaller_part">%1$s instead of %2$,d</string>
+    <string name="join_more">%1$s, %2$s</string>
+    <string name="join_last">%1$s and %2$s</string>
+    <string name="use_new_list">Use new list</string>
+    <string name="keep_current_list">Keep current list</string>
+
     <string name="add_title">Add your playlist</string>
     <string name="edit_title">Edit playlist</string>
     <string name="add_hint">Use the details from your provider.</string>

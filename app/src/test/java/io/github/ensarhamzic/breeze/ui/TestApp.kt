@@ -3,18 +3,27 @@ package io.github.ensarhamzic.breeze.ui
 import android.os.Looper
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
+import androidx.room.withTransaction
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.CatalogDao
+import io.github.ensarhamzic.breeze.data.db.Category
+import io.github.ensarhamzic.breeze.data.db.GuideDao
+import io.github.ensarhamzic.breeze.data.db.Item
+import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.db.Playlist
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.SecretBox
 import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
+import io.github.ensarhamzic.breeze.data.playlist.Source
 import io.github.ensarhamzic.breeze.data.refresh.CatalogImporter
 import io.github.ensarhamzic.breeze.data.refresh.CatalogLabels
 import io.github.ensarhamzic.breeze.data.refresh.RefreshService
+import io.github.ensarhamzic.breeze.data.searchText
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
+import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
+import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -32,6 +41,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import okhttp3.OkHttpClient
+import org.junit.rules.ExternalResource
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 
@@ -53,9 +63,9 @@ class TestApp(folder: File) : AutoCloseable {
     val loads = CopyOnWriteArrayList<Long>()
 
     val box = FakeSecretBox()
-    private val db =
+    val db =
         Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), BreezeDb::class.java).build()
-    private val settings =
+    val settings =
         SettingsStore(PreferenceDataStoreFactory.create(scope = scope) { File(folder, "settings.preferences_pb") })
     val playlists: PlaylistRepository
     val refresh: RefreshService
@@ -93,9 +103,34 @@ class TestApp(folder: File) : AutoCloseable {
     }
 
     /** Really loads the playlist, unlike [loads] alone. */
-    fun load(id: Long) {
+    fun load(id: Long, acceptSmaller: Boolean = false) {
         loads += id
-        scope.launch { refresh.refresh(id) }
+        scope.launch { refresh.refresh(id, acceptSmaller) }
+    }
+
+    /** What the Live tab works with. [clock] is what it takes for the time. */
+    fun live(guide: GuideDao = db.guideDao(), clock: () -> Long = { NOW }) =
+        LiveViewModel(playlists, db.libraryDao(), guide, settings, refresh, ::load, clock)
+
+    /** A saved playlist that has these channels, as if a refresh had brought them. */
+    fun playlistWith(channels: List<Item>, updatedAt: Long? = NOW - HOUR, lastError: String? = null): Long = runBlocking {
+        val id = playlists.add("Home", Source.Xtream(XtreamLogin(address, "demo", "secret")))
+        requests.clear()
+        val playlist = db.catalogDao().playlist(id)!!
+        db.catalogDao().updatePlaylist(playlist.copy(updatedAt = updatedAt, lastError = lastError))
+        replace(id, channels)
+        id
+    }
+
+    /** Puts [channels] in the place of the old ones in one step, like a refresh. */
+    suspend fun replace(id: Long, channels: List<Item>) = db.withTransaction {
+        db.stagingDao().deleteItems(id, ItemType.LIVE)
+        db.stagingDao().deleteCategories(id, ItemType.LIVE)
+        db.catalogDao().insertItems(channels.mapIndexed { i, item -> item.copy(playlistId = id, position = i) })
+        val categories = channels.map { it.categoryKey }.distinct()
+        db.catalogDao().insertCategories(
+            categories.mapIndexed { i, key -> Category(id, ItemType.LIVE, key, key.ifEmpty { "Other" }, i) },
+        )
     }
 
     fun saved(): List<Playlist> = runBlocking { playlists.playlists.first() }
@@ -108,6 +143,16 @@ class TestApp(folder: File) : AutoCloseable {
         server.close()
     }
 }
+
+const val HOUR = 3_600_000L
+
+/** Noon somewhere, on a full minute. */
+const val NOW = 1_800_000_000_000L
+
+fun channel(key: String, category: String = "News", epgId: String? = null, name: String = "Channel $key") = Item(
+    playlistId = 0, type = ItemType.LIVE, key = key, name = name, searchName = searchText(name), logo = null,
+    categoryKey = category, position = 0, epgId = epgId, ext = null, url = null,
+)
 
 fun response(body: String, code: Int = 200): MockResponse = MockResponse.Builder().code(code).body(body).build()
 
@@ -125,6 +170,15 @@ class Held(private val answer: MockResponse) : () -> MockResponse {
     }
 
     fun release() = release.countDown()
+}
+
+/**
+ * Goes around the rule of a screen. Paging hands over its lists on the frame clock of the process, which
+ * outlives a test. A frame that is still waited for when the main thread is reset never comes, and then
+ * no later test gets a list.
+ */
+class FinishFrames : ExternalResource() {
+    override fun after() = shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
 }
 
 /** Lets the main thread work until [condition] holds. */

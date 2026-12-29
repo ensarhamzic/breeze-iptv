@@ -57,7 +57,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 | `ui/theme/` | colors and the Onest font |
 | `ui/shell/` | routes, the menu and where Back leads |
 | `ui/add/` | the form for adding or editing a playlist |
-| `ui/live/` | live TV, for now only the loading state |
+| `ui/live/` | live TV: channels, categories, favorites and recently watched |
 | `ui/LoadErrorText.kt` | the text for every loading error, for all screens |
 | `app/src/test/` | unit tests, Robolectric on SDK 35 |
 | `app/src/androidTest/` | device tests and benchmarks |
@@ -73,7 +73,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 - **Every table owned by a playlist** has a foreign key to `Playlist` with cascade delete.
 - **Database changes** need the exported schema in `app/schemas` committed.
 - **Media3 stays at 1.9.0** together with the Jellyfin FFmpeg decoder. Raise both or neither.
-- **`compileSdk` is 37**, so Compose BOM stays at 2026.09.00. The next one checked, 2026.12.00, needs 37.1.
+- **`compileSdk` is 37**, so Compose BOM stays at 2026.09.00. The next one checked, 2026.12.00, needs 37.1. So does Coil 3.7.0, which is why Coil stays at 3.6.3.
 - **Screen text** goes in `res/values/strings.xml`, in English only. There are no translations.
 
 ## Way of working

@@ -58,13 +58,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import coil3.ImageLoader
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
-import io.github.ensarhamzic.breeze.data.refresh.RefreshService
 import io.github.ensarhamzic.breeze.ui.add.AddPlaylistScreen
 import io.github.ensarhamzic.breeze.ui.add.AddPlaylistViewModel
 import io.github.ensarhamzic.breeze.ui.add.FormResult
 import io.github.ensarhamzic.breeze.ui.live.LiveScreen
+import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 
@@ -99,13 +100,14 @@ private val railFrom = 840.dp
 
 /**
  * The menu and the screens. Every screen keeps clear of the system bars and the keyboard by itself;
- * what the menu already covers is taken off for it. [load] starts loading a playlist in the
- * background.
+ * what the menu already covers is taken off for it. [live] makes what is behind the Live tab, and [load]
+ * starts loading a playlist in the background.
  */
 @Composable
 fun BreezeShell(
     playlists: PlaylistRepository,
-    refresh: RefreshService,
+    live: () -> LiveViewModel,
+    images: ImageLoader,
     load: (playlistId: Long) -> Unit,
     navController: NavHostController = rememberNavController(),
 ) {
@@ -132,7 +134,7 @@ fun BreezeShell(
                 else -> WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
             }
             Screens(
-                navController, start, playlists, refresh, load,
+                navController, start, playlists, live, images, load,
                 Modifier.weight(1f).consumeWindowInsets(covered),
             )
             if (menu && !rail) BottomBar(selected, open)
@@ -145,7 +147,8 @@ private fun Screens(
     navController: NavHostController,
     start: Any,
     playlists: PlaylistRepository,
-    refresh: RefreshService,
+    live: () -> LiveViewModel,
+    images: ImageLoader,
     load: (playlistId: Long) -> Unit,
     modifier: Modifier,
 ) {
@@ -156,7 +159,7 @@ private fun Screens(
         enterTransition = { EnterTransition.None },
         exitTransition = { ExitTransition.None },
     ) {
-        composable<Live> { LiveScreen(playlists, refresh, load) }
+        composable<Live> { LiveScreen(viewModel { live() }, images, onPlay = {}) }
         composable<Movies> { NotReady(Tab.MOVIES, navController) }
         composable<Series> { NotReady(Tab.SERIES, navController) }
         composable<Search> { NotReady(Tab.SEARCH, navController) }

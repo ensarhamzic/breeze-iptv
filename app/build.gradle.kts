@@ -67,6 +67,7 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.robolectric)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.paging.testing)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.work.testing)
 

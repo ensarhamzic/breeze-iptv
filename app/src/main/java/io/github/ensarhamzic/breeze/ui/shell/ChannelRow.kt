@@ -1,0 +1,184 @@
+package io.github.ensarhamzic.breeze.ui.shell
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.ImageLoader
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import io.github.ensarhamzic.breeze.data.db.Programme
+import kotlin.math.ceil
+
+private val logoSize = 46.dp
+private val logoShape = RoundedCornerShape(12.dp)
+
+/** Around a row, for what is drawn when it is pressed. */
+val rowShape = RoundedCornerShape(14.dp)
+
+/**
+ * A channel in a list, with [programme] as of [at] if it is known. With [mayHaveGuide] there is room
+ * for one, so that the row does not grow when it arrives. That only makes a difference with large
+ * text: otherwise the logo is higher than the text. [trailing] is a button of 48 dp.
+ */
+@Composable
+fun ChannelRow(
+    name: String,
+    logo: String?,
+    images: ImageLoader,
+    modifier: Modifier = Modifier,
+    programme: Programme? = null,
+    at: Long = 0,
+    mayHaveGuide: Boolean = programme != null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val typography = MaterialTheme.typography
+    val lines = lineHeight(typography.bodyMedium) + lineHeight(typography.bodySmall) + progressHeight
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Logo(name, logo, images)
+        Column(
+            // Only the least it can be: a set height would cut off the progress if the text were higher.
+            Modifier.weight(1f).heightIn(min = if (mayHaveGuide) lines else 0.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                name,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = typography.bodyMedium,
+            )
+            if (programme != null) {
+                Text(
+                    programme.title,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = typography.bodySmall,
+                )
+                Progress(progressOf(programme, at))
+            }
+        }
+        // A button is higher than the logo by the little that there is around the row anyway.
+        if (trailing != null) {
+            Box(Modifier.size(48.dp, logoSize).wrapContentSize(unbounded = true)) { trailing() }
+        }
+    }
+}
+
+/** What a row that is still being read looks like. */
+@Composable
+fun ChannelRowPlaceholder() = Box(Modifier.padding(horizontal = 8.dp, vertical = 9.dp)) {
+    Box(Modifier.size(logoSize).background(MaterialTheme.colorScheme.surface, logoShape))
+}
+
+private fun progressOf(programme: Programme, at: Long): Float {
+    val length = programme.stop - programme.start
+    return if (length <= 0) 0f else ((at - programme.start).toFloat() / length).coerceIn(0f, 1f)
+}
+
+/** With the space above it. With normal text, the lines and this are not higher than the logo. */
+private val progressHeight = 8.dp
+
+/** How high one line is. Large text grows less than small text, and a line grows like its text. */
+@Composable
+private fun lineHeight(style: TextStyle): Dp = with(LocalDensity.current) {
+    ceil(style.fontSize.toPx() * style.lineHeight.value / style.fontSize.value).toDp()
+}
+
+@Composable
+private fun Progress(done: Float) {
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val color = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier.padding(top = progressHeight - 3.dp).fillMaxWidth().height(3.dp).drawBehind {
+            val radius = CornerRadius(2.dp.toPx())
+            drawRoundRect(track, cornerRadius = radius)
+            drawRoundRect(color, size = Size(size.width * done, size.height), cornerRadius = radius)
+        },
+    )
+}
+
+/** The logo, or the first letter of the name if there is none or it cannot be loaded. */
+@Composable
+private fun Logo(name: String, address: String?, images: ImageLoader) {
+    var failed by remember(address) { mutableStateOf(address == null) }
+    Box(
+        Modifier
+            .size(logoSize)
+            .clip(logoShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            // The name is read out already.
+            .clearAndSetSemantics {},
+        Alignment.Center,
+    ) {
+        if (failed) {
+            Text(
+                remember(name) { firstLetter(name) },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        } else {
+            val context = LocalContext.current
+            val pixels = with(LocalDensity.current) { logoSize.roundToPx() }
+            AsyncImage(
+                model = remember(address, pixels) {
+                    ImageRequest.Builder(context).data(address).size(pixels).build()
+                },
+                contentDescription = null,
+                imageLoader = images,
+                modifier = Modifier.fillMaxSize().padding(4.dp),
+                onError = { failed = true },
+                contentScale = ContentScale.Fit,
+            )
+        }
+    }
+}
+
+/** The first letter or digit in [name], or nothing. */
+internal fun firstLetter(name: String): String {
+    var i = 0
+    while (i < name.length) {
+        val character = name.codePointAt(i)
+        if (Character.isLetterOrDigit(character)) return String(Character.toChars(Character.toUpperCase(character)))
+        i += Character.charCount(character)
+    }
+    return ""
+}

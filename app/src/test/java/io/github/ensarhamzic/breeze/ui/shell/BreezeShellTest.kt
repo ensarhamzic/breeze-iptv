@@ -30,8 +30,10 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.platform.app.InstrumentationRegistry
+import coil3.ImageLoader
 import io.github.ensarhamzic.breeze.data.playlist.Source
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
+import io.github.ensarhamzic.breeze.ui.FinishFrames
 import io.github.ensarhamzic.breeze.ui.Held
 import io.github.ensarhamzic.breeze.ui.TestApp
 import io.github.ensarhamzic.breeze.ui.account
@@ -54,7 +56,9 @@ import org.robolectric.annotation.Config
 class BreezeShellTest {
     @get:Rule(order = 0) val folder = TemporaryFolder()
 
-    @get:Rule(order = 1) val rule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule(order = 1) val frames = FinishFrames()
+
+    @get:Rule(order = 2) val rule = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var app: TestApp
     private lateinit var navController: NavHostController
@@ -72,16 +76,18 @@ class BreezeShellTest {
             navController = rememberNavController()
             // The control for looking into what is saved.
             rememberSaveable { "saved-control" }
-            BreezeTheme(dark = true) { BreezeShell(app.playlists, app.refresh, load, navController) }
+            BreezeTheme(dark = true) { BreezeShell(app.playlists, { app.live() }, images, load, navController) }
         }
     }
+
+    private val images by lazy { ImageLoader(rule.activity) }
 
     private fun startWithPlaylist(): Long {
         val source = Source.Xtream(XtreamLogin(app.address, "demo", "secret"))
         val id = runBlocking { app.playlists.add("Home", source) }
         app.requests.clear()
         start()
-        awaitText("Home")
+        awaitText("All channels")
         return id
     }
 
@@ -178,7 +184,7 @@ class BreezeShellTest {
 
         field("Password").performImeAction()
 
-        awaitText("127.0.0.1".takeIf { it in app.address } ?: "localhost")
+        awaitText("All channels")
         rule.onNode(hasText("Live") and isSelectable()).assertIsSelected()
         assertEquals(app.saved().map { it.id }, app.loads)
         assertFalse("Back leaves the app and not to the form", backIsHandled())
@@ -336,7 +342,6 @@ class BreezeShellTest {
     }
 
     @Test fun live_shows_what_went_wrong_and_retries() {
-        load = app::load
         val id = startWithPlaylist()
         rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertCountEquals(1)
         app.reply = { response("", 500) }
