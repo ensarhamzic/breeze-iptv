@@ -123,15 +123,32 @@ class XtreamLimitsTest {
     @Test fun categories_give_up_on_an_endless_name() =
         assertGivesUp("""[{"category_id":1,"category_name":"""", "x") { client.categories(login, ItemType.LIVE) }
 
-    @Test fun an_embedded_image_is_kept() {
-        val image = "data:image/png;base64," + """iVBORw0KGgo\/+=""".repeat(500 * KB / 15)
-        // Together over the limit, which is for each value on its own.
-        reply((1..4).joinToString(",", "[", "]") { """{"stream_id":$it,"name":"N$it","stream_icon":"$image"}""" })
+    @Test fun an_embedded_image_is_dropped_and_the_item_stays() {
+        val image = "image/png;base64," + """iVBORw0KGgo\/+=""".repeat(500 * KB / 15)
+        val address = "http://example.test:8080/a.png"
+        reply(
+            """[{"stream_id":1,"name":"One","stream_icon":"data:$image"},
+            {"stream_id":2,"name":"Two","stream_icon":"$address"},
+            {"series_id":3,"stream_id":3,"name":"Three","cover":" DATA:$image"},
+            {"stream_id":4,"name":"Four","stream_icon":"Data:$image","cover":"$address"}]""",
+        )
 
         val items = items()
 
-        assertEquals(listOf("N1", "N2", "N3", "N4"), items.map { it.name })
-        assertEquals(setOf(image.replace("\\/", "/")), items.map { it.logo }.toSet())
+        assertEquals(listOf("One", "Two", "Three", "Four"), items.map { it.name })
+        assertEquals(listOf(null, address, null, address), items.map { it.logo })
+    }
+
+    @Test fun an_embedded_backdrop_is_dropped() {
+        val address = "http://example.test:8080/b.png"
+        fun backdrop(json: String): String? {
+            reply("""{"info":{"plot":"Plot","backdrop_path":$json}}""")
+            return runBlocking { client.movie(login, "1") }.also { assertEquals("Plot", it.plot) }.backdrop
+        }
+
+        assertEquals(null, backdrop(""""data:image/png;base64,AA""""))
+        assertEquals(null, backdrop("""["data:image/png;base64,AA"]"""))
+        assertEquals(address, backdrop("""["data:image/png;base64,AA","$address"]"""))
     }
 
     @Test fun only_single_values_are_limited() {

@@ -1,6 +1,7 @@
 package io.github.ensarhamzic.breeze.data.m3u
 
 import io.github.ensarhamzic.breeze.data.db.ItemType
+import io.github.ensarhamzic.breeze.data.pictureAddress
 import okio.BufferedSource
 import okio.ByteString.Companion.decodeHex
 
@@ -243,8 +244,7 @@ private fun media(info: Info, url: String): M3uEntry.Media {
         type = type,
         name = name,
         group = info.group.orEmpty(),
-        // An image embedded in the list is too large to store.
-        logo = info.attributes["tvg-logo"]?.takeUnless { it.startsWith("data:", ignoreCase = true) },
+        logo = pictureAddress(info.attributes["tvg-logo"]),
         epgId = info.attributes["tvg-id"],
         url = url,
         series = series,

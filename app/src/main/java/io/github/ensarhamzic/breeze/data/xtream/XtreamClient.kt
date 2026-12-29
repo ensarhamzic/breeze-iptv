@@ -6,6 +6,7 @@ import com.squareup.moshi.JsonReader
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.forLoading
 import io.github.ensarhamzic.breeze.data.load
+import io.github.ensarhamzic.breeze.data.pictureAddress
 import io.github.ensarhamzic.breeze.data.skipToContent
 import io.github.ensarhamzic.breeze.data.skipWhitespace
 import kotlin.time.Duration
@@ -119,7 +120,7 @@ class XtreamClient(
                 val item = XtreamItem(
                     key = fields[id] ?: return@forEachElement,
                     name = fields["name"].orEmpty(),
-                    logo = fields["stream_icon"] ?: fields["cover"],
+                    logo = pictureAddress(fields["stream_icon"]) ?: pictureAddress(fields["cover"]),
                     categoryKey = fields["category_id"],
                     epgId = fields["epg_channel_id"],
                     ext = fields["container_extension"],
@@ -228,7 +229,7 @@ class XtreamClient(
             json.forEachField { field ->
                 if (field == "backdrop_path" && json.peek() == JsonReader.Token.BEGIN_ARRAY) {
                     json.forEachElement { _ ->
-                        val path = json.scalar()
+                        val path = pictureAddress(json.scalar())
                         backdrop = backdrop ?: path
                     }
                 } else {
@@ -242,7 +243,7 @@ class XtreamClient(
             genre = info["genre"],
             year = info["releasedate"]?.let { year.find(it)?.value },
             durationSec = info["duration_secs"]?.toIntOrNull()?.takeIf { it > 0 },
-            backdrop = backdrop ?: info["backdrop_path"],
+            backdrop = backdrop ?: pictureAddress(info["backdrop_path"]),
         )
     }
 
