@@ -4,12 +4,12 @@ Open source IPTV player for Android phones and tablets. Xtream Codes and M3U. No
 
 ## Start here
 
-- [docs/features-i-dizajn.md](docs/features-i-dizajn.md): what the app does and how it looks. This is the authority. In Serbian.
-- [docs/plan-izrade.md](docs/plan-izrade.md): the 16 tasks, with exact names, versions, tests and limits. In Serbian.
+- [docs/design.md](docs/design.md): what the app does and how it looks. This is the authority.
+- [docs/plan.md](docs/plan.md): the 16 tasks, with exact names, versions, tests and limits.
 - [docs/mockup.html](docs/mockup.html): the screens.
-- `.superpowers/sdd/plan-izrade/progress.md`: which tasks are done, every decision that changed the plan, and postponed small fixes. Local only, not in git. If it exists, read it before continuing the plan; it and `git log` show where to resume.
+- `.superpowers/sdd/plan/progress.md`: which tasks are done, every decision that changed the plan, and postponed small fixes. Local only, not in git. If it exists, read it before continuing the plan; it and `git log` show where to resume.
 
-Talk to the owner in the language they write in (usually Serbian, plain words). Code, comments, commits, README and this file are in English.
+The owner often writes in Serbian: answer them in plain Serbian. Everything in the repo and the app is in English: screen text, code, comments, commits and docs.
 
 ## Never
 
@@ -67,7 +67,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 - **Database changes** need the exported schema in `app/schemas` committed.
 - **Media3 stays at 1.9.0** together with the Jellyfin FFmpeg decoder. Raise both or neither.
 - **`compileSdk` is 37**, so Compose BOM stays at 2026.09.00. The next one checked, 2026.12.00, needs 37.1.
-- **Screen text** goes in string resources, English and Serbian (Latin).
+- **Screen text** goes in `res/values/strings.xml`, in English only. There are no translations.
 
 ## Way of working
 
