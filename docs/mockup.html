@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="sr-Latn" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Breeze IPTV: predlog izgleda</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap">
+<style>
+:root{--bg:#101A1F;--sf:#19272E;--sf2:#243640;--tx:#EDF3F3;--mu:#9DB0B6;--ac:#FF7A45;--on:#1D0D05;--page:#0A1114}
+[data-theme=light]{--bg:#EEF2F2;--sf:#FFF;--sf2:#DCE5E6;--tx:#14232A;--mu:#51666E;--ac:#B83F12;--on:#FFF;--page:#D3DDDF}
+*{box-sizing:border-box;margin:0}
+body{background:var(--page);color:var(--tx);font:400 14px/1.4 Onest,system-ui,sans-serif;padding:32px clamp(16px,4vw,56px) 64px}
+header{display:flex;gap:16px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:36px}
+.brand{display:flex;gap:12px;align-items:center;font-size:24px;font-weight:700;letter-spacing:-.02em}
+.brand svg{width:40px;height:40px}
+button{font:inherit;color:inherit;border:0;background:none}
+.theme{background:var(--sf);padding:12px 18px;border-radius:12px;font-weight:600;cursor:pointer}
+.theme:focus-visible{outline:3px solid var(--ac);outline-offset:3px}
+.grid{display:flex;flex-wrap:wrap;gap:40px 32px}
+figure{width:300px;max-width:100%}
+figcaption{margin-top:14px;color:var(--mu);max-width:60ch}
+figcaption b{display:block;color:var(--tx);font-size:16px}
+.ph{height:630px;background:var(--bg);border-radius:34px;overflow:hidden;position:relative;display:flex;flex-direction:column;border:6px solid #05090B}
+.st{display:flex;justify-content:space-between;padding:10px 22px 4px;font-size:12px;font-weight:600;flex:none}
+.top{display:flex;justify-content:space-between;align-items:center;padding:12px 18px 14px;flex:none}
+h2{font-size:25px;line-height:1.15;letter-spacing:-.025em;font-weight:700}
+.mu{color:var(--mu)} .sm{font-size:12px}
+.av{width:38px;height:38px;border-radius:12px;background:var(--sf2);display:grid;place-items:center;font-weight:700}
+.list{flex:1;overflow:hidden;padding:0 10px}
+.row{display:flex;gap:12px;padding:9px 8px;align-items:center;border-radius:14px}
+.row.on{background:var(--sf)}
+.lg{width:46px;height:46px;border-radius:12px;flex:none;display:grid;place-items:center;font-weight:700;font-size:13px;color:#fff}
+.tx{flex:1;min-width:0}
+.tx>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tx b{display:block;font-weight:600}
+.bar{height:3px;border-radius:2px;background:var(--sf2);margin-top:6px}
+.bar i{display:block;height:100%;border-radius:2px;background:var(--ac)}
+nav{display:flex;padding:8px 8px 14px;background:var(--sf);flex:none}
+nav span{flex:1;text-align:center;font-size:11px;font-weight:600;color:var(--mu)}
+nav span.on{color:var(--ac)}
+svg.i{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block;margin:0 auto 3px}
+.vid{position:relative;overflow:hidden;color:#fff;background:linear-gradient(#5B8FA0 0 44%,#2F6B4A 44%)}
+.vid::before{content:"";position:absolute;left:-10%;right:-10%;top:56%;height:70%;border:2px solid #ffffff70;border-radius:50%}
+.vid::after{content:"";position:absolute;left:50%;top:44%;bottom:0;border-left:2px solid #ffffff70}
+.vid>*{position:absolute;z-index:1}
+.live{background:#FF7A45;color:#1D0D05;font-weight:700;font-size:11px;padding:2px 7px;border-radius:5px}
+.f{background:var(--sf);border-radius:14px;padding:10px 14px;margin-bottom:10px}
+.cta{background:var(--ac);color:var(--on);font-weight:700;border-radius:14px;padding:15px;text-align:center}
+.seg{display:flex;background:var(--sf);border-radius:14px;padding:4px;margin:20px 0 14px}
+.seg span{flex:1;text-align:center;padding:10px;border-radius:11px;font-weight:600;color:var(--mu)}
+.seg .on{background:var(--sf2);color:var(--tx)}
+.sheet{position:absolute;inset:130px 0 0;background:var(--sf);border-radius:24px 24px 0 0;padding:20px 18px}
+.cat{display:flex;justify-content:space-between;padding:12px 4px;font-weight:500}
+.cat.on{color:var(--ac);font-weight:700}
+.q{background:var(--sf);border:2px solid var(--ac);border-radius:14px;padding:12px 14px;margin:8px 16px 10px;font-weight:600}
+.sheet .q{background:var(--bg);border-color:transparent;margin:14px 0 8px;font-weight:400}
+mark{background:none;color:var(--ac)}
+.pos{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 10px;padding:0 16px}
+.po{aspect-ratio:2/3;border-radius:10px;padding:9px;display:flex;align-items:end;color:#fff;font-weight:700;line-height:1.1;font-size:13px;margin-bottom:5px}
+.set{display:flex;justify-content:space-between;gap:12px;padding:15px 18px}
+.wide{width:760px}
+.land{height:350px;border-radius:30px;border:6px solid #05090B}
+.ges{border:2px dashed #ffffffa0;border-radius:14px;padding:9px 13px;font-weight:600;background:#0A1114b8;text-align:center;font-size:12px}
+.tab{height:480px;border-radius:26px;border:8px solid #05090B;background:var(--bg);display:grid;grid-template-columns:76px 290px 1fr;overflow:hidden}
+.rail{background:var(--sf);display:flex;flex-direction:column;gap:24px;padding:24px 0;text-align:center;font-size:11px;font-weight:600;color:var(--mu)}
+.rail .on{color:var(--ac)}
+.scroll{overflow-x:auto;max-width:100%}
+.scroll>*{min-width:640px}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#FF7A45"/><path d="M11 12h10q9 8 0 16H11M11 20h12" fill="none" stroke="#1D0D05" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    Breeze IPTV
+  </div>
+  <button class="theme" id="t">Prikaži svetlu temu</button>
+</header>
+<main class="grid" id="g"></main>
+<script>
+{
+const P={tv:'<path d="M3 6h18v12H3zM8 21h8"/>',film:'<path d="M4 4h16v16H4zM8 4v16M16 4v16M4 12h16"/>',ser:'<path d="M3 9h18v11H3zM6 5h12"/>',s:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>'};
+const ic=k=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[k]}</svg>`;
+const tabs=[['tv','Live'],['film','Movies'],['ser','Series'],['s','Search']];
+const nav=n=>`<nav>${tabs.map(([k,l],i)=>`<span class="${i==n?'on':''}">${ic(k)}${l}</span>`).join('')}</nav>`;
+const st='<div class="st"><span>21:14</span><span>84%</span></div>';
+const C=[['A9','#A3342B','Arena Nine HD','Evening Football: Second Half',62],['VS','#1F6F8B','Velo Sport','Mountain Stage 14',35],['C1','#3D7A4E','Court One','Quarter-finals, Day 5',80],['PX','#6B5B2E','Paddock Extra','Race Week',18],['NS','#34508C','Nordic Sport','Ski Jumping Highlights',47],['RS','#8A4A6B','Ringside','Fight Night Replay',71],['BL','#4A5A62','Blueline','Hockey Tonight',9],['OS','#2E7D75','Open Sea','Harbour Race',55]];
+const rows=(a,b,on=-1)=>C.slice(a,b).map((c,i)=>`<div class="row ${i==on?'on':''}"><div class="lg" style="background:${c[1]}">${c[0]}</div><div class="tx"><b>${c[2]}</b><div class="mu sm">${c[3]}</div><div class="bar"><i style="width:${c[4]}%"></i></div></div></div>`).join('');
+const top=(h,s)=>`<div class="top"><div><h2>${h}</h2><div class="mu sm">${s}</div></div><div class="av">E</div></div>`;
+const phone=(t,d,b)=>`<figure><div class="ph">${st}${b}</div><figcaption><b>${t}</b>${d}</figcaption></figure>`;
+const res=(i,n,m)=>`<div class="row"><div class="lg" style="background:${C[i][1]}">${C[i][0]}</div><div class="tx"><b>${n}</b><div class="mu sm">${m}</div></div></div>`;
+const po=(t,c,m)=>`<div><div class="po" style="background:${c}">${t}</div><div class="mu sm">${m}</div></div>`;
+document.getElementById('g').innerHTML=[
+phone('Dodavanje liste','Xtream ili M3U. Podaci se provere pre čuvanja.',`<div style="padding:44px 20px 20px;flex:1;display:flex;flex-direction:column"><h2>Add your playlist</h2><p class="mu" style="margin-top:8px">Use the details from your provider.</p><div class="seg"><span class="on">Xtream</span><span>M3U link</span></div>${[['Name','Home'],['Server','http://example.com:8080'],['Username','demo'],['Password','••••••••']].map(x=>`<div class="f"><div class="mu sm">${x[0]}</div>${x[1]}</div>`).join('')}<div style="flex:1"></div><div class="cta">Add playlist</div></div>`),
+phone('TV uživo','Logo, šta ide sada i dokle je stiglo. Povuci nadole za osvežavanje.',top('Sports ▾','1,284 channels')+`<div class="list">${rows(0,7)}</div>`+nav(0)),
+phone('Kategorije','Dodir na naslov otvara sve, sa pretragom. Radi i kad ih ima 300.',top('Sports ▾','1,284 channels')+`<div class="sheet"><h2 style="font-size:20px">Categories</h2><div class="q mu">Find a category</div>${[['Favorites',24],['Recently watched',12],['All channels','20,418'],['Sports','1,284',1],['News',612],['Kids',340],['Documentary',508],['Music',275]].map(x=>`<div class="cat ${x[2]?'on':''}"><span>${x[0]}</span><span class="${x[2]?'':'mu'}">${x[1]}</span></div>`).join('')}</div>`),
+phone('Gledanje uspravno','Slika ostaje gore, a kanal menjaš palcem iz liste ispod.',`<div class="vid" style="height:166px;flex:none"><span class="live" style="left:14px;top:12px">LIVE</span></div><div class="top"><div><h2 style="font-size:20px">Arena Nine HD</h2><div class="mu sm">Evening Football · until 21:50</div><div class="mu sm">Next: Post-match Studio</div></div></div><div class="list">${rows(0,5,0)}</div>`+nav(0)),
+phone('Pretraga','Kanali, filmovi i serije u jednom polju, dok kucaš.',`<div class="q">nor|</div><div class="list"><div class="mu sm" style="padding:8px">Channels · 38</div>${res(4,'<mark>Nor</mark>dic Sport','Sports')+res(1,'<mark>Nor</mark>th News 24','News')+res(7,'TV <mark>Nor</mark>a','Entertainment')}<div class="mu sm" style="padding:14px 8px 8px">Movies · 112</div>${res(3,'The <mark>Nor</mark>thern Line','2024 · 1 h 52 min')+res(5,'Mi<mark>nor</mark> Keys','2021 · 1 h 38 min')}</div>`+nav(3)),
+phone('Filmovi','Prvo ono što si započeo, pa ostalo.',top('Movies ▾','8,960 titles')+`<div style="flex:1;overflow:hidden"><div style="padding:0 16px 18px"><b>Continue watching</b><div class="row on" style="margin-top:8px"><div class="lg" style="background:#7A3B2E">SL</div><div class="tx"><b>Salt Harbour</b><div class="mu sm">41 min left</div><div class="bar"><i style="width:58%"></i></div></div></div></div><div class="pos">${po('The Northern Line','#2B4A5E',2024)+po('Minor Keys','#7A5A24',2021)+po('Paper Moons','#5A3E55',2025)+po('Dry Season','#96502F',2023)+po('Low Tide','#28655F',2022)+po('Room for Two','#4B5A38',2026)}</div></div>`+nav(1)),
+phone('Lista i osvežavanje','Vidi se kad je osveženo i do kad važi pretplata.',top('Home','Xtream · expires 14 Mar 2027')+`<div class="cta" style="margin:0 18px 10px">Refresh now</div>${[['Last updated','Today, 08:20'],['Refresh channels','Every 24 h'],['Refresh TV guide','Every 12 h'],['Hidden categories','6'],['Connections allowed','1'],['Theme','System'],['Language','English']].map(x=>`<div class="set"><span>${x[0]}</span><span class="mu">${x[1]}</span></div>`).join('')}`),
+`<figure class="wide"><div class="scroll"><div class="vid land"><b style="left:24px;top:18px;font-size:18px">Arena Nine HD</b><span class="live" style="right:24px;top:20px">LIVE</span><div class="ges" style="left:28px;top:125px">↕ Brightness</div><div class="ges" style="left:50%;top:125px;transform:translateX(-50%)">↔ Previous / next channel</div><div class="ges" style="right:28px;top:125px">↕ Volume</div><div style="left:0;right:0;bottom:0;padding:18px 24px;background:#0A1114d9"><b>Evening Football: Second Half</b><div class="bar" style="background:#ffffff40;margin:9px 0"><i style="width:62%;background:#FF7A45"></i></div><div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600"><span>Audio</span><span>Subtitles</span><span>Aspect ratio</span><span>Picture in picture</span><span>Lock</span></div></div></div></div><figcaption><b>Preko celog ekrana</b>Isprekidana polja objašnjavaju pokrete, neće stalno stajati na slici.</figcaption></figure>`,
+`<figure class="wide"><div class="scroll"><div class="tab"><div class="rail">${tabs.map(([k,l],i)=>`<span class="${i?'':'on'}">${ic(k)}${l}</span>`).join('')}</div><div style="overflow:hidden">${top('Sports ▾','1,284 channels')}<div class="list">${rows(0,6,0)}</div></div><div style="background:var(--sf)"><div class="vid" style="height:215px"><span class="live" style="left:14px;top:12px">LIVE</span></div><div style="padding:18px"><h2 style="font-size:20px">Arena Nine HD</h2><p class="mu" style="margin-top:6px">Evening Football · until 21:50</p><p style="margin-top:20px;font-weight:600">Next</p><p class="mu">21:50 Post-match Studio</p><p class="mu">22:30 Highlights</p></div></div></div></div><figcaption><b>Tablet</b>Meni, lista i slika stoje jedno pored drugog.</figcaption></figure>`
+].join('');
+const t=document.getElementById('t');
+t.onclick=()=>{const r=document.documentElement,l=r.dataset.theme=='dark';r.dataset.theme=l?'light':'dark';t.textContent=l?'Prikaži tamnu temu':'Prikaži svetlu temu'};
+}
+</script>
+</body>
+</html>
