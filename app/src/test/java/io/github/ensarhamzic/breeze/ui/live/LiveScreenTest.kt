@@ -52,6 +52,7 @@ import coil3.intercept.Interceptor
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
+import coil3.size.Size
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.db.ItemType.LIVE
@@ -101,6 +102,7 @@ class LiveScreenTest {
     private lateinit var live: LiveViewModel
     private val played = ArrayList<String>()
     private val logos = CopyOnWriteArrayList<String>()
+    private val logoSizes = CopyOnWriteArrayList<Size>()
 
     /** Knows every logo except the broken ones, without a network. */
     private val pictures by lazy { Pictures(loader) }
@@ -111,6 +113,7 @@ class LiveScreenTest {
                 override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
                     val address = chain.request.data.toString()
                     logos += address
+                    logoSizes += chain.size
                     if ("broken" in address) return ErrorResult(null, chain.request, IllegalStateException("broken"))
                     val image = ColorImage(androidx.compose.ui.graphics.Color.Green.toArgb(), 10, 10)
                     return SuccessResult(image, chain.request, DataSource.NETWORK)
@@ -257,6 +260,8 @@ class LiveScreenTest {
         awaitText("Evening News")
 
         await("both logos") { logos.size == 2 }
+        // As large as they are drawn: 38 dp, with 2 pixels each.
+        assertEquals(List(2) { Size(76, 76) }, logoSizes)
         assertTrue("$logos", "http://example.test:8080/demo/secret/one.png" in logos)
         val heights = listOf("Channel 1", "Channel 2", "Channel 3").map { row(it).getUnclippedBoundsInRoot().height }
         assertEquals(List(3) { 64.dp }, heights)

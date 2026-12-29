@@ -40,6 +40,7 @@ import io.github.ensarhamzic.breeze.data.db.Programme
 import kotlin.math.ceil
 
 private val logoSize = 46.dp
+private val logoSpace = 4.dp
 private val logoShape = RoundedCornerShape(12.dp)
 
 /** Around a row, for what is drawn when it is pressed. */
@@ -155,14 +156,14 @@ private fun Logo(name: String, address: String?, pictures: Pictures) {
             )
         } else {
             val context = LocalContext.current
-            val pixels = with(LocalDensity.current) { logoSize.roundToPx() }
+            val pixels = with(LocalDensity.current) { (logoSize - logoSpace * 2).roundToPx() }
             AsyncImage(
                 model = remember(address, pixels) {
                     ImageRequest.Builder(context).data(address).size(pixels).build()
                 },
                 contentDescription = null,
                 imageLoader = pictures.loader,
-                modifier = Modifier.fillMaxSize().padding(4.dp),
+                modifier = Modifier.fillMaxSize().padding(logoSpace),
                 onError = {
                     pictures.died(address)
                     failed = true

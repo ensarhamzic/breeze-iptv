@@ -76,6 +76,7 @@ import io.github.ensarhamzic.breeze.data.db.Shelf
 import io.github.ensarhamzic.breeze.ui.shell.ChannelRow
 import io.github.ensarhamzic.breeze.ui.shell.ChannelRowPlaceholder
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
+import io.github.ensarhamzic.breeze.ui.shell.RowPress
 import io.github.ensarhamzic.breeze.ui.shell.rowShape
 import io.github.ensarhamzic.breeze.ui.text
 import kotlinx.coroutines.flow.combine
@@ -378,12 +379,12 @@ private fun Channels(
             val isFavorite = channel.key in favorites
             val favorite = stringResource(R.string.favorite)
             val change = stringResource(if (isFavorite) R.string.remove_from_favorites else R.string.add_to_favorites)
+            val press = remember { RowPress() }
             ChannelRow(
                 name = channel.name,
                 logo = remember(channel.logo, urls) { channel.logo?.let { urls?.reveal(it) } },
                 pictures = pictures,
-                modifier = Modifier
-                    .clip(rowShape)
+                modifier = press.modifier
                     .semantics {
                         if (isFavorite) stateDescription = favorite
                         customActions = listOf(
@@ -392,6 +393,8 @@ private fun Channels(
                     }
                     // With a vibration on the long press.
                     .combinedClickable(
+                        interactionSource = null,
+                        indication = press,
                         onClickLabel = stringResource(R.string.play),
                         onLongClickLabel = stringResource(R.string.channel_options),
                         onLongClick = { onChoose(channel) },
