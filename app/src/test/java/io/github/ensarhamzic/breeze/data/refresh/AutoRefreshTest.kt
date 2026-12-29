@@ -1,0 +1,405 @@
+package io.github.ensarhamzic.breeze.data.refresh
+
+import io.github.ensarhamzic.breeze.data.RefreshEvery
+import io.github.ensarhamzic.breeze.data.db.BreezeDb
+import io.github.ensarhamzic.breeze.data.db.Playlist
+import io.github.ensarhamzic.breeze.data.db.openBreezeDb
+import io.github.ensarhamzic.breeze.data.guide.GuideImporter
+import io.github.ensarhamzic.breeze.data.m3u.M3uClient
+import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
+import io.github.ensarhamzic.breeze.data.playlist.SecretBox
+import io.github.ensarhamzic.breeze.data.playlist.Source
+import io.github.ensarhamzic.breeze.data.settingsStore
+import io.github.ensarhamzic.breeze.data.SettingsStore
+import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
+import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
+import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+private const val START = 1_800_000_000_000
+
+private const val ACCOUNT = "/player_api.php"
+private const val LIVE = "get_live_streams"
+private const val GUIDE = "/xmltv.php"
+
+/** The one check behind the background job and opening the app. */
+@RunWith(RobolectricTestRunner::class)
+class AutoRefreshTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val server = MockWebServer()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** What was asked of the server: the `action`, or the path when there is none. */
+    private val requests = CopyOnWriteArrayList<String>()
+    private val replies = HashMap<String, () -> MockResponse>()
+
+    @Volatile private var now = START
+
+    private lateinit var db: BreezeDb
+    private lateinit var settings: SettingsStore
+    private lateinit var playlists: PlaylistRepository
+    private lateinit var service: RefreshService
+    private lateinit var auto: AutoRefresh
+
+    @Before fun open() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val asked = request.url.queryParameter("action") ?: request.url.encodedPath
+                requests += asked
+                return replies[asked]?.invoke() ?: MockResponse.Builder().body("[]").build()
+            }
+        }
+        server.start()
+        reply(ACCOUNT, """{"user_info":{"auth":1,"max_connections":1,"allowed_output_formats":["ts"]}}""")
+        reply(LIVE, """[{"stream_id":1,"name":"One","epg_channel_id":"one.hr"}]""")
+        replyGuide()
+        db = openBreezeDb(RuntimeEnvironment.getApplication(), File(folder.root, "test.db").path)
+        settings = settingsStore(scope) { File(folder.root, "settings.preferences_pb") }
+        val http = OkHttpClient()
+        val xtream = XtreamClient(http)
+        val m3u = M3uClient(http)
+        playlists = PlaylistRepository(db.catalogDao(), PlainBox, settings, xtream, m3u)
+        val labels = CatalogLabels(other = "Other", untitled = "Untitled")
+        service = RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels, clock = { now }), scope)
+        val guide = GuideImporter(db, playlists, http, clock = { now })
+        auto = AutoRefresh(db.catalogDao(), playlists, settings, service, guide, clock = { now })
+    }
+
+    @After fun close() {
+        runBlocking { scope.coroutineContext.job.cancelAndJoin() }
+        db.close()
+        server.close()
+    }
+
+    private fun reply(asked: String, body: String, code: Int = 200) {
+        replies[asked] = { MockResponse.Builder().code(code).body(body).build() }
+    }
+
+    private fun replyGuide() {
+        val format = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC)
+        replies[GUIDE] = {
+            val start = format.format(Instant.ofEpochMilli(now))
+            val stop = format.format(Instant.ofEpochMilli(now + 1.hours.inWholeMilliseconds))
+            val programme = """<programme start="$start +0000" stop="$stop +0000" channel="one.hr">""" +
+                "<title>News</title></programme>"
+            MockResponse.Builder().body("<tv>$programme</tv>").build()
+        }
+    }
+
+    private fun login(password: String = "secret") =
+        Source.Xtream(XtreamLogin(server.url("/").toString().trimEnd('/'), "demo", password))
+
+    private suspend fun add(source: Source = login()): Long =
+        playlists.add("Demo", source).also { requests.clear() }
+
+    private suspend fun row(id: Long): Playlist = db.catalogDao().playlist(id)!!
+
+    private suspend fun every(value: RefreshEvery) = settings.update { it.copy(refreshEvery = value) }
+
+    private fun pass(time: kotlin.time.Duration) {
+        now += time.inWholeMilliseconds
+    }
+
+    /** What one check of the playlist asks the server for. */
+    private suspend fun check(id: Long): List<String> {
+        requests.clear()
+        auto.check(id)
+        return requests.toList()
+    }
+
+    private fun List<String>.askedForList() = ACCOUNT in this
+
+    private fun List<String>.askedForGuide() = GUIDE in this
+
+    @Test fun loads_the_list_and_then_the_guide() = runBlocking {
+        val id = add()
+
+        val asked = check(id)
+
+        assertEquals(ACCOUNT, asked.first())
+        assertEquals(GUIDE, asked.last())
+        assertEquals(START, row(id).updatedAt)
+        assertEquals(START, row(id).guideUpdatedAt)
+    }
+
+    @Test fun leaves_a_fresh_playlist_alone() = runBlocking {
+        val id = add()
+        check(id)
+
+        pass(11.hours)
+
+        assertEquals(emptyList<String>(), check(id))
+    }
+
+    @Test fun the_guide_is_refreshed_without_a_stale_list() = runBlocking {
+        val id = add()
+        check(id)
+
+        pass(12.hours)
+
+        assertEquals(listOf(GUIDE), check(id))
+        assertEquals(START, row(id).updatedAt)
+        assertEquals(now, row(id).guideUpdatedAt)
+    }
+
+    @Test fun manual_asks_nothing_also_about_a_list_that_was_never_loaded() = runBlocking {
+        every(RefreshEvery.MANUAL)
+        val id = add()
+
+        assertEquals(emptyList<String>(), check(id))
+        assertNull(row(id).triedAt)
+        assertNull(row(id).guideTriedAt)
+    }
+
+    @Test fun manual_also_stops_the_guide() = runBlocking {
+        val id = add()
+        check(id)
+        every(RefreshEvery.MANUAL)
+
+        pass(999.hours)
+
+        assertEquals(emptyList<String>(), check(id))
+    }
+
+    @Test fun a_clock_moved_back_refreshes_both() = runBlocking {
+        val id = add()
+        check(id)
+
+        pass((-48).hours)
+
+        val asked = check(id)
+        assertTrue(asked.askedForList() && asked.askedForGuide())
+    }
+
+    @Test fun the_attempt_time_is_stored_before_the_request() = runBlocking {
+        val id = add()
+        val stored = CopyOnWriteArrayList<Long?>()
+        val account = replies.getValue(ACCOUNT)
+        replies[ACCOUNT] = {
+            runBlocking { stored += row(id).triedAt }
+            account()
+        }
+        val guide = replies.getValue(GUIDE)
+        replies[GUIDE] = {
+            runBlocking { stored += row(id).guideTriedAt }
+            guide()
+        }
+
+        check(id)
+
+        assertEquals(listOf(START, START), stored.toList())
+    }
+
+    @Test fun a_failed_list_is_tried_again_after_an_hour() = runBlocking {
+        val id = add(m3uWithoutGuide())
+        reply("/list", "", code = 500)
+        assertEquals(listOf("/list"), check(id))
+
+        pass(59.minutes)
+        assertEquals(emptyList<String>(), check(id))
+
+        pass(1.minutes)
+        assertEquals(listOf("/list"), check(id))
+    }
+
+    private fun m3uWithoutGuide(): Source {
+        reply("/list", "#EXTM3U\n#EXTINF:-1 tvg-id=\"one.hr\",One\nhttp://example.test:8080/1.ts\n")
+        return Source.M3u(server.url("/list").toString())
+    }
+
+    @Test fun a_much_smaller_list_is_tried_again_after_an_hour() = runBlocking {
+        reply(LIVE, """[{"stream_id":1,"name":"One"},{"stream_id":2,"name":"Two"},{"stream_id":3,"name":"Three"}]""")
+        val id = add()
+        check(id)
+        reply(LIVE, "[]")
+
+        pass(24.hours)
+        assertTrue(check(id).askedForList())
+        assertEquals(START, row(id).updatedAt)
+
+        pass(59.minutes)
+        assertEquals(emptyList<String>(), check(id))
+
+        pass(1.minutes)
+        assertTrue(check(id).askedForList())
+    }
+
+    @Test fun a_failed_guide_is_tried_again_after_six_hours() = runBlocking {
+        val id = add()
+        reply(GUIDE, "", code = 500)
+        assertTrue(check(id).askedForGuide())
+
+        pass(6.hours - 1.minutes)
+        assertEquals(emptyList<String>(), check(id))
+
+        pass(1.minutes)
+        assertEquals(listOf(GUIDE), check(id))
+    }
+
+    @Test fun the_guide_is_tried_after_a_failed_list() = runBlocking {
+        val id = add()
+        check(id)
+        reply(ACCOUNT, "", code = 500)
+
+        pass(24.hours)
+
+        assertEquals(listOf(ACCOUNT, GUIDE), check(id))
+        assertEquals(now, row(id).guideUpdatedAt)
+    }
+
+    @Test fun an_attempt_time_in_the_future_does_not_block() = runBlocking {
+        val id = add()
+        reply(ACCOUNT, "", code = 500)
+        check(id)
+
+        pass((-1).minutes)
+
+        assertTrue(check(id).askedForList())
+    }
+
+    @Test fun a_new_source_clears_both_waits() = runBlocking {
+        val id = add()
+        reply(GUIDE, "", code = 500)
+        check(id)
+
+        playlists.edit(id, "Demo", login("changed"))
+
+        assertNull(row(id).triedAt)
+        assertNull(row(id).guideTriedAt)
+        replyGuide()
+        val asked = check(id)
+        assertTrue(asked.askedForList() && asked.askedForGuide())
+    }
+
+    @Test fun a_new_name_keeps_the_waits() = runBlocking {
+        val id = add()
+        check(id)
+
+        playlists.edit(id, "Other name", login())
+
+        assertEquals(START, row(id).triedAt)
+        assertEquals(START, row(id).guideTriedAt)
+    }
+
+    @Test fun a_playlist_without_guide_ids_asks_for_no_guide() = runBlocking {
+        reply(LIVE, """[{"stream_id":1,"name":"One"}]""")
+        val id = add()
+
+        val asked = check(id)
+
+        assertTrue(asked.askedForList())
+        assertTrue(!asked.askedForGuide())
+        assertNull(row(id).guideTriedAt)
+    }
+
+    @Test fun a_playlist_without_a_guide_address_asks_for_no_guide() = runBlocking {
+        val id = add(m3uWithoutGuide())
+
+        assertEquals(listOf("/list"), check(id))
+        assertNull(row(id).guideTriedAt)
+    }
+
+    @Test fun all_playlists_are_checked_and_a_failing_one_stops_nothing() = runBlocking {
+        val first = add(m3uWithoutGuide())
+        val second = add()
+        reply("/list", "", code = 500)
+        requests.clear()
+
+        auto.checkAll()
+
+        assertNull(row(first).updatedAt)
+        assertEquals(START, row(second).updatedAt)
+    }
+
+    @Test fun a_lost_login_stops_nothing() = runBlocking {
+        val first = add()
+        val second = add()
+        db.openHelper.writableDatabase.execSQL("UPDATE Playlist SET secret = x'00' WHERE id = $first")
+
+        auto.checkAll()
+
+        assertEquals(START, row(second).updatedAt)
+    }
+
+    @Test fun opening_checks_only_the_active_playlist() = runBlocking {
+        val first = add()
+        val second = add()
+        playlists.select(first)
+
+        auto.checkActive()
+
+        assertEquals(START, row(first).updatedAt)
+        assertNull(row(second).updatedAt)
+    }
+
+    @Test fun two_checks_at_once_load_each_thing_once() = runBlocking {
+        val id = add()
+
+        List(2) { async(Dispatchers.Default) { auto.check(id) } }.awaitAll()
+
+        assertEquals(1, requests.count { it == ACCOUNT })
+        assertEquals(1, requests.count { it == GUIDE })
+        assertEquals(GUIDE, requests.last())
+    }
+
+    @Test fun a_stopped_check_is_cancelled() = runBlocking {
+        val id = add()
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        replies[GUIDE] = {
+            asked.countDown()
+            answer.await(10, TimeUnit.SECONDS)
+            MockResponse.Builder().code(500).build()
+        }
+        val check = launch(Dispatchers.Default) { auto.check(id) }
+        assertTrue(asked.await(10, TimeUnit.SECONDS))
+
+        check.cancelAndJoin()
+        answer.countDown()
+
+        assertTrue(check.isCancelled)
+        assertEquals(START, row(id).guideTriedAt)
+    }
+
+    private object PlainBox : SecretBox {
+        override fun seal(text: String) = text.toByteArray()
+
+        override fun open(data: ByteArray): String {
+            check(data.size > 1)
+            return String(data)
+        }
+    }
+}

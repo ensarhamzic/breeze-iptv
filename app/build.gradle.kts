@@ -48,11 +48,13 @@ dependencies {
     implementation(libs.moshi)
     implementation(libs.coroutines.core)
     implementation(libs.datastore.preferences)
+    implementation(libs.work.runtime)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.work.testing)
 
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)

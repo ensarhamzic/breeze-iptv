@@ -2,6 +2,7 @@ package io.github.ensarhamzic.breeze
 
 import android.content.Context
 import androidx.datastore.preferences.preferencesDataStoreFile
+import androidx.work.WorkManager
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.settingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
@@ -10,13 +11,16 @@ import io.github.ensarhamzic.breeze.data.guide.GuideImporter
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.playlist.KeystoreSecretBox
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
+import io.github.ensarhamzic.breeze.data.refresh.AutoRefresh
 import io.github.ensarhamzic.breeze.data.refresh.CatalogImporter
 import io.github.ensarhamzic.breeze.data.refresh.CatalogLabels
 import io.github.ensarhamzic.breeze.data.refresh.RefreshService
+import io.github.ensarhamzic.breeze.data.refresh.followSettings
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /** The one place where the parts of the app are created and connected. */
@@ -52,4 +56,18 @@ class AppContainer(context: Context) {
     }
 
     val guide: GuideImporter by lazy { GuideImporter(db, playlists, http) }
+
+    val autoRefresh: AutoRefresh by lazy {
+        AutoRefresh(db.catalogDao(), playlists, settings, refresh, guide)
+    }
+
+    /** Returns at once; the check goes on by itself. */
+    fun appOpened() {
+        scope.launch { autoRefresh.checkActive() }
+    }
+
+    /** Keeps the background job in line with the settings for as long as the process lives. */
+    fun keepRefreshScheduled() {
+        scope.launch { followSettings(settings, WorkManager.getInstance(appContext)) }
+    }
 }

@@ -11,10 +11,15 @@ import androidx.room.RoomDatabase
         Playlist::class, Item::class, Category::class, Episode::class, Programme::class,
         StagedItem::class, StagedCategory::class, StagedEpisode::class, StagedProgramme::class,
     ],
-    version = 3,
+    version = 4,
     // 2: the staging tables and Playlist.guideUrl.
     // 3: the TV guide.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    // 4: Playlist.triedAt and guideTriedAt.
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2),
+        AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4),
+    ],
 )
 abstract class BreezeDb : RoomDatabase() {
     abstract fun catalogDao(): CatalogDao

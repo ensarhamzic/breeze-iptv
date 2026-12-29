@@ -79,6 +79,21 @@ class GuideImporter(
         }
     }
 
+    /**
+     * Whether a refresh of [playlist] would ask a server for anything: it has a guide address and
+     * channels to look up. False also if the saved login cannot be read.
+     */
+    suspend fun hasSomethingToLoad(playlist: Playlist): Boolean = try {
+        staging.guideIds(playlist.id).isNotEmpty() && addresses(playlist).isNotEmpty()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
+    }
+
+    private suspend fun addresses(playlist: Playlist): List<String> =
+        StreamUrls(playlists.source(playlist)).guides(playlist.guideUrl)
+
     private suspend fun import(playlistId: Long): Outcome {
         var secret: ByteArray? = null
         try {
@@ -105,9 +120,10 @@ class GuideImporter(
         private lateinit var missing: MutableSet<String>
 
         suspend fun run(): Boolean {
-            val addresses = StreamUrls(playlists.source(playlist)).guides(playlist.guideUrl)
-            if (addresses.isEmpty()) return false
+            val addresses = addresses(playlist)
             missing = staging.guideIds(id).toHashSet()
+            // A guide can be large, and without channels to look up all of it would be thrown away.
+            if (addresses.isEmpty() || missing.isEmpty()) return false
             addresses.forEachIndexed { source, address -> load(source, address) }
             return db.withTransaction {
                 catalog.checkSource(id, playlist.secret)

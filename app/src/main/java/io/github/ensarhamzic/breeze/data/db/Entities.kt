@@ -22,6 +22,10 @@ data class Playlist(
     val lastError: String?,
     /** The guide addresses an M3U list names, one per line, without the login like stored links. */
     val guideUrl: String? = null,
+    /** When the list was last asked for by itself, not by the person. */
+    val triedAt: Long? = null,
+    /** The same for the TV guide. */
+    val guideTriedAt: Long? = null,
 )
 
 @Entity(

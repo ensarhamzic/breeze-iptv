@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,8 +15,19 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-data class Settings(val activePlaylist: Long? = null)
+/** How often lists are refreshed by themselves. */
+enum class RefreshEvery(val hours: Int?) { H12(12), H24(24), H48(48), MANUAL(null) }
 
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+data class Settings(
+    val refreshEvery: RefreshEvery = RefreshEvery.H24,
+    val theme: ThemeMode = ThemeMode.SYSTEM,
+    val activePlaylist: Long? = null,
+)
+
+private val refreshEvery = stringPreferencesKey("refreshEvery")
+private val theme = stringPreferencesKey("theme")
 private val activePlaylist = longPreferencesKey("activePlaylist")
 
 /** A damaged file is replaced by the defaults instead of stopping the app. */
@@ -36,10 +48,22 @@ class SettingsStore(private val store: DataStore<Preferences>) {
     suspend fun update(change: (Settings) -> Settings) {
         store.edit { preferences ->
             val new = change(read(preferences))
+            preferences[refreshEvery] = new.refreshEvery.name
+            preferences[theme] = new.theme.name
             val id = new.activePlaylist
             if (id == null) preferences.remove(activePlaylist) else preferences[activePlaylist] = id
         }
     }
 
-    private fun read(preferences: Preferences) = Settings(preferences[activePlaylist])
+    private fun read(preferences: Preferences): Settings {
+        val defaults = Settings()
+        return Settings(
+            refreshEvery = named(preferences[refreshEvery]) ?: defaults.refreshEvery,
+            theme = named(preferences[theme]) ?: defaults.theme,
+            activePlaylist = preferences[activePlaylist],
+        )
+    }
+
+    /** Null also for a value that this version of the app does not know. */
+    private inline fun <reified T : Enum<T>> named(name: String?): T? = enumValues<T>().firstOrNull { it.name == name }
 }

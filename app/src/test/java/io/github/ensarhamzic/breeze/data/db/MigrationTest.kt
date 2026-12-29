@@ -64,6 +64,26 @@ class MigrationTest {
         }
     }
 
+    @Test fun from_3_adds_the_attempt_times() = runBlocking {
+        val file = File(folder.root, "test.db")
+        create(file, version = 3).use {
+            it.execSQL("INSERT INTO Playlist VALUES (5, 'Demo', 'M3U', x'0102', 1, 2, 3, 4, NULL, 'http://example.test')")
+            it.execSQL("INSERT INTO Programme VALUES (5, 'one.hr', 0, 10, 'News')")
+        }
+
+        val db = openBreezeDb(RuntimeEnvironment.getApplication(), file.path)
+        try {
+            val playlist = db.catalogDao().playlist(5)!!
+            assertEquals(4L, playlist.guideUpdatedAt)
+            assertNull(playlist.triedAt)
+            assertNull(playlist.guideTriedAt)
+            val guide = db.guideDao().nowNext(5, listOf("one.hr"), 0).first()
+            assertEquals("News", guide.getValue("one.hr").now?.title)
+        } finally {
+            db.close()
+        }
+    }
+
     /** The database as an app with that [version] left it, made from the exported schema. */
     private fun create(file: File, version: Int): SQLiteDatabase {
         val schema = File("schemas/${BreezeDb::class.java.name}/$version.json").readText()

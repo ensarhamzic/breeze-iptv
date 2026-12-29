@@ -60,6 +60,12 @@ interface CatalogDao {
     @Query("UPDATE Playlist SET guideUpdatedAt = :updatedAt WHERE id = :id AND secret = :secret")
     suspend fun setGuideUpdated(id: Long, secret: ByteArray, updatedAt: Long): Int
 
+    @Query("UPDATE Playlist SET triedAt = :triedAt WHERE id = :id AND secret = :secret")
+    suspend fun setTried(id: Long, secret: ByteArray, triedAt: Long): Int
+
+    @Query("UPDATE Playlist SET guideTriedAt = :triedAt WHERE id = :id AND secret = :secret")
+    suspend fun setGuideTried(id: Long, secret: ByteArray, triedAt: Long): Int
+
     /** Also removes the playlist's items, categories, episodes and guide. */
     @Query("DELETE FROM Playlist WHERE id = :id")
     suspend fun deletePlaylist(id: Long)
