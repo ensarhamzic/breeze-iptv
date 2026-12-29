@@ -64,7 +64,7 @@ Sve je u `app/src/main/java/io/github/ensarhamzic/breeze/`. Testovi su na istoj 
 
 ## Faza A: temelj
 
-### Zadatak 1: prazna app sa našim izgledom
+### Task 1: prazna app sa našim izgledom
 
 **Fajlovi:** Create: `.gitignore`, `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`, Gradle wrapper, `app/build.gradle.kts`, `AndroidManifest.xml`, `res/xml/network_security_config.xml`, `res/font/onest.ttf`, `licenses/Onest-OFL.txt`, `BreezeApp.kt`, `AppContainer.kt`, `MainActivity.kt`, `ui/theme/Theme.kt`. Test: `ui/theme/ThemeTest.kt`
 
@@ -86,7 +86,7 @@ Sve je u `app/src/main/java/io/github/ensarhamzic/breeze/`. Testovi su na istoj 
 - [ ] **5.** Run: `./gradlew :app:testDebugUnitTest :app:assembleDebug`. Očekivano: `BUILD SUCCESSFUL`, app se otvara na emulatoru.
 - [ ] **6.** Commit: `Set up project and theme`
 
-### Zadatak 2: baza i merenje pretrage
+### Task 2: baza i merenje pretrage
 
 **Fajlovi:** Create: `data/db/Entities.kt`, `BreezeDb.kt`, `CatalogDao.kt`, `data/SearchText.kt`. Test: `data/SearchTextTest.kt`, `data/db/SearchTest.kt`, `androidTest/SearchBenchmark.kt`, `androidTest/FakeCatalog.kt`
 
@@ -136,7 +136,7 @@ Indeksi: `Item(playlistId, type, position)`, `Item(playlistId, type, categoryKey
 
 ## Faza B: podaci
 
-### Zadatak 3: čitanje M3U liste
+### Task 3: čitanje M3U liste
 
 **Fajlovi:** Create: `data/m3u/M3uParser.kt`. Test: `data/m3u/M3uParserTest.kt`
 
@@ -168,7 +168,7 @@ fun parseM3u(source: BufferedSource): Sequence<M3uEntry>
 - [ ] **3.** Run: `./gradlew :app:testDebugUnitTest --tests '*M3uParserTest'`. Očekivano: 10 PASS.
 - [ ] **4.** Commit: `Add M3U parser`
 
-### Zadatak 4: Xtream
+### Task 4: Xtream
 
 **Fajlovi:** Create: `data/xtream/XtreamClient.kt`, `XtreamModels.kt`. Test: `data/xtream/XtreamClientTest.kt`
 
@@ -211,7 +211,7 @@ class XtreamClient(http: OkHttpClient) {
 - [ ] **3.** Run: `--tests '*XtreamClientTest'`. Očekivano: 9 PASS.
 - [ ] **4.** Commit: `Add Xtream client`
 
-### Zadatak 5: čuvanje naloga i linkova
+### Task 5: čuvanje naloga i linkova
 
 **Fajlovi:** Create: `data/playlist/SecretBox.kt`, `StreamUrls.kt`, `PlaylistRepository.kt`. Test: `data/playlist/StreamUrlsTest.kt`, `PlaylistRepositoryTest.kt`, `androidTest/SecretBoxTest.kt`
 
@@ -253,7 +253,7 @@ class PlaylistRepository {
 - [ ] **4.** Run: testovi. Očekivano: PASS.
 - [ ] **5.** Commit: `Store playlists with encrypted login`
 
-### Zadatak 6: osvežavanje liste
+### Task 6: osvežavanje liste
 
 **Fajlovi:** Create: `data/refresh/CatalogImporter.kt`, `RefreshService.kt`. Modify: `BreezeDb.kt` (pomoćne tabele `Staged*`). Test: `data/refresh/RefreshServiceTest.kt`, `androidTest/ImportBenchmark.kt`
 
@@ -288,7 +288,7 @@ class RefreshService {
 - [ ] **5.** `ImportBenchmark`: izmišljena M3U lista od 150.000 stavki sa lokalnog servera. Očekivano na telefonu: ispod 30 s i dodatna memorija ispod 100 MB.
 - [ ] **6.** Commit: `Refresh catalog without losing old list`
 
-### Zadatak 7: TV program
+### Task 7: TV program
 
 **Fajlovi:** Create: `data/guide/XmltvParser.kt`, `GuideImporter.kt`, `data/db/GuideDao.kt`. Test: `data/guide/GuideTest.kt`
 
@@ -316,7 +316,7 @@ suspend fun GuideImporter.refresh(playlistId: Long)
 - [ ] **3.** Run: `--tests '*GuideTest'`. Očekivano: 8 PASS.
 - [ ] **4.** Commit: `Import TV guide`
 
-### Zadatak 8: podešavanja i rad u pozadini
+### Task 8: podešavanja i rad u pozadini
 
 **Fajlovi:** Create: `data/SettingsStore.kt`, `data/refresh/RefreshWorker.kt`. Test: `data/refresh/RefreshScheduleTest.kt`
 
@@ -346,7 +346,7 @@ fun isStale(updatedAt: Long?, every: RefreshEvery, now: Long): Boolean
 
 ## Faza C: gledanje
 
-### Zadatak 9: okvir app i dodavanje liste
+### Task 9: okvir app i dodavanje liste
 
 **Fajlovi:** Create: `ui/shell/BreezeShell.kt`, `ui/add/AddPlaylistScreen.kt`, `AddPlaylistViewModel.kt`, oba `strings.xml`. Test: `ui/add/AddPlaylistViewModelTest.kt`
 
@@ -373,7 +373,7 @@ fun isStale(updatedAt: Long?, every: RefreshEvery, now: Long): Boolean
 - [ ] **4.** Run: testovi, pa slika ekrana na emulatoru pored mockupa.
 - [ ] **5.** Commit: `Add app shell and playlist form`
 
-### Zadatak 10: TV uživo
+### Task 10: TV uživo
 
 **Fajlovi:** Create: `ui/live/LiveScreen.kt`, `LiveViewModel.kt`, `CategorySheet.kt`, `ui/shell/ChannelRow.kt`, `data/db/LibraryDao.kt`. Test: `data/db/LibraryTest.kt`, `ui/live/LiveViewModelTest.kt`
 
@@ -414,7 +414,7 @@ suspend fun LibraryDao.setHidden(playlistId: Long, type: ItemType, categoryKey: 
 - [ ] **5.** Run: testovi, pa skrolovanje kroz 100k izmišljenih kanala tokom osvežavanja. Očekivano: lista ostaje na istom mestu.
 - [ ] **6.** Commit: `Add live channels`
 
-### Zadatak 11: motor plejera
+### Task 11: motor plejera
 
 **Fajlovi:** Create: `playback/PlayerController.kt`, `RetryPolicy.kt`. Test: `playback/PlayerControllerTest.kt`
 
@@ -446,7 +446,7 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, pa n
 - [ ] **4.** Na uređaju pusti kratak slobodan snimak sa E-AC-3 zvukom, napravljen pomoću `ffmpeg`. Očekivano: čuje se zvuk.
 - [ ] **5.** Commit: `Add playback engine`
 
-### Zadatak 12: ekran plejera
+### Task 12: ekran plejera
 
 **Fajlovi:** Create: `ui/player/PlayerScreen.kt`, `PlayerGestures.kt`, `PlayerControls.kt`, `TrackSheet.kt`. Modify: `MainActivity.kt`, `BreezeShell.kt`. Test: `ui/player/PlayerGesturesTest.kt`
 
@@ -472,7 +472,7 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, pa n
 
 ## Faza D: ostalo
 
-### Zadatak 13: filmovi i serije
+### Task 13: filmovi i serije
 
 **Fajlovi:** Create: `ui/vod/PosterGridScreen.kt`, `MovieDetailScreen.kt`, `SeriesDetailScreen.kt`, `VodViewModel.kt`, `data/WatchTracker.kt`. Test: `data/WatchTrackerTest.kt`, `ui/vod/VodViewModelTest.kt`
 
@@ -491,7 +491,7 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, pa n
 - [ ] **3.** Run: testovi, pa film i epizoda na uređaju.
 - [ ] **4.** Commit: `Add movies and series`
 
-### Zadatak 14: ekran pretrage
+### Task 14: ekran pretrage
 
 **Fajlovi:** Create: `ui/search/SearchScreen.kt`, `SearchViewModel.kt`. Test: `ui/search/SearchViewModelTest.kt`
 
@@ -508,7 +508,7 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, pa n
 - [ ] **3.** Run: testovi. Očekivano: PASS.
 - [ ] **4.** Commit: `Add search screen`
 
-### Zadatak 15: podešavanja, srpski i tablet
+### Task 15: podešavanja, srpski i tablet
 
 **Fajlovi:** Create: `ui/playlist/PlaylistScreen.kt`, `PlaylistViewModel.kt`, `ui/shell/TwoPane.kt`, `res/xml/locales_config.xml`. Modify: `BreezeShell.kt`, `LiveScreen.kt`. Test: `ui/playlist/PlaylistViewModelTest.kt`, `StringsTest.kt`
 
@@ -527,7 +527,7 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, pa n
 
 ## Faza E: objava
 
-### Zadatak 16: završna merenja i objava
+### Task 16: završna merenja i objava
 
 **Fajlovi:** Create: `README.md`, `.github/workflows/build.yml`, `androidTest/RealListTest.kt`
 
