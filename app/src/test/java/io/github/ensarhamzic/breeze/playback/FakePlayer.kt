@@ -23,6 +23,21 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
         private set
     val isOpen get() = events != null
 
+    /**
+     * How many streams in a row failed, refused or stood still, told without the controller. A stream that
+     * was closed while its sound went on starts it over. One that only changed the container doesn't count.
+     */
+    var failuresInARow = 0
+        private set
+
+    /** The last failure was one that trying again can't fix. */
+    var failedForGood = false
+        private set
+    private var hasFailed = false
+    private var triedAs: Container? = null
+    private var movedAt = 0L
+    private var closedAt = 0L
+
     var hasVideo = true
     var hasSurface = true
     var durationMs: Long? = null
@@ -49,6 +64,7 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
         if (positionMoves) {
             position += passed
             played += passed
+            movedAt = clock()
         }
         if (framesMove && hasVideo && hasSurface) frames += passed / 40
     }
@@ -57,6 +73,11 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
         settle()
         log += "open ${item.key}"
         mostOpen = maxOf(mostOpen, ++open)
+        // An attempt with the delay of a retry comes later than this.
+        if (container != null && container == triedAs && clock() - closedAt <= 300) failuresInARow--
+        hasFailed = false
+        failedForGood = false
+        triedAs = null
         this.events = events
         this.playing = playing
         isReady = false
@@ -71,6 +92,9 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
     override fun close() {
         settle()
         log += "stop"
+        val stoodStill = !isReady || clock() - movedAt >= 2_000
+        if (hasFailed || stoodStill) failuresInARow++ else failuresInARow = 0
+        closedAt = clock()
         open--
         events = null
         isReady = false
@@ -122,6 +146,11 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
 
     fun send(event: StreamEvent) {
         settle()
+        if (event is StreamEvent.Failed) {
+            triedAs = event.problem.tryAs
+            failedForGood = event.problem.forGood
+        }
+        if (event is StreamEvent.Failed || event == StreamEvent.Ended) hasFailed = true
         events?.invoke(event)
     }
 
@@ -134,12 +163,14 @@ class FakeSound : SoundFocus {
     var answer = FocusAnswer.GRANTED
     var requests = 0
         private set
+    var refusals = 0
+        private set
     val isHeld get() = changes != null
     private var changes: ((FocusChange) -> Unit)? = null
 
     override fun request(changes: (FocusChange) -> Unit): FocusAnswer {
         requests++
-        if (answer != FocusAnswer.REFUSED) this.changes = changes
+        if (answer == FocusAnswer.REFUSED) refusals++ else this.changes = changes
         return answer
     }
 

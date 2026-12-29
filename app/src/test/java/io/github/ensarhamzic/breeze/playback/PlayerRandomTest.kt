@@ -16,7 +16,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Whatever happened before, one tap must bring back a channel or movie that can be played. */
+/**
+ * Whatever happened before, one tap must bring back a channel or movie that can be played, and a channel
+ * that nobody paused must come back without one.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerRandomTest {
     private class Story(seed: Int, val scope: TestScope) {
@@ -33,6 +36,10 @@ class PlayerRandomTest {
         /** The person paused, or unplugged the headphones, and has not asked for anything since. */
         var quiet = false
         var restingSince: Long? = null
+
+        /** The person asked for it to play, and neither they nor another app ended that since. */
+        var asked = false
+        var refusalsBefore = 0
 
         fun name(text: String) = "$text\n${log.joinToString("\n")}"
 
@@ -70,20 +77,27 @@ class PlayerRandomTest {
             controller.action()
         }
 
+        fun ask(what: String, action: PlayerController.() -> Unit) {
+            if (away) return
+            asked = true
+            refusalsBefore = sound.refusals
+            tap(what, action)
+        }
+
         fun event() {
             when (val number = random.nextInt(25)) {
-                0, 1 -> if (!away) { item = randomItem(); tap("play ${item.type} ${item.key}") { play(item) } }
-                2 -> tap("play the same") { play(item) }
-                3 -> tap("resume") { resume() }
-                4 -> tap("retry") { retry() }
-                5 -> { log += "pause"; quiet = true; controller.pause() }
-                6 -> { log += "unplug"; if (headphones.isWatched) quiet = true; headphones.unplug() }
-                7 -> if (random.nextInt(4) == 0) { log += "stop"; controller.stop() }
+                0, 1 -> if (!away) { item = randomItem(); ask("play ${item.type} ${item.key}") { play(item) } }
+                2 -> ask("play the same") { play(item) }
+                3 -> if (controller.current.value != null) ask("resume") { resume() }
+                4 -> if (controller.current.value != null) ask("retry") { retry() }
+                5 -> { log += "pause"; quiet = true; asked = false; controller.pause() }
+                6 -> { log += "unplug"; if (headphones.isWatched) { quiet = true; asked = false }; headphones.unplug() }
+                7 -> if (random.nextInt(4) == 0) { log += "stop"; asked = false; controller.stop() }
                 8 -> tap("seek") { seekTo(random.nextLong(100_000)) }
                 9, 10 -> if (sound.isHeld) { log += "call"; sound.call() }
                 11 -> { log += "call ends"; sound.callEnds() }
                 12 -> { log += "never given back"; sound.call(); sound.answer = FocusAnswer.GRANTED }
-                13 -> { log += "taken"; sound.taken() }
+                13 -> { log += "taken"; if (sound.isHeld) asked = false; sound.taken() }
                 14 -> { sound.answer = FocusAnswer.entries.random(random); log += "sound ${sound.answer}" }
                 15, 16 -> {
                     away = !away
@@ -110,6 +124,12 @@ class PlayerRandomTest {
         fun check() {
             val state = controller.state.value
             assertTrue(name("two streams"), player.mostOpen <= 1)
+            if (state is PlayState.Failed) {
+                assertTrue(
+                    name("$state after ${player.failuresInARow} failures"),
+                    player.failedForGood || player.failuresInARow >= 6,
+                )
+            }
             if (quiet) assertFalse(name("$state after a pause"), state == Playing || state is Opening)
             if (state == Paused && item.isLive && player.isOpen) {
                 val since = restingSince ?: scope.currentTime.also { restingSince = it }
@@ -119,9 +139,9 @@ class PlayerRandomTest {
             }
         }
 
-        fun run() {
+        fun events() {
             player.onOpen = ::answer
-            tap("play ${item.type} ${item.key}") { play(item) }
+            ask("play ${item.type} ${item.key}") { play(item) }
             repeat(random.nextInt(5, 60)) {
                 event()
                 check()
@@ -130,13 +150,20 @@ class PlayerRandomTest {
                 pass(ms)
                 check()
             }
+        }
 
+        fun serverIsWell() {
             log += "all is well"
             player.onOpen = { open ->
                 player.framesMove = true
                 player.positionMoves = true
                 if (open.container == Container.HLS) player.fail(FailReason.UNSUPPORTED, tryAs = Container.PROGRESSIVE) else player.ready()
             }
+        }
+
+        fun endsWithOneTap() {
+            events()
+            serverIsWell()
             // The sound can be had again, but whoever took it for a moment never says so.
             sound.answer = FocusAnswer.GRANTED
             if (away) controller.appReturned()
@@ -154,16 +181,63 @@ class PlayerRandomTest {
             if (item.isLive && after.frames > 0) assertTrue(name("the picture stands still"), after.frames > before.frames)
             check()
         }
+
+        /**
+         * Nobody touches anything, and no network event helps. False if this story says nothing about that:
+         * it ended with a movie, or the person or another app had stopped it.
+         *
+         * These ends are allowed:
+         * - Playing, with a position that moves. The picture may stand still, because a channel whose picture
+         *   never moved for long is taken for one with a still picture.
+         * - Failed, if it was so before all was well, or if that was the stream still open from before. The
+         *   first and five more had then failed in a row, or it was something that trying again can't fix;
+         *   [check] sees to that. Nothing tells the app that the server is well again.
+         * Never Failed once a stream was opened from the healthy server, and never Paused or Opening.
+         */
+        fun endsAlone(): Boolean {
+            events()
+            if (!item.isLive || !asked || sound.refusals > refusalsBefore) return false
+            serverIsWell()
+            val opens = player.opens.size
+            if (sound.isHeld) sound.callEnds() else sound.answer = FocusAnswer.GRANTED
+            if (away) controller.appReturned()
+            away = false
+            repeat(120) {
+                pass(1_000)
+                check()
+            }
+            val state = controller.state.value
+            if (state is PlayState.Failed && player.opens.size == opens) return true
+            assertEquals(name("alone"), Playing, state)
+            val before = player.now()
+            pass(2_000)
+            assertTrue(name("the position stands still"), player.now().clockMs > before.clockMs)
+            return true
+        }
     }
 
-    @Test fun one_tap_always_brings_it_back() {
+    private fun stories(tell: Story.() -> Unit) {
         for (seed in 0 until 5_000) runTest {
-            val story = Story(seed, this)
             try {
-                story.run()
+                Story(seed, this).tell()
             } catch (e: Throwable) {
                 throw AssertionError("Seed $seed: ${e.message}", e)
             }
         }
+    }
+
+    @Test fun one_tap_always_brings_it_back() = stories { endsWithOneTap() }
+
+    @Test fun a_channel_comes_back_when_nobody_touches_anything() {
+        var told = 0
+        var played = 0
+        stories {
+            if (endsAlone()) {
+                told++
+                if (controller.state.value == Playing) played++
+            }
+        }
+        assertTrue("only $told of the stories say something", told > 1_000)
+        assertTrue("only $played of $told play", played > told * 3 / 4)
     }
 }

@@ -446,6 +446,57 @@ class PlayerControllerTest {
         assertTrue(seen.none { it is Failed })
     }
 
+    /** Shows [refusals] refusals before each opening that works, as when the old connection still counts. */
+    private fun Env.freezeWithRefusals(refusals: Int) {
+        run { play(channel()) }
+        pass(20_000)
+        player.framesMove = false
+        var left = refusals
+        player.onOpen = {
+            if (left-- > 0) {
+                player.fail(REFUSED)
+            } else {
+                left = refusals
+                player.ready()
+                player.picture()
+            }
+        }
+    }
+
+    @Test fun refusals_after_a_picture_freeze_do_not_add_up() {
+        for (refusals in 1..3) test {
+            freezeWithRefusals(refusals)
+            pass(1_800_000)
+            assertTrue("$refusals: $state", seen.none { it is Failed })
+            // Only those that came through. Between them there was a freeze.
+            val worked = player.opens.drop(1).filterIndexed { i, _ -> i % (refusals + 1) == refusals }.map { it.at }
+            val between = worked.zipWithNext { a, b -> b - a }
+            assertTrue("$refusals: $between", between.size > 40)
+            assertTrue("$refusals: $between", between.drop(1).all { it >= 30_000 })
+
+            player.onOpen = { player.framesMove = true; player.ready() }
+            pass(60_000)
+            assertEquals(Playing, state)
+            val opens = player.opens.size
+            pass(600_000)
+            assertEquals("the picture is back", opens, player.opens.size)
+        }
+    }
+
+    @Test fun a_server_that_is_dead_after_a_picture_freeze_fails_as_usual() {
+        for (refusals in 0..3) test {
+            freezeWithRefusals(refusals)
+            pass(300_000)
+            assertTrue(seen.none { it is Failed })
+            while (state != Playing) pass(100)
+            val opens = player.opens.size
+            player.onOpen = { player.fail(REFUSED) }
+            pass(120_000)
+            assertEquals(Failed(REFUSED), state)
+            assertEquals("the first and five more", opens + 6, player.opens.size)
+        }
+    }
+
     @Test fun tapping_or_a_network_change_watches_a_still_picture_again() {
         val again = listOf<PlayerController.() -> Unit>({ play(channel()) }, { networkReturned() })
         for (act in again) test {

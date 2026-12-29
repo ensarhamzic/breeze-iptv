@@ -414,6 +414,8 @@ class PlayerController(
             pictureReopens++
         }
         pictureReopenedAt = clock()
+        // It was connected and played its sound, so refusals before that say nothing about the next ones.
+        failures = 0
         unsureMs = 0
         reconnecting = true
         trying = null
