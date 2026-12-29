@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -197,6 +198,9 @@ class LiveViewModel(
         mutableNotSaved.compareAndSet(shown, null)
     }
 
+    /** What was opened since the start, by playlist. It counts even if it could not be saved. */
+    private val opened = MutableStateFlow(emptyMap<Long, Shelf>())
+
     private val mutableReordering = MutableStateFlow<List<Item>?>(null)
 
     /** The favorites while they are being put in another order. */
@@ -229,13 +233,13 @@ class LiveViewModel(
         var list: ChannelList? = null
         var loading: CoroutineScope? = null
         try {
-            combine(library.shelves(id, LIVE), settings.shelf(id).retryUnreadable { emit(Shelf.All) }, ::Pair)
+            combine(library.shelves(id, LIVE), openShelf(id), ::Pair)
                 .collect { (shelves, wanted) ->
                     val shelf = wanted.takeIf { it !is Shelf.Of || shelves.category(it.categoryKey) != null } ?: Shelf.All
                     // Without this, the list would change by itself when the category comes back. A
                     // playlist that has not loaded yet says nothing about its categories.
                     val isLoaded = shelves.categories.isNotEmpty() || shelves.hidden.isNotEmpty()
-                    if (shelf != wanted && isLoaded) saved { settings.setShelf(id, shelf) }
+                    if (shelf != wanted && isLoaded) saved { setShelf(id, shelf) }
                     if (list?.shelf != shelf) {
                         loading?.cancel()
                         loading = CoroutineScope(viewModelScope.coroutineContext + Job(viewModelScope.coroutineContext.job))
@@ -245,6 +249,19 @@ class LiveViewModel(
                 }
         } finally {
             loading?.cancel()
+        }
+    }
+
+    private fun openShelf(id: Long): Flow<Shelf> =
+        combine(settings.shelf(id).retryUnreadable { emit(Shelf.All) }, opened) { saved, opened -> opened[id] ?: saved }
+            .distinctUntilChanged()
+
+    /** Remembers it for the next start and opens it, also if remembering it fails. */
+    private suspend fun setShelf(id: Long, shelf: Shelf) {
+        try {
+            settings.setShelf(id, shelf)
+        } finally {
+            opened.update { it + (id to shelf) }
         }
     }
 
@@ -266,7 +283,7 @@ class LiveViewModel(
 
     fun open(shelf: Shelf) {
         val id = state.value?.playlist?.id ?: return
-        change { settings.setShelf(id, shelf) }
+        change { setShelf(id, shelf) }
     }
 
     /** The guide ids of the channels that are on the screen now. */
@@ -350,7 +367,7 @@ class LiveViewModel(
                     val shown = withTimeoutOrNull(5.seconds) {
                         state.first { it?.playlist?.id == undo.playlistId && it.shelves.category(key) != null }
                     }
-                    if (shown?.shelf == Shelf.All) settings.setShelf(undo.playlistId, Shelf.Of(key))
+                    if (shown?.shelf == Shelf.All) setShelf(undo.playlistId, Shelf.Of(key))
                 }
             }
         }

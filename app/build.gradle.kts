@@ -21,6 +21,7 @@ android {
 
     buildTypes {
         // The release as it is, for measuring on an emulator. The debug key signs it, never the real one.
+        // Must stay below everything that sets up the release: it copies what is set at this point.
         create("benchmark") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")

@@ -1,10 +1,10 @@
 package io.github.ensarhamzic.breeze.ui
 
 import android.os.Looper
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.room.withTransaction
 import io.github.ensarhamzic.breeze.data.SettingsStore
@@ -32,10 +32,10 @@ import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -126,7 +126,9 @@ class TestApp(folder: File) : AutoCloseable {
 
     /** What the Live tab works with. [clock] is what it takes for the time. */
     fun live(guide: GuideDao = db.guideDao(), clock: () -> Long = { NOW }) =
-        LiveViewModel(playlists, db.libraryDao(), guide, settings, refresh, ::load, clock)
+        LiveViewModel(playlists, db.libraryDao(), guide, settings, refresh, ::load, clock).also { models += it }
+
+    private val models = CopyOnWriteArrayList<LiveViewModel>()
 
     /** A saved playlist that has these channels, as if a refresh had brought them. */
     fun playlistWith(channels: List<Item>, updatedAt: Long? = NOW - HOUR, lastError: String? = null): Long = runBlocking {
@@ -158,12 +160,16 @@ class TestApp(folder: File) : AutoCloseable {
 
     fun activeId(): Long? = runBlocking { playlists.active.first()?.id }
 
+    /** After the content of the screen is gone, so that nothing asks for anything any more. */
     override fun close() {
+        for (model in models) model.viewModelScope.cancel()
+        waitUntil("the end of the models") { models.all { it.viewModelScope.coroutineContext.job.isCompleted } }
         scope.coroutineContext.job.cancel()
         // Settings that are being saved for a screen need the main thread once more, so do not block it.
         waitUntil("the end") { scope.coroutineContext.job.isCompleted }
         db.close()
         server.close()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 }
 
@@ -201,18 +207,6 @@ class Held(private val answer: MockResponse) : () -> MockResponse {
  * no later test gets a list.
  */
 class FinishFrames : ExternalResource() {
-    /**
-     * Something in the background can still ask for a frame after [after], if the computer is busy. The
-     * clock is told here that none is on its way, so that it asks again.
-     */
-    override fun before() {
-        val clock = AndroidUiDispatcher.Main[ContinuationInterceptor]!!
-        for (name in listOf("scheduledTrampolineDispatch", "scheduledFrameDispatch")) {
-            val field = clock.javaClass.getDeclaredField(name).apply { isAccessible = true }
-            field.setBoolean(clock, false)
-        }
-    }
-
     override fun after() = shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
 }
 

@@ -68,7 +68,11 @@ class BreezeShellTest {
         app = TestApp(folder.root)
     }
 
-    @After fun close() = app.close()
+    @After fun close() {
+        rule.activityRule.scenario.onActivity { it.setContent {} }
+        rule.waitForIdle()
+        app.close()
+    }
 
     /** Always from the same place in the code, as in the app, or saved state would not be found again. */
     private fun start() = rule.activityRule.scenario.onActivity { activity ->

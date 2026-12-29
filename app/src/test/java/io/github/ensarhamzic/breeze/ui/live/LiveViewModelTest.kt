@@ -50,20 +50,15 @@ class LiveViewModelTest {
     @get:Rule val folder = TemporaryFolder()
 
     private lateinit var app: TestApp
-    private val models = ArrayList<LiveViewModel>()
     @Volatile private var now = NOW
 
     @Before fun open() {
         app = TestApp(folder.root)
     }
 
-    @After fun close() {
-        models.forEach { it.viewModelScope.cancel() }
-        shadowOf(Looper.getMainLooper()).idle()
-        app.close()
-    }
+    @After fun close() = app.close()
 
-    private fun model(guide: GuideDao = app.db.guideDao()) = app.live(guide) { now }.also { models += it }
+    private fun model(guide: GuideDao = app.db.guideDao()) = app.live(guide) { now }
 
     /** As after the app was closed. */
     private fun again(old: LiveViewModel): LiveViewModel {
@@ -182,9 +177,46 @@ class LiveViewModelTest {
             assertNull(live.notSaved.value)
         }
 
+        // Only remembering it for the next start failed.
+        live.awaitShelf(Shelf.Favorites)
+        assertEquals(Shelf.All, runBlocking { app.settings.shelf(id).first() })
         assertNull(live.undo.value)
         live.removeRecent(item)
         live.await("still works") { it.shelves.recent == 0 }
+    }
+
+    @Test fun a_shelf_that_cannot_be_saved_belongs_to_its_playlist() {
+        val first = app.playlistWith(threeCategories)
+        val second = app.playlistWith(threeCategories)
+        val live = model()
+        live.await("the second") { it.playlist.id == second }
+        app.settingsFull = true
+        live.open(Shelf.Of("Kids"))
+        live.awaitShelf(Shelf.Of("Kids"))
+        waitUntil("said") { live.notSaved.value != null }
+        app.settingsFull = false
+
+        runBlocking { app.playlists.select(first) }
+        live.await("the first") { it.playlist.id == first && it.shelf == Shelf.All }
+        runBlocking { app.playlists.select(second) }
+
+        live.await("back") { it.playlist.id == second && it.shelf == Shelf.Of("Kids") }
+    }
+
+    @Test fun a_category_that_returns_does_not_open_by_itself_with_full_storage() {
+        val id = app.playlistWith(threeCategories)
+        val live = model()
+        live.awaitShelf(Shelf.All)
+        live.open(Shelf.Of("Kids"))
+        live.awaitShelf(Shelf.Of("Kids"))
+        waitUntil("saved") { runBlocking { app.settings.shelf(id).first() } == Shelf.Of("Kids") }
+        app.settingsFull = true
+
+        runBlocking { app.replace(id, listOf(channel("1", "News"))) }
+        live.awaitShelf(Shelf.All)
+        runBlocking { app.replace(id, threeCategories) }
+
+        assertEquals(Shelf.All, live.await("the category returns") { it.shelves.all == 4 }.shelf)
     }
 
     @Test fun an_empty_playlist_does_not_forget_the_shelf() {

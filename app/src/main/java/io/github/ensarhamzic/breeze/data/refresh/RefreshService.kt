@@ -33,9 +33,13 @@ data class Shrunk(val type: ItemType, val before: Int, val after: Int)
 
 /**
  * Refreshes playlists, each one at most once at a time. The work runs in [scope], so it goes on
- * when the caller goes away.
+ * when the caller goes away. [onStart] is called when one really begins.
  */
-class RefreshService(private val importer: CatalogImporter, private val scope: CoroutineScope) {
+class RefreshService(
+    private val importer: CatalogImporter,
+    private val scope: CoroutineScope,
+    private val onStart: () -> Unit = {},
+) {
     private class Run(val accepted: TurnedDown?) {
         lateinit var result: Deferred<RefreshState>
 
@@ -108,6 +112,7 @@ class RefreshService(private val importer: CatalogImporter, private val scope: C
         // For when the import breaks down and there is no result.
         var end: RefreshState = RefreshState.Failed(LoadError.INTERRUPTED)
         try {
+            onStart()
             val result = importer.refresh(
                 playlistId,
                 run.accepted,

@@ -66,7 +66,8 @@ internal fun keepPlace(
     }
 
     val returnTo = saved.returnTo
-    val loaded = remember(now, returnTo) { returnTo?.let { now.find(it.keys) } }
+    // Only while returning, because [remember] compares the whole lists, row by row.
+    val loaded = if (returnTo == null) null else remember(now, returnTo) { now.find(returnTo.keys) }
     if (returnTo != null && loaded == null) {
         LaunchedEffect(returnTo) {
             find(returnTo.keys)?.let { list.requestScrollToItem(it.firstRow, returnTo.offset) }

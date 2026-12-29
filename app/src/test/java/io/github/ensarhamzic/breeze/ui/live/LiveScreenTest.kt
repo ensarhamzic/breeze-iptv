@@ -124,7 +124,8 @@ class LiveScreenTest {
     }
 
     @After fun close() {
-        if (::live.isInitialized) live.viewModelScope.cancel()
+        rule.activityRule.scenario.onActivity { it.setContent {} }
+        rule.waitForIdle()
         app.close()
     }
 

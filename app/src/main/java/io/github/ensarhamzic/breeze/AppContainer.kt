@@ -70,7 +70,7 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
             other = appContext.getString(R.string.category_other),
             untitled = appContext.getString(R.string.untitled),
         )
-        RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels), scope)
+        RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels), scope, onStart = { pictures.forgetDead() })
     }
 
     val guide: GuideImporter by lazy { GuideImporter(db, playlists, http) }
@@ -119,7 +119,6 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
      * themselves. [acceptSmaller] is as in [RefreshService.refresh].
      */
     fun loadPlaylist(id: Long, acceptSmaller: Boolean = false): Job = scope.launch {
-        pictures.forgetDead()
         // After a failed list, the guide would only ask the same server again.
         if (refresh.refresh(id, acceptSmaller) !is RefreshState.Failed) autoRefresh.loadGuide(id)
     }

@@ -20,6 +20,7 @@ import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,6 +108,21 @@ class AppContainerTest {
         val manager = app.getSystemService(ConnectivityManager::class.java)
         shadowOf(manager).networkCallbacks.forEach { it.onAvailable(manager.activeNetwork!!) }
         assertFalse(pictures.isDead("a"))
+    }
+
+    @Test fun pictures_get_another_chance_with_an_automatic_refresh() {
+        val id = add()
+        val pictures = container.pictures
+        pictures.died("a")
+
+        runBlocking { container.autoRefresh.checkAll() }
+        assertEquals("/list.m3u", requests.first())
+        assertFalse(pictures.isDead("a"))
+
+        // The list is new, so nothing is refreshed.
+        pictures.died("a")
+        runBlocking { container.autoRefresh.checkAll() }
+        assertTrue(pictures.isDead("a"))
     }
 
     private fun guideAddress(id: Long) = container.db.openHelper.writableDatabase.execSQL(
