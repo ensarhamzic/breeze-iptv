@@ -240,7 +240,7 @@ class PlaylistRepository {
 }
 ```
 
-- [ ] **1.** Write the failing tests:
+- [x] **1.** Write the failing tests:
 ```kotlin
 @Test fun hides_login_in_stream_url() {
     val urls = StreamUrls(Source.M3u("http://example.test:8080/get.php?username=demo&password=secret&type=m3u_plus"))
@@ -253,10 +253,10 @@ class PlaylistRepository {
 @Test fun failed_check_saves_nothing()       // BAD_LOGIN → playlists is empty
 @Test fun remove_deletes_everything()        // 0 rows left in every playlist table; Tasks 7 and 10 add theirs
 ```
-- [ ] **2.** `SecretBox`: AES-GCM with a key from Android Keystore, a new IV for every write. Tests use a fake. `hide` replaces only whole path segments and query values. Adding a playlist makes it active.
-- [ ] **3.** Checking an M3U link before saving reads only up to the first entry, then drops the connection.
-- [ ] **4.** Run the tests. Expected: PASS.
-- [ ] **5.** Commit: `Store playlists with encrypted login`
+- [x] **2.** `SecretBox`: AES-GCM with a key from Android Keystore, a new IV for every write. Tests use a fake. `hide` replaces only whole path segments and query values. Adding a playlist makes it active.
+- [x] **3.** Checking an M3U link before saving reads only up to the first entry, then drops the connection.
+- [x] **4.** Run the tests. Expected: PASS.
+- [x] **5.** Commit: `Store playlists with encrypted login`
 
 ### Task 6: refreshing a playlist
 
