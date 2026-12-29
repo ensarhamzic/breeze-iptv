@@ -81,3 +81,18 @@ data class Episode(
     /** Set only for M3U playlists. */
     val url: String?,
 )
+
+/** A program in the TV guide, on every channel of the playlist with this [epgId]. */
+@Entity(
+    primaryKeys = ["playlistId", "epgId", "start"],
+    foreignKeys = [
+        ForeignKey(Playlist::class, ["id"], ["playlistId"], onDelete = ForeignKey.CASCADE),
+    ],
+)
+data class Programme(
+    val playlistId: Long,
+    val epgId: String,
+    val start: Long,
+    val stop: Long,
+    val title: String,
+)

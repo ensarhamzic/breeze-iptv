@@ -57,7 +57,10 @@ interface CatalogDao {
     @Query("UPDATE Playlist SET lastError = :lastError WHERE id = :id AND secret = :secret")
     suspend fun setLastError(id: Long, secret: ByteArray, lastError: String?): Int
 
-    /** Also removes the playlist's items, categories and episodes. */
+    @Query("UPDATE Playlist SET guideUpdatedAt = :updatedAt WHERE id = :id AND secret = :secret")
+    suspend fun setGuideUpdated(id: Long, secret: ByteArray, updatedAt: Long): Int
+
+    /** Also removes the playlist's items, categories, episodes and guide. */
     @Query("DELETE FROM Playlist WHERE id = :id")
     suspend fun deletePlaylist(id: Long)
 

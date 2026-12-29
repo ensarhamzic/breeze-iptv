@@ -2,16 +2,14 @@ package io.github.ensarhamzic.breeze.data.m3u
 
 import io.github.ensarhamzic.breeze.data.forLoading
 import io.github.ensarhamzic.breeze.data.load
+import io.github.ensarhamzic.breeze.data.loadingRequest
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
 import io.github.ensarhamzic.breeze.data.xtream.LoadException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import okhttp3.Credentials
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import okio.BufferedSource
 
 /**
@@ -55,16 +53,8 @@ class M3uClient(http: OkHttpClient, readTimeout: Duration = 60.seconds) {
         thrownByCaller: () -> Throwable?,
         parse: suspend (BufferedSource) -> Unit,
     ) {
-        val address = url.toHttpUrlOrNull() ?: throw LoadException(LoadError.UNREACHABLE)
-        val request = Request.Builder().url(address)
-        // OkHttp leaves the login in an address unused. It drops the header by itself when a
-        // redirect leads to another server.
-        if (address.username.isNotEmpty() || address.password.isNotEmpty()) {
-            val login = Credentials.basic(address.username, address.password, Charsets.UTF_8)
-            request.header("Authorization", login)
-        }
         http.load(
-            request.build(),
+            loadingRequest(url),
             // Some servers answer a wrong password with 512.
             badLoginCodes = setOf(401, 403, 512),
             thrownByCaller = thrownByCaller,

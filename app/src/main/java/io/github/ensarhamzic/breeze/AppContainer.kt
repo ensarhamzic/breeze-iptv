@@ -6,6 +6,7 @@ import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.settingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.openBreezeDb
+import io.github.ensarhamzic.breeze.data.guide.GuideImporter
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.playlist.KeystoreSecretBox
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
@@ -49,4 +50,6 @@ class AppContainer(context: Context) {
         )
         RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels), scope)
     }
+
+    val guide: GuideImporter by lazy { GuideImporter(db, playlists, http) }
 }

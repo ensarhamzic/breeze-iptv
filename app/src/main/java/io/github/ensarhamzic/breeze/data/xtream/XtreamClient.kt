@@ -6,6 +6,8 @@ import com.squareup.moshi.JsonReader
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.forLoading
 import io.github.ensarhamzic.breeze.data.load
+import io.github.ensarhamzic.breeze.data.skipToContent
+import io.github.ensarhamzic.breeze.data.skipWhitespace
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +19,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.BufferedSource
-import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.encodeUtf8
 import okio.blackholeSink
 
@@ -254,18 +255,8 @@ class XtreamClient(
 }
 
 private val year = Regex("""(?<!\d)(19|20)\d{2}(?!\d)""")
-private val byteOrderMark = "efbbbf".decodeHex()
 
 private val nullLiteral = "null".encodeUtf8()
-
-private fun skipToContent(source: BufferedSource) {
-    if (source.rangeEquals(0, byteOrderMark)) source.skip(byteOrderMark.size.toLong())
-    skipWhitespace(source)
-}
-
-private fun skipWhitespace(source: BufferedSource) {
-    while (source.request(1) && source.buffer[0].toInt().toChar().isWhitespace()) source.skip(1)
-}
 
 /**
  * Anything but an object or a list is turned down before it is parsed, so that a large page of

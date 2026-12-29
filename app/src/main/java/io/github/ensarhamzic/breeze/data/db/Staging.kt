@@ -39,6 +39,22 @@ data class StagedCategory(@Embedded val category: Category)
 )
 data class StagedEpisode(@Embedded val episode: Episode)
 
+/** [source] is the position of the guide address it came from, and [stop] is null until it is known. */
+@Entity(
+    primaryKeys = ["playlistId", "epgId", "start"],
+    foreignKeys = [
+        ForeignKey(Playlist::class, ["id"], ["playlistId"], onDelete = ForeignKey.CASCADE),
+    ],
+)
+data class StagedProgramme(
+    val playlistId: Long,
+    val source: Int,
+    val epgId: String,
+    val start: Long,
+    val stop: Long?,
+    val title: String,
+)
+
 /**
  * The steps of a refresh. The caller puts them in transactions. Android 8 has SQLite 3.18, so there
  * is no `ON CONFLICT DO UPDATE` and there are no window functions here.
@@ -129,4 +145,53 @@ interface StagingDao {
 
     @Query("DELETE FROM StagedEpisode")
     suspend fun clearAllEpisodes()
+
+    // The TV guide
+
+    /** The channels a guide is wanted for. */
+    @Query(
+        "SELECT DISTINCT epgId FROM Item WHERE playlistId = :playlistId AND type = 'LIVE' AND epgId IS NOT NULL",
+    )
+    suspend fun guideIds(playlistId: Long): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addProgrammes(programmes: List<StagedProgramme>)
+
+    /** Those that stay without a stop are the last ones on their channel. */
+    @Query(
+        "UPDATE StagedProgramme SET stop = (SELECT MIN(later.start) FROM StagedProgramme AS later " +
+            "WHERE later.playlistId = StagedProgramme.playlistId AND later.epgId = StagedProgramme.epgId " +
+            "AND later.start > StagedProgramme.start) " +
+            "WHERE playlistId = :playlistId AND source = :source AND stop IS NULL",
+    )
+    suspend fun fillMissingStops(playlistId: Long, source: Int)
+
+    /** Removes what has no stop, no length, or was over at [from]. */
+    @Query(
+        "DELETE FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source " +
+            "AND (stop IS NULL OR stop <= start OR stop <= :from)",
+    )
+    suspend fun deleteUnusedProgrammes(playlistId: Long, source: Int, from: Long)
+
+    @Query("SELECT DISTINCT epgId FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source")
+    suspend fun stagedGuideIds(playlistId: Long, source: Int): List<String>
+
+    @Query("DELETE FROM Programme WHERE playlistId = :playlistId")
+    suspend fun deleteProgrammes(playlistId: Long)
+
+    @Query(
+        "INSERT INTO Programme (playlistId, epgId, start, stop, title) " +
+            "SELECT playlistId, epgId, start, stop, title FROM StagedProgramme " +
+            "WHERE playlistId = :playlistId ORDER BY epgId, start",
+    )
+    suspend fun publishProgrammes(playlistId: Long)
+
+    @Query("DELETE FROM StagedProgramme WHERE playlistId = :playlistId")
+    suspend fun clearProgrammes(playlistId: Long)
+
+    @Query("DELETE FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source")
+    suspend fun clearProgrammes(playlistId: Long, source: Int)
+
+    @Query("DELETE FROM StagedProgramme")
+    suspend fun clearAllProgrammes()
 }

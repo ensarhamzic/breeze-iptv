@@ -1,0 +1,191 @@
+package io.github.ensarhamzic.breeze.data.guide
+
+import androidx.room.withTransaction
+import io.github.ensarhamzic.breeze.data.db.BreezeDb
+import io.github.ensarhamzic.breeze.data.db.Playlist
+import io.github.ensarhamzic.breeze.data.db.StagedProgramme
+import io.github.ensarhamzic.breeze.data.forLoading
+import io.github.ensarhamzic.breeze.data.load
+import io.github.ensarhamzic.breeze.data.loadingRequest
+import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
+import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
+import io.github.ensarhamzic.breeze.data.refresh.BATCH
+import io.github.ensarhamzic.breeze.data.refresh.Leftovers
+import io.github.ensarhamzic.breeze.data.refresh.SourceChangedException
+import io.github.ensarhamzic.breeze.data.refresh.checkSource
+import io.github.ensarhamzic.breeze.data.refresh.clearIfPossible
+import io.github.ensarhamzic.breeze.data.refresh.writeWhileLoading
+import io.github.ensarhamzic.breeze.data.xtream.LoadError
+import io.github.ensarhamzic.breeze.data.xtream.LoadException
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okio.BufferedSource
+
+private val keptBefore = 3.hours.inWholeMilliseconds
+private val keptAfter = 48.hours.inWholeMilliseconds
+
+/**
+ * Loads the TV guide of a playlist: the programs of its channels, from three hours ago until two
+ * days ahead. The old guide stays until a new one has arrived in full.
+ */
+class GuideImporter(
+    private val db: BreezeDb,
+    private val playlists: PlaylistRepository,
+    http: OkHttpClient,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    /** [secret] is that of the source the guide was for, or null if the playlist was gone. */
+    private class Outcome(val succeeded: Boolean, val secret: ByteArray?)
+
+    private val http = http.forLoading(readTimeout = 60.seconds)
+    private val catalog = db.catalogDao()
+    private val staging = db.stagingDao()
+    private val leftovers = Leftovers { staging.clearAllProgrammes() }
+
+    /** The running import of each playlist. It ends in null if it was cancelled. */
+    private val runs = ConcurrentHashMap<Long, CompletableDeferred<Outcome?>>()
+
+    /**
+     * Returns whether a new guide is in place. A failure only means that the old one stays, and so
+     * does a playlist without a guide address. Throws only on cancellation and an [Error].
+     *
+     * A call during another one for the same playlist waits for that one, and does the work itself
+     * only if the other was cancelled or was about a source that has since been replaced.
+     */
+    suspend fun refresh(playlistId: Long): Boolean {
+        while (true) {
+            val run = CompletableDeferred<Outcome?>()
+            val running = runs.putIfAbsent(playlistId, run)
+            if (running == null) {
+                var outcome: Outcome? = null
+                try {
+                    outcome = import(playlistId)
+                    return outcome.succeeded
+                } finally {
+                    runs.remove(playlistId)
+                    run.complete(outcome)
+                }
+            }
+            val outcome = running.await() ?: continue
+            if (outcome.secret == null || catalog.hasSecret(playlistId, outcome.secret)) return outcome.succeeded
+        }
+    }
+
+    private suspend fun import(playlistId: Long): Outcome {
+        var secret: ByteArray? = null
+        try {
+            leftovers.clearOnce()
+            staging.clearProgrammes(playlistId)
+            val playlist = catalog.playlist(playlistId) ?: return Outcome(false, null)
+            secret = playlist.secret
+            return Outcome(Import(playlist).run(), secret)
+        } catch (e: Throwable) {
+            withContext(NonCancellable) { clearIfPossible { staging.clearProgrammes(playlistId) } }
+            if (e !is Exception || e is CancellationException) throw e
+            return Outcome(false, secret)
+        }
+    }
+
+    /** One import for the source that [playlist] had when it was read. */
+    private inner class Import(private val playlist: Playlist) {
+        private val id = playlist.id
+        private val now = clock()
+        private val from = now - keptBefore
+        private val to = now + keptAfter
+
+        /** The guide ids of the channels that no address had programs for yet. */
+        private lateinit var missing: MutableSet<String>
+
+        suspend fun run(): Boolean {
+            val addresses = StreamUrls(playlists.source(playlist)).guides(playlist.guideUrl)
+            if (addresses.isEmpty()) return false
+            missing = staging.guideIds(id).toHashSet()
+            var complete = 0
+            addresses.forEachIndexed { source, address ->
+                if (load(source, address)) complete++
+            }
+            if (complete == 0) return false
+            db.withTransaction {
+                catalog.checkSource(id, playlist.secret)
+                staging.deleteProgrammes(id)
+                staging.publishProgrammes(id)
+                staging.clearProgrammes(id)
+                if (catalog.setGuideUpdated(id, playlist.secret, clock()) == 0) throw SourceChangedException()
+            }
+            return true
+        }
+
+        /** Returns whether the guide at [address] arrived in full. If not, nothing of it stays. */
+        private suspend fun load(source: Int, address: String): Boolean {
+            try {
+                http.load(
+                    loadingRequest(address),
+                    badLoginCodes = emptySet(),
+                    thrownByCaller = { null },
+                    formatError = { e, _ -> LoadError.NOT_A_PLAYLIST.takeIf { e is NotAGuideException } },
+                ) { body -> stage(source, body) }
+            } catch (e: LoadException) {
+                staging.clearProgrammes(id, source)
+                return false
+            }
+            missing -= staging.stagedGuideIds(id, source).toSet()
+            return true
+        }
+
+        private suspend fun stage(source: Int, body: BufferedSource) {
+            val neighbors = Neighbors()
+            writeWhileLoading(::write) { batches ->
+                var batch = ArrayList<StagedProgramme>(BATCH)
+                for (entry in parseXmltv(body)) {
+                    currentCoroutineContext().ensureActive()
+                    if (entry.channel !in missing || entry.stop != null && entry.stop <= entry.start) continue
+                    neighbors.add(entry)
+                    if (entry.start >= to || entry.stop != null && entry.stop <= from) continue
+                    batch += StagedProgramme(id, source, entry.channel, entry.start, entry.stop, entry.title)
+                    if (batch.size >= BATCH) {
+                        batches.send(batch)
+                        batch = ArrayList(BATCH)
+                    }
+                }
+                batches.send(batch)
+            }
+            db.withTransaction {
+                catalog.checkSource(id, playlist.secret)
+                staging.addProgrammes(neighbors.rows(source))
+                staging.fillMissingStops(id, source)
+                staging.deleteUnusedProgrammes(id, source, from)
+            }
+        }
+
+        private suspend fun write(batch: List<StagedProgramme>) = db.withTransaction {
+            catalog.checkSource(id, playlist.secret)
+            staging.addProgrammes(batch)
+        }
+
+        /**
+         * The starts closest to the kept time on both sides. A program without a stop can end at one
+         * of them, although the program that starts there is not kept.
+         */
+        private inner class Neighbors {
+            private val before = HashMap<String, Long>()
+            private val after = HashMap<String, Long>()
+
+            fun add(entry: GuideEntry) {
+                if (entry.start <= from) before.merge(entry.channel, entry.start, ::maxOf)
+                if (entry.start >= to) after.merge(entry.channel, entry.start, ::minOf)
+            }
+
+            /** They stop when they start, so they are removed with everything else that is not used. */
+            fun rows(source: Int): List<StagedProgramme> = (before.entries + after.entries)
+                .map { (channel, start) -> StagedProgramme(id, source, channel, start, start, "") }
+        }
+    }
+}

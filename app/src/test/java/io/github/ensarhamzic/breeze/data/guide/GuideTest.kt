@@ -1,0 +1,730 @@
+package io.github.ensarhamzic.breeze.data.guide
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import io.github.ensarhamzic.breeze.data.SettingsStore
+import io.github.ensarhamzic.breeze.data.db.BreezeDb
+import io.github.ensarhamzic.breeze.data.db.Item
+import io.github.ensarhamzic.breeze.data.db.ItemType
+import io.github.ensarhamzic.breeze.data.db.NowNext
+import io.github.ensarhamzic.breeze.data.db.Playlist
+import io.github.ensarhamzic.breeze.data.db.PlaylistKind
+import io.github.ensarhamzic.breeze.data.db.Programme
+import io.github.ensarhamzic.breeze.data.db.nowNext
+import io.github.ensarhamzic.breeze.data.db.openBreezeDb
+import io.github.ensarhamzic.breeze.data.m3u.M3uClient
+import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
+import io.github.ensarhamzic.breeze.data.playlist.SecretBox
+import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
+import io.github.ensarhamzic.breeze.data.playlist.Source
+import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
+import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
+import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
+import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockResponseBody
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
+import okhttp3.Credentials
+import okhttp3.OkHttpClient
+import okio.Buffer
+import okio.BufferedSink
+import okio.GzipSink
+import okio.buffer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+@RunWith(RobolectricTestRunner::class)
+class GuideTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val server = MockWebServer()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val box = FakeSecretBox()
+    private val requests = CopyOnWriteArrayList<RecordedRequest>()
+    private val replies = HashMap<String, () -> MockResponse>()
+
+    private lateinit var db: BreezeDb
+    private lateinit var playlists: PlaylistRepository
+    private lateinit var importer: GuideImporter
+
+    @Before fun open() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += request
+                return replies[request.url.encodedPath]?.invoke() ?: MockResponse.Builder().code(404).build()
+            }
+        }
+        server.start()
+        db = openBreezeDb(RuntimeEnvironment.getApplication(), File(folder.root, "test.db").path)
+        val settings = SettingsStore(
+            PreferenceDataStoreFactory.create(scope = scope) { File(folder.root, "settings.preferences_pb") },
+        )
+        val http = OkHttpClient()
+        playlists = PlaylistRepository(db.catalogDao(), box, settings, XtreamClient(http), M3uClient(http))
+        importer = GuideImporter(db, playlists, http, clock = { NOW })
+    }
+
+    @After fun close() {
+        runBlocking { scope.coroutineContext.job.cancelAndJoin() }
+        db.close()
+        server.close()
+    }
+
+    // Guides
+
+    private fun programme(
+        channel: String,
+        start: String,
+        stop: String?,
+        title: String = "Name",
+    ): String {
+        val end = if (stop == null) "" else " stop=\"$stop\""
+        return "<programme start=\"$start\"$end channel=\"$channel\" ><title>$title</title><desc>Text</desc></programme>\n"
+    }
+
+    /** From and to in hours after [NOW]. */
+    private fun programme(channel: String, from: Double, to: Double?, title: String = "Name") =
+        programme(channel, time(from), to?.let(::time), title)
+
+    private fun time(hours: Double) = xmltvTime.format(Instant.ofEpochMilli(at(hours))) + " +0000"
+
+    private fun at(hours: Double) = NOW + (hours * HOUR).toLong()
+
+    private fun guide(vararg programmes: String) = START + programmes.joinToString("") + "</tv>\n"
+
+    private fun reply(body: String, path: String = "/xmltv.php") {
+        replies[path] = { MockResponse.Builder().body(body).build() }
+    }
+
+    private fun reply(body: MockResponseBody, path: String = "/xmltv.php") {
+        replies[path] = { MockResponse.Builder().body(body).build() }
+    }
+
+    private fun gzip(text: String) = Buffer().also { target ->
+        GzipSink(target).buffer().use { it.writeUtf8(text) }
+    }
+
+    private fun parse(text: String) = parseXmltv(Buffer().writeUtf8(text)).toList()
+
+    private fun startOf(text: String): Long? =
+        parse(guide(programme("a", text, null))).singleOrNull()?.start
+
+    private fun millis(text: String) = Instant.parse(text).toEpochMilli()
+
+    // Playlists
+
+    private fun login(password: String = "secret") =
+        Source.Xtream(XtreamLogin(server.url("/").toString().trimEnd('/'), "demo", password))
+
+    private suspend fun add(source: Source, vararg channels: String, guideUrl: String? = null): Long {
+        val fields = when (source) {
+            is Source.Xtream -> source.login.run {
+                """{"server":"$server","username":"$username","password":"$password"}"""
+            }
+            is Source.M3u -> """{"url":"${source.url}"}"""
+        }
+        val kind = if (source is Source.Xtream) PlaylistKind.XTREAM else PlaylistKind.M3U
+        val id = db.catalogDao().insertPlaylist(
+            Playlist(0, "Demo", kind, box.seal(fields), null, null, null, null, "UNREACHABLE", guideUrl),
+        )
+        db.catalogDao().insertItems(
+            channels.mapIndexed { index, epgId ->
+                Item(id, ItemType.LIVE, "$index", "One", "one", null, "", index, epgId, null, null)
+            },
+        )
+        return id
+    }
+
+    private suspend fun addXtream(vararg channels: String) = add(login(), *channels)
+
+    private suspend fun addM3u(vararg channels: String, guideUrls: List<String>, path: String = "/list"): Long {
+        val source = Source.M3u(server.url("$path?username=demo&password=secret").toString())
+        val hidden = guideUrls.joinToString("\n") { StreamUrls(source).hide(it) }.ifEmpty { null }
+        return add(source, *channels, guideUrl = hidden)
+    }
+
+    private suspend fun row(id: Long) = db.catalogDao().playlist(id)!!
+
+    private fun titles(table: String = "Programme"): List<String> =
+        db.openHelper.readableDatabase.query("SELECT epgId || ' ' || title FROM $table ORDER BY epgId, start").use {
+            buildList { while (it.moveToNext()) add(it.getString(0)) }
+        }
+
+    private fun stops(): List<Double> =
+        db.openHelper.readableDatabase.query("SELECT stop FROM Programme ORDER BY epgId, start").use {
+            buildList { while (it.moveToNext()) add((it.getLong(0) - NOW) / HOUR) }
+        }
+
+    private suspend fun nowNext(id: Long, vararg epgIds: String, hours: Double = 0.0) =
+        db.guideDao().nowNext(id, epgIds.toList(), at(hours)).first()
+
+    private suspend fun assertOldKept(id: Long) {
+        assertEquals(listOf("a Old"), titles())
+        assertNull(row(id).guideUpdatedAt)
+        assertEquals("UNREACHABLE", row(id).lastError)
+        assertEquals(emptyList<String>(), titles("StagedProgramme"))
+    }
+
+    private fun insertOld(id: Long) = insert(Programme(id, "a", at(-1.0), at(1.0), "Old"))
+
+    private fun insert(vararg programmes: Programme) = programmes.forEach {
+        db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO Programme (playlistId, epgId, start, stop, title) VALUES (?, ?, ?, ?, ?)",
+            arrayOf<Any>(it.playlistId, it.epgId, it.start, it.stop, it.title),
+        )
+    }
+
+    // From the plan
+
+    @Test fun respects_time_offset() {
+        assertEquals(millis("2026-12-29T14:00:00Z"), startOf("20261229150000 +0100"))
+        assertEquals(millis("2026-12-29T14:00:00Z"), startOf("20261229150000 +01:00"))
+        assertEquals(millis("2026-12-29T14:00:00Z"), startOf("20261229150000+0100"))
+        assertEquals(millis("2026-12-29T18:30:00Z"), startOf("202612291500 -0330"))
+        assertEquals(millis("2026-12-29T15:00:00Z"), startOf("20261229150000 Z"))
+    }
+
+    @Test fun no_offset_means_utc() {
+        assertEquals(millis("2026-12-29T15:00:10Z"), startOf("20261229150010"))
+        assertEquals(millis("2026-12-29T15:00:00Z"), startOf("202612291500"))
+    }
+
+    @Test fun imports_only_known_channels() = runBlocking {
+        val id = addXtream("a")
+        reply(guide(programme("a", 0.0, 1.0, "Mine"), programme("b", 0.0, 1.0, "Other")))
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a Mine"), titles())
+        assertEquals(NOW, row(id).guideUpdatedAt)
+        assertEquals("UNREACHABLE", row(id).lastError)
+        assertEquals(emptyList<String>(), titles("StagedProgramme"))
+        assertEquals("/xmltv.php?username=demo&password=secret", requests.single().target)
+    }
+
+    @Test fun keeps_two_days() = runBlocking {
+        val id = addXtream("a")
+        reply(
+            guide(
+                programme("a", -5.0, -3.0, "ended at the edge"),
+                programme("a", -4.0, -2.9, "still in"),
+                programme("a", 47.9, 50.0, "last"),
+                programme("a", 48.0, 49.0, "starts at the edge"),
+            ),
+        )
+
+        importer.refresh(id)
+
+        assertEquals(listOf("a still in", "a last"), titles())
+    }
+
+    @Test fun ids_ignore_case() = runBlocking {
+        val id = addXtream("hrt1.hr")
+        reply(guide(programme(" HRT1.hr ", 0.0, 1.0)))
+
+        importer.refresh(id)
+
+        val found = nowNext(id, "HRT1.hr", "hrt1.hr")
+        assertEquals("Name", found.getValue("HRT1.hr").now?.title)
+        assertEquals("Name", found.getValue("hrt1.hr").now?.title)
+    }
+
+    @Test fun reads_gzip() = runBlocking {
+        val id = addM3u("a", guideUrls = listOf(server.url("/guide").toString()))
+        val body = gzip(guide(programme("a", 0.0, 1.0)))
+        replies["/guide"] = { MockResponse.Builder().body(body.copy()).build() }
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a Name"), titles())
+    }
+
+    @Test fun cut_guide_keeps_old() = runBlocking {
+        val id = addXtream("a")
+        insertOld(id)
+        val whole = guide(programme("a", 0.0, 1.0), programme("a", 1.0, 2.0))
+        val zipped = gzip(whole)
+        val cut = whole.substringBefore("</tv>")
+        val replies = listOf(
+            // Ends in the middle without the server having announced more.
+            MockResponse.Builder().body(cut),
+            MockResponse.Builder().body(cut.dropLast(30)),
+            MockResponse.Builder().body(cut).setHeader("Content-Length", cut.length + 10)
+                .onResponseEnd(SocketEffect.ShutdownConnection),
+            MockResponse.Builder().body(Buffer().apply { write(zipped, zipped.size / 2) }),
+        )
+        for (reply in replies) {
+            this@GuideTest.replies["/xmltv.php"] = { reply.build() }
+
+            assertFalse(importer.refresh(id))
+
+            assertOldKept(id)
+        }
+    }
+
+    @Test fun gap_has_no_now() = runBlocking {
+        val id = addXtream("a")
+        reply(guide(programme("a", -2.0, -1.0, "before"), programme("a", 1.0, 2.0, "after"), programme("a", 2.0, 3.0)))
+
+        importer.refresh(id)
+
+        val found = nowNext(id, "a").getValue("a")
+        assertNull(found.now)
+        assertEquals("after", found.next?.title)
+    }
+
+    // Reading
+
+    @Test fun unusual_times_are_skipped() {
+        for (time in listOf("", "x", "2026", "20261329150000", "20260230150000", "20261229250000", "20261229150000 +99", "20261229150000 CET")) {
+            assertNull(time, startOf(time))
+        }
+    }
+
+    @Test fun takes_the_first_title_with_text() {
+        val entries = parse(
+            guide(
+                "<programme start=\"20261229150000\" channel=\"a\"><desc>No</desc><title> </title>" +
+                    "<title lang=\"en\">\n <![CDATA[Fish & ]]>Chips<!-- no --> &amp; Peas </title><title>Second</title></programme>",
+                "<programme start=\"20261229150000\" channel=\"a\"><title/></programme>",
+                "<programme start=\"20261229150000\" channel=\" \"><title>A</title></programme>",
+                "<programme start=\"20261229150000\"><title>A</title></programme>",
+                "<programme channel=\"a\"><title>A</title></programme>",
+                "<programme start=\"20261229150000\" channel=\"a\" />",
+            ),
+        )
+
+        assertEquals(listOf("Fish & Chips & Peas"), entries.map { it.title })
+    }
+
+    @Test fun unknown_entities_do_not_fail_the_file() {
+        val entries = parse(
+            guide(
+                "<channel id=\"a\"><icon src=\"http://example.test:8080/?a=1&b=2&copy;\"/></channel>",
+                programme("a", 0.0, 1.0, "A&nbsp;B"),
+                programme("a", 1.0, 2.0, "A &foo; B & C"),
+                programme("a", 2.0, 3.0, "&#268;a&#x10D;ak &lt;3 &#xZZ; &#99999999;"),
+                programme("a", 3.0, 4.0, "<![CDATA[A &nbsp; ]] B]]>"),
+            ),
+        )
+
+        assertEquals(
+            listOf("A\u00a0B", "A &foo; B & C", "Čačak <3 &#xZZ; &#99999999;", "A &nbsp; ]] B"),
+            entries.map { it.title },
+        )
+    }
+
+    @Test fun declared_entities_are_never_expanded() {
+        val secret = File(folder.root, "file.txt").apply { writeText("content") }
+        val bomb = (1..9).joinToString("") { "<!ENTITY l$it \"${"&l${it - 1};".repeat(10)}\">" }
+        val text = guide(programme("a", 0.0, 1.0, "&l9;|&file;")).replace(
+            "<!DOCTYPE tv SYSTEM \"xmltv.dtd\">",
+            "<!DOCTYPE tv SYSTEM \"${server.url("/xmltv.dtd")}\" [<!ENTITY l0 \"lol\">$bomb" +
+                "<!ENTITY file SYSTEM \"${secret.toURI()}\">]>",
+        )
+        assertTrue("ENTITY" in text)
+
+        assertEquals(listOf("&l9;|&file;"), parse(text).map { it.title })
+        // Here the parser sees the references itself, and leaves out what it does not know.
+        val wide = Buffer().write(text.replace("UTF-8", "UTF-16").toByteArray(Charsets.UTF_16))
+        assertEquals(listOf("|"), parseXmltv(wide).map { it.title }.toList())
+        assertEquals(0, requests.size)
+    }
+
+    @Test fun reads_other_encodings() {
+        val text = guide(programme("a", 0.0, 1.0, "Čačak &amp; Šabac"))
+        val latin2 = text.replace("UTF-8", "ISO-8859-2").toByteArray(charset("ISO-8859-2"))
+        val utf16 = text.replace("UTF-8", "UTF-16").toByteArray(Charsets.UTF_16)
+        val marked = "\uFEFF$text".toByteArray()
+        val late = "\n\n$text".toByteArray()
+
+        for (bytes in listOf(latin2, utf16, marked, late)) {
+            assertEquals("Čačak & Šabac", parseXmltv(Buffer().write(bytes)).single().title)
+        }
+    }
+
+    @Test fun anything_else_is_not_a_guide() {
+        val others = listOf(
+            "",
+            "Not found",
+            "<!DOCTYPE html><html><body><p>demo secret</p></body></html>",
+            guide(programme("a", 0.0, 1.0)).replace("<tv>", "<guide>").replace("</tv>", "</guide>"),
+            guide(programme("a", 0.0, 1.0), "</programme>"),
+            guide("<programme start=\"20261229150000\" channel=\"a\"><title>A</programme>"),
+        )
+        for (text in others) assertThrows(text, NotAGuideException::class.java) { parse(text) }
+    }
+
+    // Importing
+
+    @Test fun a_missing_stop_is_the_next_start() = runBlocking {
+        val id = addXtream("a", "b", "c")
+        reply(
+            guide(
+                // Not in order, and channels mixed.
+                programme("a", 2.0, null, "second"),
+                programme("b", 1.0, 2.0),
+                programme("a", 0.0, null, "first"),
+                programme("a", 3.5, null, "last"),
+                // Neighbors outside of the two days count too.
+                programme("b", -9.0, null, "long over"),
+                programme("b", -8.0, -7.0, "over"),
+                programme("c", -9.0, null, "still on"),
+                programme("c", 47.0, null, "late"),
+                programme("c", 60.0, 61.0),
+                programme("c", 50.0, 51.0),
+            ),
+        )
+
+        importer.refresh(id)
+
+        assertEquals(listOf("a first", "a second", "b Name", "c still on", "c late"), titles())
+        assertEquals(listOf(2.0, 3.5, 2.0, 47.0, 50.0), stops())
+    }
+
+    @Test fun impossible_and_repeated_programs_are_skipped() = runBlocking {
+        val id = addXtream("a")
+        reply(
+            guide(
+                programme("a", 1.0, 1.0, "empty"),
+                programme("a", 1.0, 0.5, "backwards"),
+                programme("a", 1.0, 2.0, "first"),
+                programme("a", 1.0, 3.0, "repeated"),
+            ),
+        )
+
+        importer.refresh(id)
+
+        assertEquals(listOf("a first"), titles())
+        assertEquals(listOf(2.0), stops())
+    }
+
+    @Test fun a_new_guide_replaces_only_its_own_playlist() = runBlocking {
+        val other = addXtream("a")
+        val id = addXtream("a")
+        insertOld(other)
+        insertOld(id)
+        reply(guide(programme("a", 0.0, 1.0, "New")))
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals("Old", nowNext(other, "a").getValue("a").now?.title)
+        assertEquals("New", nowNext(id, "a").getValue("a").now?.title)
+        assertEquals(2, titles().size)
+        assertNull(row(other).guideUpdatedAt)
+    }
+
+    @Test fun errors_keep_old() = runBlocking {
+        val id = addXtream("a")
+        insertOld(id)
+        val html = "<!DOCTYPE html><html><body>demo secret</body></html>"
+        val broken = guide(programme("a", 0.0, 1.0), "</programme>")
+        for (reply in listOf(
+            MockResponse.Builder().code(500),
+            MockResponse.Builder().code(403),
+            MockResponse.Builder().body(html),
+            MockResponse.Builder().body(broken),
+            MockResponse.Builder(),
+        )) {
+            replies["/xmltv.php"] = { reply.build() }
+
+            assertFalse(importer.refresh(id))
+
+            assertOldKept(id)
+        }
+        box.lost = true
+        assertFalse(importer.refresh(id))
+        assertOldKept(id)
+    }
+
+    @Test fun storage_errors_keep_old() = runBlocking {
+        val id = addXtream("a")
+        insertOld(id)
+        reply(guide(programme("a", 0.0, 1.0)))
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail BEFORE INSERT ON Programme BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+
+        assertFalse(importer.refresh(id))
+
+        assertOldKept(id)
+    }
+
+    @Test fun leftover_staging_is_cleared() = runBlocking {
+        val other = addXtream("a")
+        val id = addXtream("a")
+        db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO StagedProgramme (playlistId, source, epgId, start, stop, title) " +
+                "SELECT id, 0, 'a', ${at(0.5)}, ${at(1.0)}, 'Leftover' FROM Playlist",
+        )
+        reply(guide(programme("a", 0.0, 0.5)))
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a Name"), titles())
+        assertEquals(emptyList<String>(), titles("StagedProgramme"))
+        assertNull(row(other).guideUpdatedAt)
+    }
+
+    // Addresses
+
+    @Test fun a_list_without_an_address_does_nothing() = runBlocking {
+        val id = addM3u("a", guideUrls = emptyList())
+        insertOld(id)
+
+        assertFalse(importer.refresh(id))
+
+        assertOldKept(id)
+        assertEquals(0, requests.size)
+        assertFalse(importer.refresh(id + 1))
+    }
+
+    @Test fun a_get_php_link_has_a_guide_on_the_same_server() = runBlocking {
+        val url = server.url("/panel/get.php?username=demo&password=a%26b%20c&type=m3u_plus&output=ts")
+            .newBuilder().username("web").password("site").build().toString()
+        val id = add(Source.M3u(url), "a")
+        reply(guide(programme("a", 0.0, 1.0)), "/panel/xmltv.php")
+
+        assertTrue(importer.refresh(id))
+
+        val request = requests.single()
+        assertEquals("demo", request.url.queryParameter("username"))
+        assertEquals("a&b c", request.url.queryParameter("password"))
+        assertEquals(2, request.url.querySize)
+        assertEquals(Credentials.basic("web", "site"), request.headers["Authorization"])
+    }
+
+    @Test fun the_address_in_the_header_goes_before_get_php() = runBlocking {
+        val named = server.url("/epg?u=demo&p=secret").toString()
+        val id = addM3u("a", guideUrls = listOf(named), path = "/get.php")
+        reply(guide(programme("a", 0.0, 1.0)), "/epg")
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("/epg?u=demo&p=secret"), requests.map { it.target })
+    }
+
+    @Test fun the_first_address_wins_a_shared_channel() = runBlocking {
+        val id = addM3u("a", "b", guideUrls = listOf("/1", "/2").map { server.url(it).toString() })
+        reply(guide(programme("a", 0.0, 1.0, "First")), "/1")
+        reply(guide(programme("a", 1.0, 2.0, "Second"), programme("b", 0.0, 1.0, "Second")), "/2")
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a First", "b Second"), titles())
+    }
+
+    @Test fun one_complete_address_is_enough() = runBlocking {
+        val urls = listOf("/cut", "/good", "/gone").map { server.url(it).toString() }
+        val id = addM3u("a", "b", guideUrls = urls + "not an address")
+        insertOld(id)
+        reply(guide(programme("a", 0.0, 1.0, "Cut"), programme("b", 0.0, 1.0, "Cut")).substringBefore("</tv>"), "/cut")
+        reply(guide(programme("a", 0.0, 1.0, "Good")), "/good")
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a Good"), titles())
+        assertEquals(NOW, row(id).guideUpdatedAt)
+        assertEquals(3, requests.size)
+    }
+
+    // At the same time
+
+    @Test fun two_calls_do_the_work_once() = runBlocking {
+        val id = addXtream("a")
+        val body = Stalling(guide(programme("a", 0.0, 1.0)))
+        reply(body)
+        val first = async(Dispatchers.Default) { importer.refresh(id) }
+        body.started.await()
+        val second = async(start = CoroutineStart.UNDISPATCHED) { importer.refresh(id) }
+        body.release.countDown()
+
+        assertTrue(first.await())
+        assertTrue(second.await())
+        assertEquals(1, requests.size)
+        assertTrue(importer.refresh(id))
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun a_cancelled_call_leaves_the_work_to_the_waiting_one() = runBlocking {
+        val id = addXtream("a")
+        val body = Stalling(guide(programme("a", 0.0, 1.0)))
+        reply(body)
+        val first = async(Dispatchers.Default) { importer.refresh(id) }
+        body.started.await()
+        val second = async(start = CoroutineStart.UNDISPATCHED) { importer.refresh(id) }
+        reply(guide(programme("a", 0.0, 1.0)))
+
+        withTimeout(5_000) { first.cancelAndJoin() }
+        body.release.countDown()
+
+        assertTrue(first.isCancelled)
+        assertTrue(second.await())
+        assertEquals(listOf("a Name"), titles())
+        assertEquals(emptyList<String>(), titles("StagedProgramme"))
+    }
+
+    @Test fun an_edited_source_drops_the_result() = runBlocking {
+        val id = addXtream("a")
+        insertOld(id)
+        val body = Stalling(guide(programme("a", 0.0, 1.0, "From the old source")))
+        reply(body)
+        val running = async(Dispatchers.Default) { importer.refresh(id) }
+        body.started.await()
+        val other = login("changed").login
+        db.catalogDao().updatePlaylist(
+            row(id).copy(
+                secret = box.seal(
+                    """{"server":"${other.server}","username":"${other.username}","password":"${other.password}"}""",
+                ),
+            ),
+        )
+        // Called after the edit, so it has to bring the guide of the new source.
+        val later = async(start = CoroutineStart.UNDISPATCHED) { importer.refresh(id) }
+        reply(guide(programme("a", 0.0, 1.0, "From the new source")))
+        body.release.countDown()
+
+        assertFalse(running.await())
+        assertTrue(later.await())
+        assertEquals(listOf("a From the new source"), titles())
+        assertEquals("changed", requests.last().url.queryParameter("password"))
+    }
+
+    @Test fun a_removed_playlist_leaves_nothing() = runBlocking {
+        val id = addXtream("a")
+        val body = Stalling(guide(programme("a", 0.0, 1.0)))
+        reply(body)
+        val running = async(Dispatchers.Default) { importer.refresh(id) }
+        body.started.await()
+        playlists.remove(id)
+        body.release.countDown()
+
+        assertFalse(running.await())
+        assertEquals(emptyList<String>(), titles())
+        assertEquals(emptyList<String>(), titles("StagedProgramme"))
+    }
+
+    // Now and next
+
+    @Test fun a_program_is_on_from_its_start_until_its_stop() = runBlocking {
+        val id = addXtream()
+        val one = Programme(id, "a", at(0.0), at(1.0), "One")
+        val two = Programme(id, "a", at(1.0), at(2.0), "Two")
+        insert(one, two)
+
+        assertEquals(NowNext(null, one), nowNext(id, "a", hours = -0.1)["a"])
+        assertEquals(NowNext(one, two), nowNext(id, "a", hours = 0.0)["a"])
+        assertEquals(NowNext(two, null), nowNext(id, "a", hours = 1.0)["a"])
+        assertEquals(NowNext(null, null), nowNext(id, "a", hours = 2.0)["a"])
+    }
+
+    @Test fun of_two_programs_at_once_the_later_one_is_on() = runBlocking {
+        val id = addXtream()
+        insert(Programme(id, "a", at(-2.0), at(3.0), "Long"), Programme(id, "a", at(-1.0), at(1.0), "Short"))
+
+        assertEquals("Short", nowNext(id, "a").getValue("a").now?.title)
+    }
+
+    @Test fun every_requested_id_is_there() = runBlocking {
+        val id = addXtream()
+        val other = addXtream()
+        insert(Programme(id, "c1999", at(0.0), at(1.0), "Last"), Programme(other, "c5", at(0.0), at(1.0), "Not mine"))
+        val ids = (0 until 2_000).map { "C$it" }
+
+        val found = db.guideDao().nowNext(id, ids, NOW).first()
+
+        assertEquals(ids.toSet(), found.keys)
+        assertEquals(NowNext(null, null), found["C5"])
+        assertEquals("Last", found.getValue("C1999").now?.title)
+        assertEquals(emptyMap<String, NowNext>(), db.guideDao().nowNext(id, emptyList(), NOW).first())
+    }
+
+    @Test fun a_new_guide_is_seen_at_once() = runBlocking {
+        val id = addXtream("a")
+        reply(guide(programme("a", 0.0, 1.0)))
+        val seen = Channel<String?>(Channel.UNLIMITED)
+        val watching = launch(Dispatchers.Default) {
+            db.guideDao().nowNext(id, listOf("a"), NOW).collect { seen.send(it.getValue("a").now?.title) }
+        }
+        assertNull(withTimeout(5_000) { seen.receive() })
+
+        importer.refresh(id)
+
+        assertEquals("Name", withTimeout(5_000) { seen.receive() })
+        watching.cancelAndJoin()
+    }
+
+    @Test fun errors_hold_no_content() {
+        val error = assertThrows(NotAGuideException::class.java) { parse("<html>demo secret</html>") }
+        assertFalse("secret" in error.stackTraceToString())
+    }
+
+    /** Sends the first half, then holds the rest back until [release]. */
+    private class Stalling(private val text: String) : MockResponseBody {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+
+        override val contentLength = text.length.toLong()
+
+        override fun writeTo(sink: BufferedSink) {
+            sink.writeUtf8(text.take(text.length / 2)).flush()
+            started.countDown()
+            release.await(10, TimeUnit.SECONDS)
+            sink.writeUtf8(text.drop(text.length / 2)).flush()
+        }
+    }
+
+    /** Like the real one, it never seals the same text to the same bytes. */
+    private class FakeSecretBox : SecretBox {
+        private val sealed = AtomicInteger()
+        @Volatile var lost = false
+
+        override fun seal(text: String): ByteArray =
+            byteArrayOf(sealed.incrementAndGet().toByte()) + text.reversed().toByteArray()
+
+        override fun open(data: ByteArray): String {
+            if (lost) throw SecretLostException()
+            return String(data, 1, data.size - 1).reversed()
+        }
+    }
+
+    private companion object {
+        const val NOW = 1_798_554_600_000
+        const val HOUR = 3_600_000.0
+        const val START = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE tv SYSTEM \"xmltv.dtd\"><tv>\n"
+        val xmltvTime: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC)
+    }
+}

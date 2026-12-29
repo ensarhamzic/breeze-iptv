@@ -11,6 +11,7 @@ import io.github.ensarhamzic.breeze.data.db.Playlist
 import io.github.ensarhamzic.breeze.data.db.StagedCategory
 import io.github.ensarhamzic.breeze.data.db.StagedEpisode
 import io.github.ensarhamzic.breeze.data.db.StagedItem
+import io.github.ensarhamzic.breeze.data.db.guideId
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.m3u.M3uEntry
 import io.github.ensarhamzic.breeze.data.m3u.SeriesPart
@@ -28,12 +29,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.encodeUtf8
 
@@ -46,7 +42,6 @@ class RefreshResult(val state: RefreshState, val turnedDown: TurnedDown? = null)
 /** The names given to what a server leaves without one. */
 class CatalogLabels(val other: String, val untitled: String)
 
-private const val BATCH = 1_000
 private val countInterval = 200.milliseconds
 
 /** The key of the category for items without a known one. No server category has it. */
@@ -67,8 +62,13 @@ class CatalogImporter(
     private val catalog = db.catalogDao()
     private val staging = db.stagingDao()
 
-    private val firstUse = Mutex()
-    private var leftoversCleared = false
+    private val leftovers = Leftovers {
+        db.withTransaction {
+            staging.clearAllItems()
+            staging.clearAllCategories()
+            staging.clearAllEpisodes()
+        }
+    }
 
     /**
      * Throws only on cancellation and an [Error]. [accepted] is what the person has seen turned down
@@ -104,13 +104,13 @@ class CatalogImporter(
     ): RefreshResult {
         var loading: Import? = null
         try {
-            clearLeftovers()
+            leftovers.clearOnce()
             clear(playlistId)
             val playlist = catalog.playlist(playlistId) ?: return RefreshResult(RefreshState.Idle)
             loading = Import(playlist, accepted, onClosing, onReplaced, Counter(onCount))
             return loading.run()
         } catch (e: Throwable) {
-            withContext(NonCancellable) { clearIfPossible(playlistId) }
+            withContext(NonCancellable) { clearIfPossible { clear(playlistId) } }
             if (e !is Exception || e is SourceChangedException || e is CancellationException) throw e
             onClosing()
             val error = loadError(e)
@@ -128,29 +128,10 @@ class CatalogImporter(
         else -> LoadError.NOT_A_PLAYLIST
     }
 
-    /** Removes what an app that was killed during a refresh left behind. */
-    private suspend fun clearLeftovers() = firstUse.withLock {
-        if (leftoversCleared) return@withLock
-        db.withTransaction {
-            staging.clearAllItems()
-            staging.clearAllCategories()
-            staging.clearAllEpisodes()
-        }
-        leftoversCleared = true
-    }
-
     private suspend fun clear(playlistId: Long) = db.withTransaction {
         staging.clearItems(playlistId)
         staging.clearCategories(playlistId)
         staging.clearEpisodes(playlistId)
-    }
-
-    private suspend fun clearIfPossible(playlistId: Long) {
-        try {
-            clear(playlistId)
-        } catch (e: SQLException) {
-            // The next refresh starts by clearing again.
-        }
     }
 
     /** One attempt at loading the source that [playlist] had when it was read. */
@@ -196,7 +177,7 @@ class CatalogImporter(
                 if (smaller == null) onReplaced(type) else turnedDown += smaller
             }
             val smaller = if (turnedDown.isEmpty()) null else turnedDown.reduce(Smaller::plus)
-            clearIfPossible(id)
+            clearIfPossible { clear(id) }
             onClosing()
             record(smaller, guideUrl = null)
             return result(source, smaller)
@@ -253,18 +234,12 @@ class CatalogImporter(
             return result(source, smaller)
         }
 
-        /**
-         * Runs [load] and writes its batches at the same time, which takes a third less time than
-         * taking turns. Returns once everything is written; if either side fails, both stop.
-         */
+        /** Writes the batches that [load] fills while it goes on loading. */
         private suspend fun stage(load: suspend () -> Unit) {
-            coroutineScope {
-                val batches = Channel<Batch>(capacity = 1)
+            writeWhileLoading(::write) { batches ->
                 fullBatches = batches
-                launch { for (full in batches) write(full) }
                 load()
                 sendBatch()
-                batches.close()
             }
             counter.publish()
         }
@@ -335,7 +310,7 @@ class CatalogImporter(
                 logo = logo,
                 categoryKey = categoryKey,
                 position = counter.count,
-                epgId = epgId?.trim()?.lowercase(Locale.ROOT)?.ifEmpty { null },
+                epgId = epgId?.let(::guideId),
                 ext = ext,
                 url = url,
             )
@@ -371,7 +346,7 @@ class CatalogImporter(
         }
 
         private suspend fun write(batch: Batch) = db.withTransaction {
-            checkSource()
+            catalog.checkSource(id, secret)
             staging.addCategories(batch.categories.values.toList())
             staging.addItems(batch.items)
             if (batch.episodes.isNotEmpty()) writeEpisodes(batch)
@@ -406,7 +381,7 @@ class CatalogImporter(
          */
         private suspend fun replace(source: Source, types: List<ItemType>): Smaller? =
             db.withTransaction {
-                checkSource()
+                catalog.checkSource(id, secret)
                 val before = types.associateWith { staging.currentCount(id, it) }
                 val after = types.associateWith { staging.stagedCount(id, it) }
                 // Accepting the list of an earlier source says nothing about this one.
@@ -453,10 +428,6 @@ class CatalogImporter(
                     TurnedDown(source, smaller.after),
                 )
             }
-
-        private suspend fun checkSource() {
-            if (!catalog.hasSecret(id, secret)) throw SourceChangedException()
-        }
     }
 }
 
@@ -479,9 +450,6 @@ private class Batch {
     /** By title and group. */
     val series = HashMap<Pair<String, String>, Item>()
 }
-
-/** The playlist has a new source or is gone, so nothing more may be written about the old one. */
-private class SourceChangedException : Exception()
 
 /** What an insert returns for a row whose key was already there. */
 private const val ALREADY_THERE = -1L

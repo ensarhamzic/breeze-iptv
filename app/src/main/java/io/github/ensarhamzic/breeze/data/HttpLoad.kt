@@ -13,10 +13,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Credentials
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.Buffer
 import okio.BufferedSource
+import okio.ByteString.Companion.decodeHex
 import okio.ForwardingSource
 import okio.buffer
 
@@ -27,6 +30,21 @@ internal fun OkHttpClient.forLoading(readTimeout: Duration): OkHttpClient = newB
     .followRedirects(true)
     .followSslRedirects(true)
     .build()
+
+/**
+ * Asks for [address] with the login it carries in front of the host, if any. Throws [LoadException]
+ * if it is not an address.
+ */
+internal fun loadingRequest(address: String): Request {
+    val url = address.toHttpUrlOrNull() ?: throw LoadException(LoadError.UNREACHABLE)
+    val request = Request.Builder().url(url)
+    // OkHttp leaves the login in an address unused. It drops the header by itself when a redirect
+    // leads to another server.
+    if (url.username.isNotEmpty() || url.password.isNotEmpty()) {
+        request.header("Authorization", Credentials.basic(url.username, url.password, Charsets.UTF_8))
+    }
+    return request.build()
+}
 
 /**
  * Downloads [request] and hands the body to [parse] while it arrives. Throws [LoadException] when
@@ -106,4 +124,15 @@ private suspend fun <T> read(
             ?: if (e is IOException) LoadError.INTERRUPTED else throw e
         throw LoadException(error)
     }
+}
+
+private val byteOrderMark = "efbbbf".decodeHex()
+
+internal fun skipToContent(source: BufferedSource) {
+    if (source.rangeEquals(0, byteOrderMark)) source.skip(byteOrderMark.size.toLong())
+    skipWhitespace(source)
+}
+
+internal fun skipWhitespace(source: BufferedSource) {
+    while (source.request(1) && source.buffer[0].toInt().toChar().isWhitespace()) source.skip(1)
 }

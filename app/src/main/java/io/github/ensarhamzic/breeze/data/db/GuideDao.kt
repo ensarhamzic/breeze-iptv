@@ -1,0 +1,49 @@
+package io.github.ensarhamzic.breeze.data.db
+
+import androidx.room.Dao
+import androidx.room.Query
+import java.util.Locale
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+
+/** SQLite takes 999 values on older phones, and the query needs each id twice. */
+private const val MAX_IDS = 450
+
+/** What is on a channel, and what comes after it. */
+data class NowNext(val now: Programme?, val next: Programme?)
+
+/** How the guide id of a channel is stored and compared, or null if there is nothing in [text]. */
+fun guideId(text: String): String? = text.trim().lowercase(Locale.ROOT).ifEmpty { null }
+
+@Dao
+interface GuideDao {
+    /** Per channel every program that is on at [at], and the first one that starts later. */
+    @Query(
+        "SELECT playlistId, epgId, start, stop, title FROM Programme " +
+            "WHERE playlistId = :playlistId AND epgId IN (:epgIds) AND start <= :at AND stop > :at " +
+            // With MIN, SQLite takes the other columns from the row that has it.
+            "UNION ALL SELECT playlistId, epgId, MIN(start) AS start, stop, title FROM Programme " +
+            "WHERE playlistId = :playlistId AND epgId IN (:epgIds) AND start > :at GROUP BY epgId",
+    )
+    fun around(playlistId: Long, epgIds: List<String>, at: Long): Flow<List<Programme>>
+}
+
+/**
+ * What is on at [at] and what starts next, for each of [epgIds] as it was passed, also when nothing
+ * is known. Ignores case. Emits again when the guide changes.
+ */
+fun GuideDao.nowNext(playlistId: Long, epgIds: List<String>, at: Long): Flow<Map<String, NowNext>> {
+    if (epgIds.isEmpty()) return flowOf(emptyMap())
+    val stored = epgIds.associateWith { guideId(it).orEmpty() }
+    val parts = stored.values.distinct().chunked(MAX_IDS).map { around(playlistId, it, at) }
+    return combine(parts) { found ->
+        val programmes = found.flatMap { it }.groupBy { it.epgId }
+        stored.mapValues { (_, id) ->
+            val (started, later) = programmes[id].orEmpty().partition { it.start <= at }
+            // If the guide has two at once, the one that began last is the more precise one.
+            NowNext(started.maxByOrNull { it.start }, later.firstOrNull())
+        }
+    }.distinctUntilChanged()
+}

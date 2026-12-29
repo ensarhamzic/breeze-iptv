@@ -2,6 +2,7 @@ package io.github.ensarhamzic.breeze.data.db
 
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,6 +39,26 @@ class MigrationTest {
             assertNull(playlist.guideUrl)
             assertEquals(listOf("One"), db.catalogDao().search(5, ItemType.LIVE, "one").map { it.name })
             db.stagingDao().clearAllItems()
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun from_2_keeps_the_list_and_adds_the_guide() = runBlocking {
+        val file = File(folder.root, "test.db")
+        create(file, version = 2).use {
+            it.execSQL("INSERT INTO Playlist VALUES (5, 'Demo', 'M3U', x'0102', 1, 2, 3, 4, NULL, 'http://example.test')")
+            it.execSQL("INSERT INTO Item VALUES (5, 'LIVE', 'k', 'One', 'one', NULL, '', 0, 'one.hr', 'ts', NULL)")
+        }
+
+        val db = openBreezeDb(RuntimeEnvironment.getApplication(), file.path)
+        try {
+            val playlist = db.catalogDao().playlist(5)!!
+            assertEquals("http://example.test", playlist.guideUrl)
+            assertEquals(4L, playlist.guideUpdatedAt)
+            assertEquals(listOf("One"), db.catalogDao().search(5, ItemType.LIVE, "one").map { it.name })
+            val guide = db.guideDao().nowNext(5, listOf("one.hr"), 0).first()
+            assertEquals(mapOf("one.hr" to NowNext(null, null)), guide)
         } finally {
             db.close()
         }

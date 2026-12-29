@@ -246,10 +246,14 @@ class PlaylistRepositoryTest {
         db.catalogDao().insertItems(listOf(Item(id, ItemType.LIVE, "1", "One", "one", null, "c", 0, null, null, null)))
         db.catalogDao().insertCategories(listOf(Category(id, ItemType.LIVE, "c", "News", 0)))
         db.catalogDao().insertEpisodes(listOf(Episode(id, "s", "e", 1, 1, "Pilot", null, null)))
+        val columns = "playlistId, epgId, start, stop, title"
+        db.openHelper.writableDatabase.execSQL("INSERT INTO Programme ($columns) VALUES ($id, 'one.hr', 0, 1, 'News')")
 
         repository.remove(id)
 
-        for (table in listOf("Playlist", "Item", "Category", "Episode")) assertEquals(table, 0, count(table))
+        for (table in listOf("Playlist", "Item", "Category", "Episode", "Programme")) {
+            assertEquals(table, 0, count(table))
+        }
     }
 
     @Test fun renaming_keeps_the_refresh_state_and_asks_no_server() = runBlocking {

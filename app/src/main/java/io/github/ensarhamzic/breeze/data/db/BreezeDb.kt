@@ -8,15 +8,18 @@ import androidx.room.RoomDatabase
 
 @Database(
     entities = [
-        Playlist::class, Item::class, Category::class, Episode::class,
-        StagedItem::class, StagedCategory::class, StagedEpisode::class,
+        Playlist::class, Item::class, Category::class, Episode::class, Programme::class,
+        StagedItem::class, StagedCategory::class, StagedEpisode::class, StagedProgramme::class,
     ],
-    version = 2,
+    version = 3,
     // 2: the staging tables and Playlist.guideUrl.
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    // 3: the TV guide.
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class BreezeDb : RoomDatabase() {
     abstract fun catalogDao(): CatalogDao
+
+    abstract fun guideDao(): GuideDao
 
     abstract fun stagingDao(): StagingDao
 }

@@ -1,7 +1,6 @@
 package io.github.ensarhamzic.breeze
 
 import android.os.Bundle
-import android.os.Debug
 import android.util.Log
 import androidx.room.RoomRawQuery
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -23,8 +22,6 @@ import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import java.io.File
 import java.security.KeyStore
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
-import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -64,7 +61,6 @@ private const val NAME = "import-benchmark.db"
 private const val KEY_ALIAS = "breeze.benchmark"
 private const val HEADER =
     "#EXTM3U url-tvg=\"http://example.test:8080/xmltv.php?username=demo&password=secret\"\n"
-private const val MEGABYTE = 1024.0 * 1024.0
 private val TIME_LIMIT = 30.seconds
 private const val MEMORY_LIMIT_MB = 100.0
 
@@ -192,41 +188,6 @@ class ImportBenchmark {
                 "extraMemory=${format(memoryMb)} MB longestRead=${format(longest.ms)} ms reads=$reads",
         )
         return Result(time, memoryMb)
-    }
-
-    /**
-     * Samples the used Java heap plus the allocated native heap, where SQLite keeps its pages, every
-     * 20 ms, and compares the highest sum with the one before. Garbage that has not been collected
-     * yet and the local server count too, so the real need is lower.
-     */
-    private class MemoryPeak {
-        private val before: Long
-        private val peak = AtomicLong()
-        @Volatile private var running = true
-        private val sampling: Thread
-
-        init {
-            repeat(2) {
-                Runtime.getRuntime().gc()
-                Thread.sleep(200)
-            }
-            before = used()
-            sampling = thread {
-                while (running) {
-                    peak.set(maxOf(peak.get(), used()))
-                    Thread.sleep(20)
-                }
-            }
-        }
-
-        fun stop(): Double {
-            running = false
-            sampling.join()
-            return (peak.get() - before) / MEGABYTE
-        }
-
-        private fun used() = Runtime.getRuntime().run { totalMemory() - freeMemory() } +
-            Debug.getNativeHeapAllocatedSize()
     }
 
     private suspend fun firstChannels(db: BreezeDb, id: Long): List<Item> = db.catalogDao().items(

@@ -1,6 +1,7 @@
 package io.github.ensarhamzic.breeze.data.playlist
 
 import io.github.ensarhamzic.breeze.data.db.ItemType
+import io.github.ensarhamzic.breeze.data.db.Playlist
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import io.github.ensarhamzic.breeze.data.xtream.normalizeServer
 import java.net.URLEncoder
@@ -241,6 +242,39 @@ class StreamUrls(private val source: Source, val liveExt: String = "ts") {
     }
 
     fun xtreamEpisode(key: String, ext: String): String = xtream(ItemType.SERIES, key, ext)
+
+    /**
+     * The addresses of the TV guide: those in [stored], which is [Playlist.guideUrl], or else the one
+     * that belongs to the server of the list. Empty if there is none.
+     */
+    fun guides(stored: String?): List<String> {
+        val named = stored.orEmpty().lines().map { reveal(it).trim() }.filter { it.isNotEmpty() }.distinct()
+        return named.ifEmpty { listOfNotNull(serverGuide()) }
+    }
+
+    private fun serverGuide(): String? {
+        val folder: HttpUrl
+        val username: String
+        val password: String
+        when (source) {
+            is Source.Xtream -> {
+                folder = normalizeServer(source.login.server).toHttpUrl()
+                username = source.login.username
+                password = source.login.password
+            }
+            is Source.M3u -> {
+                val list = source.url.toHttpUrlOrNull() ?: return null
+                if (list.pathSegments.last() != "get.php") return null
+                folder = list.newBuilder().removePathSegment(list.pathSize - 1).query(null).fragment(null).build()
+                username = list.queryParameter("username") ?: return null
+                password = list.queryParameter("password") ?: return null
+            }
+        }
+        return folder.newBuilder().addPathSegment("xmltv.php")
+            .addQueryParameter("username", username)
+            .addQueryParameter("password", password)
+            .build().toString()
+    }
 
     /** [text] is the path, query and fragment of a link. */
     private fun hideAfterHost(text: String): String {
