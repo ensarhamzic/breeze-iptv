@@ -44,10 +44,14 @@ dependencies {
     implementation(libs.room.runtime)
     ksp(libs.room.compiler)
     implementation(libs.okio)
+    implementation(libs.okhttp)
+    implementation(libs.moshi)
+    implementation(libs.coroutines.core)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
 
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)

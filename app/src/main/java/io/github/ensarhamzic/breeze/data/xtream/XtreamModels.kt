@@ -1,0 +1,46 @@
+package io.github.ensarhamzic.breeze.data.xtream
+
+import java.io.IOException
+
+data class XtreamLogin(val server: String, val username: String, val password: String) {
+    /** The server is as private as the name and password. */
+    override fun toString() = "XtreamLogin(hidden)"
+}
+
+/** [expiresAt] is in epoch milliseconds, null if the account does not expire. */
+data class Account(val expiresAt: Long?, val maxConnections: Int?, val liveExt: String)
+
+/** A channel, movie or series. [name] is empty if the server sent none. */
+data class XtreamItem(
+    val key: String,
+    val name: String,
+    val logo: String?,
+    val categoryKey: String?,
+    val epgId: String?,
+    val ext: String?,
+)
+
+data class XtreamCategory(val key: String, val name: String)
+
+data class MovieInfo(
+    val plot: String?,
+    val genre: String?,
+    val year: String?,
+    val durationSec: Int?,
+    val backdrop: String?,
+)
+
+data class SeriesInfo(val plot: String?, val genre: String?, val episodes: List<XtreamEpisode>)
+
+data class XtreamEpisode(
+    val key: String,
+    val season: Int,
+    val number: Int,
+    val name: String,
+    val ext: String?,
+)
+
+enum class LoadError { BAD_LOGIN, EXPIRED, UNREACHABLE, NOT_A_PLAYLIST, INTERRUPTED }
+
+/** Has no cause and no detail, because those could quote the address and with it the login. */
+class LoadException(val error: LoadError) : IOException(error.name)
