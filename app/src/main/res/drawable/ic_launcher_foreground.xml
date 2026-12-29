@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark from ic_logo, scaled so its 40 unit box covers the 72dp visible part of the icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.8"
+        android:scaleY="1.8"
+        android:translateX="18"
+        android:translateY="18">
+        <path
+            android:pathData="M11,12h10q9,8 0,16H11M11,20h12"
+            android:strokeColor="#1D0D05"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="3.4" />
+    </group>
+</vector>

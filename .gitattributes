@@ -1,0 +1,5 @@
+# core.autocrlf would otherwise check the shell script out with CRLF, which breaks it.
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.ttf binary
