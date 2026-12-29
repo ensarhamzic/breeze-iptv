@@ -306,7 +306,7 @@ fun GuideDao.nowNext(playlistId: Long, epgIds: List<String>, at: Long): Flow<Map
 suspend fun GuideImporter.refresh(playlistId: Long)
 ```
 
-- [ ] **1.** Write the failing tests:
+- [x] **1.** Write the failing tests:
 ```kotlin
 @Test fun respects_time_offset()          // "20261229150000 +0100" → 2026-12-29T14:00:00Z
 @Test fun no_offset_means_utc()
@@ -317,9 +317,9 @@ suspend fun GuideImporter.refresh(playlistId: Long)
 @Test fun cut_guide_keeps_old()
 @Test fun gap_has_no_now()                // between programs: now = null, next is filled
 ```
-- [ ] **2.** `XmlPullParser` reads from the stream, with staging tables as in Task 6. Address: `xmltv.php` for Xtream, the header for M3U. The header can hold several addresses separated by commas; each is read. An M3U link like `get.php?username=…&password=…` without one uses `xmltv.php` on the same server.
-- [ ] **3.** Run: `--tests '*GuideTest'`. Expected: PASS.
-- [ ] **4.** Commit: `Import TV guide`
+- [x] **2.** `XmlPullParser` reads from the stream, with staging tables as in Task 6. Address: `xmltv.php` for Xtream, the header for M3U. The header can hold several addresses separated by commas; each is read. An M3U link like `get.php?username=…&password=…` without one uses `xmltv.php` on the same server.
+- [x] **3.** Run: `--tests '*GuideTest'`. Expected: PASS.
+- [x] **4.** Commit: `Import TV guide`
 
 ### Task 8: settings and background work
 
