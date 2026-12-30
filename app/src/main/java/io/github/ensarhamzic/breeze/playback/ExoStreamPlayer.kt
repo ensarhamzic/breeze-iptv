@@ -125,7 +125,10 @@ class ExoStreamPlayer(
 
     private var opened: Opened? = null
 
-    /** The address of the last stream whose server can't begin anywhere but at the start. Holds the login. */
+    /**
+     * The address of the last stream that can only be read from its start, because of its server or because
+     * its end is missing. Holds the login.
+     */
     private var onlyFromStart: String? = null
 
     /** Stays when the stream closes, so that a track can be chosen before it is back. */
@@ -198,7 +201,10 @@ class ExoStreamPlayer(
 
     private fun source(media: MediaItem, stream: Opened, item: Playable): MediaSource {
         val data = OkHttpDataSource.Factory(stream.calls).setUserAgent(userAgent)
-        val policy = Resuming { stream.wasReady && !(item.isLive && stream.container == Container.PROGRESSIVE) }
+        val policy = Resuming {
+            // What is behind the end does not come by asking again.
+            stream.wasReady && !stream.calls.askedPastEnd && !(item.isLive && stream.container == Container.PROGRESSIVE)
+        }
         return when (stream.container) {
             Container.HLS -> HlsMediaSource.Factory(data).setLoadErrorHandlingPolicy(policy).createMediaSource(media)
             Container.PROGRESSIVE -> {
@@ -350,7 +356,8 @@ class ExoStreamPlayer(
 
         override fun onPlayerError(error: PlaybackException) {
             val stream = opened ?: return
-            val problem = problemOf(error, stream.container, stream.calls.sawPlaylist)
+            val pastEnd = if (stream.calls.askedPastEnd) PastEnd(exo.isCurrentMediaItemSeekable) else null
+            val problem = problemOf(error, stream.container, stream.calls.sawPlaylist, pastEnd)
             if (problem.onlyFromStart) onlyFromStart = stream.address
             send(StreamEvent.Failed(problem))
         }

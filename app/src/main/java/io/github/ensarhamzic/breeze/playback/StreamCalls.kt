@@ -16,6 +16,7 @@ import okhttp3.ResponseBody.Companion.asResponseBody
 
 private const val SNIFFED = 64L
 private const val PLAYLIST_START = "#EXTM3U"
+private val firstByte = Regex("""bytes=(\d+)-""")
 
 /**
  * The settings for streams. A server that stops sending is noticed by [PlayerController] first; the
@@ -67,6 +68,13 @@ internal class StreamCalls(
     /** The server sends everything, whatever part it is asked for. */
     @Volatile var ignoresRange = false
         private set
+
+    /** A part behind the end was asked for, so something is missing there. */
+    @Volatile var askedPastEnd = false
+        private set
+
+    /** How long the whole is, once an answer has said so. */
+    @Volatile private var length: Long? = null
 
     val active: Int get() = synchronized(calls) { calls.size }
 
@@ -124,6 +132,11 @@ internal class StreamCalls(
                 response.close()
                 throw RangeIgnoredException()
             }
+        }
+        if (inParts) {
+            val place = from?.let { firstByte.find(it) }?.groupValues?.get(1)?.toLongOrNull() ?: 0
+            if (response.code == 416 || length?.let { place >= it } == true) askedPastEnd = true
+            if (response.code == 206) length = response.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: length
         }
         if (response.isSuccessful && !sniffed) {
             sniffed = true

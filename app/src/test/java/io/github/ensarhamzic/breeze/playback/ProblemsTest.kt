@@ -11,6 +11,7 @@ import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException
 import androidx.media3.exoplayer.source.BehindLiveWindowException
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
+import io.github.ensarhamzic.breeze.playback.FailReason.LOST
 import io.github.ensarhamzic.breeze.playback.FailReason.REFUSED
 import io.github.ensarhamzic.breeze.playback.FailReason.UNREACHABLE
 import io.github.ensarhamzic.breeze.playback.FailReason.UNSUPPORTED
@@ -94,6 +95,23 @@ class ProblemsTest {
             Problem(UNSUPPORTED, onlyFromStart = true),
             problem(loading(RangeIgnoredException()), PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED),
         )
+    }
+
+    /** The table of places in an mkv is usually its last part. */
+    @Test fun a_movie_whose_last_part_is_missing_is_tried_without_it() {
+        val code = PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+        fun after(cause: Throwable, code: Int, canSeek: Boolean) =
+            problemOf(PlaybackException("Source error", cause, code), Container.PROGRESSIVE, false, PastEnd(canSeek))
+        assertEquals(Problem(UNREACHABLE, onlyFromStart = true), after(http(416), code, canSeek = false))
+        // An exact cut looks like an empty rest instead.
+        val empty = ParserException.createForMalformedContainer("x", null)
+        assertEquals(
+            Problem(UNREACHABLE, onlyFromStart = true),
+            after(empty, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, canSeek = false),
+        )
+        assertEquals("It has its table, only the movie is cut", Problem(LOST), after(http(416), code, canSeek = true))
+        val decoder = after(IllegalStateException(), PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, canSeek = false)
+        assertEquals("That has nothing to do with it", Problem(UNSUPPORTED, forGood = true), decoder)
     }
 
     @Test fun nothing_of_the_address_is_logged() {

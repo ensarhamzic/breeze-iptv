@@ -79,6 +79,24 @@ class StreamCallsTest {
         }
     }
 
+    private fun part(code: Int, range: String) = MockResponse.Builder().code(code).addHeader("Content-Range", range).body("x").build()
+
+    @Test fun it_is_noticed_when_a_part_behind_the_end_is_asked_for() {
+        fun asked(vararg answers: MockResponse, from: Long, hidesLength: Boolean = false): Boolean {
+            val calls = StreamCalls(http, address("/m.mkv"), inParts = true, hidesLength)
+            answers.forEach(server::enqueue)
+            calls.get(null).close()
+            assertFalse(calls.askedPastEnd)
+            calls.get(from).close()
+            return calls.askedPastEnd
+        }
+        val whole = part(206, "bytes 0-99/100")
+        assertFalse(asked(whole, part(206, "bytes 99-99/100"), from = 99))
+        assertTrue(asked(whole, part(416, "bytes */100"), from = 100))
+        assertTrue("The length is not known", asked(part(206, "bytes 0-99/*"), part(416, "bytes */*"), from = 5))
+        assertTrue("The answer makes no sense", asked(whole, part(206, "bytes 500-99/100"), from = 500))
+    }
+
     @Test fun the_length_can_be_kept_back() {
         server.enqueue(body("abc"))
         StreamCalls(http, address("/m.mkv"), inParts = true, hidesLength = true).get(null).use {
