@@ -3,6 +3,7 @@ package io.github.ensarhamzic.breeze.ui.live
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -13,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -37,6 +39,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -74,6 +77,8 @@ import io.github.ensarhamzic.breeze.ui.TestApp
 import io.github.ensarhamzic.breeze.ui.account
 import io.github.ensarhamzic.breeze.ui.channel
 import io.github.ensarhamzic.breeze.ui.response
+import io.github.ensarhamzic.breeze.ui.shell.ChannelRow
+import io.github.ensarhamzic.breeze.ui.shell.ChannelRowPlaceholder
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.shell.firstLetter
 import io.github.ensarhamzic.breeze.ui.theme.BreezeTheme
@@ -281,6 +286,25 @@ class LiveScreenTest {
         val heights = rule.onAllNodes(hasClickAction() and hasAnyAncestor(hasScrollToIndexAction())).fetchSemanticsNodes().map { it.size.height }
         assertEquals("$heights", heights[0], heights[1])
         assertEquals("$heights", heights[2], heights[3])
+    }
+
+    @Test @Config(fontScale = 2f) fun a_row_that_is_still_being_read_is_as_high_as_a_real_one() = placeholderIsAsHigh()
+
+    @Test @Config(fontScale = 1.25f) fun also_with_slightly_larger_text() = placeholderIsAsHigh()
+
+    @Test fun also_with_normal_text() = placeholderIsAsHigh()
+
+    private fun placeholderIsAsHigh() {
+        rule.setContent {
+            BreezeTheme(dark = true) {
+                Column {
+                    Box(Modifier.testTag("row")) { ChannelRow("Nova", null, pictures, mayHaveGuide = true) }
+                    Box(Modifier.testTag("placeholder")) { ChannelRowPlaceholder() }
+                }
+            }
+        }
+        val row = rule.onNodeWithTag("row").getUnclippedBoundsInRoot().height
+        assertEquals(row.value, rule.onNodeWithTag("placeholder").getUnclippedBoundsInRoot().height.value, 1f)
     }
 
     @Test fun rows_are_equally_high_with_and_without_a_logo_and_a_program() {
@@ -742,6 +766,18 @@ class LiveScreenTest {
         above = 260.dp
         rule.waitForIdle()
         assertTrue(row("Channel 150").getUnclippedBoundsInRoot().bottom <= bottomOfList())
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test @Config(qualifiers = "w320dp-h1200dp-xhdpi", fontScale = 2f) fun a_channel_with_a_higher_row_than_the_others_is_in_full_view() {
+        val long = "Sky Cinema Premiere 4K"
+        val id = startWith(*many(1..200).map { if (it.key == "150") it.copy(name = long) else it.copy(name = "TV ${it.key}") }.toTypedArray())
+        playing = channel("150", name = long).copy(playlistId = id)
+        awaitText(long)
+        rule.mainClock.advanceTimeBy(5_000)
+        rule.waitForIdle()
+        val row = row(long).getUnclippedBoundsInRoot()
+        assertTrue("$row in ${bottomOfList()}", row.bottom <= bottomOfList())
     }
 
     @Test fun a_list_that_was_scrolled_away_from_the_channel_stays_there() {

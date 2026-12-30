@@ -82,7 +82,7 @@ fun ChannelRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val typography = MaterialTheme.typography
-    val lines = if (LocalDensity.current.fontScale >= LARGE_TEXT) 2 else 1
+    val lines = linesOfName()
     val room = lineHeight(typography.bodySmall) * lines
     val below = programme?.title ?: about
     // What a program would add. The name is in the middle of it.
@@ -136,11 +136,19 @@ fun ChannelRow(
     }
 }
 
-/** What a row that is still being read looks like. */
+/** What a row that is still being read looks like: as high as one with a short name and room for a program. */
 @Composable
-fun ChannelRowPlaceholder() = Box(Modifier.padding(horizontal = 8.dp, vertical = 9.dp)) {
-    Box(Modifier.size(logoSize).background(MaterialTheme.colorScheme.surface, logoShape))
+fun ChannelRowPlaceholder() {
+    val typography = MaterialTheme.typography
+    val text = lineHeight(typography.bodyMedium) + lineHeight(typography.bodySmall) * linesOfName() + progressHeight
+    Box(Modifier.padding(horizontal = 8.dp, vertical = 9.dp).heightIn(min = text), Alignment.CenterStart) {
+        Box(Modifier.size(logoSize).background(MaterialTheme.colorScheme.surface, logoShape))
+    }
 }
+
+/** How many lines a name has in a list at most. */
+@Composable
+private fun linesOfName() = if (LocalDensity.current.fontScale >= LARGE_TEXT) 2 else 1
 
 /** From 0 to 1, how much of [programme] is over at [at]. */
 internal fun progressOf(programme: Programme, at: Long): Float {

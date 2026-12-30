@@ -205,8 +205,12 @@ private suspend fun LazyListState.showRow(index: Int, above: Int) {
         shows(index, above) == true -> Unit
         index <= firstVisibleItemIndex -> scrollToItem(index, -above)
         else -> {
+            fun toBottom(height: Int) = -(end - height).coerceAtLeast(0)
             val height = (row ?: rows.lastOrNull())?.size ?: 0
-            scrollToItem(index, -(end - height).coerceAtLeast(0))
+            scrollToItem(index, toBottom(height))
+            // With large text the rows differ in height, and only now this one is measured.
+            val real = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: return
+            if (real > height) scrollToItem(index, toBottom(real))
         }
     }
 }

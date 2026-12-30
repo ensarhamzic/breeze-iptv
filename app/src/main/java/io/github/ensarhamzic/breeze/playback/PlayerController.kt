@@ -561,7 +561,8 @@ class PlayerController(
         if (isRefused && past.links.forms > 1) {
             if (!hasTriedForm) {
                 hasTriedForm = true
-                missedForm = problem.isMissing
+                // One that has worked is the right one, also when this program is missing.
+                missedForm = problem.isMissing && _current.value?.playlistId !in goodForms
                 form = if (form == 0) 1 else 0
                 openIn(0)
                 return

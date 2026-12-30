@@ -471,6 +471,26 @@ class PastProgramTest {
         assertEquals(1, asked.count { !it.startsWith("php") })
     }
 
+    @Test fun an_address_that_has_worked_is_not_left_for_one_that_is_refused() = test {
+        player.onOpen = { if ("/timeshift/" in it.item.url) player.fail(REFUSED, isMissing = true) else player.ready() }
+        run { play(program()) }
+        pass(3_000)
+        assertEquals(Playing, state)
+
+        var misses = 0
+        player.onOpen = {
+            when {
+                "/timeshift/" in it.item.url -> player.fail(REFUSED)
+                misses++ == 0 -> player.fail(REFUSED, isMissing = true)
+                else -> player.ready()
+            }
+        }
+        run { play(program(START - 60 * MINUTE)) }
+        pass(3_000)
+        assertEquals(Playing, state)
+        assertTrue(asked.last().startsWith("php"))
+    }
+
     @Test fun a_program_that_is_gone_is_refused_soon() = test {
         player.onOpen = { player.fail(REFUSED, isMissing = true) }
         run { play(program()) }
