@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalWithComputedDefaultOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
@@ -16,8 +17,8 @@ internal val wideFrom = 840.dp
 /** How wide a list is next to something else. */
 internal val listWidth = 400.dp
 
-@Composable
-internal fun isWide(): Boolean = LocalWindowInfo.current.containerDpSize.width >= wideFrom
+/** Of the window, but the shell keeps it as it was while the picture covers everything. */
+internal val LocalIsWide = compositionLocalWithComputedDefaultOf { LocalWindowInfo.currentValue.containerDpSize.width >= wideFrom }
 
 /**
  * [first] over the whole width, or as wide as a list with [second] beside it. [first] stays in its place

@@ -74,6 +74,9 @@ class AutoRefreshTest {
     @Volatile private var now = START
     @Volatile private var online = true
 
+    /** Right before a playlist is changed or removed. */
+    private var atChange: suspend () -> Unit = {}
+
     private lateinit var db: BreezeDb
     private lateinit var settings: SettingsStore
     private lateinit var playlists: PlaylistRepository
@@ -97,7 +100,12 @@ class AutoRefreshTest {
         val http = OkHttpClient()
         val xtream = XtreamClient(http)
         val m3u = M3uClient(http)
-        playlists = PlaylistRepository(db.catalogDao(), PlainBox, settings, xtream, m3u) { id, change -> auto.whileStopped(id, change) }
+        playlists = PlaylistRepository(db.catalogDao(), PlainBox, settings, xtream, m3u) { id, change ->
+            auto.whileStopped(id) {
+                atChange()
+                change()
+            }
+        }
         val labels = CatalogLabels(other = "Other", untitled = "Untitled")
         service = RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels, clock = { now }), scope)
         val guide = GuideImporter(db, playlists, http, File(folder.root, "guide"), clock = { now })
@@ -559,10 +567,13 @@ class AutoRefreshTest {
         val loading = scope.launch { service.refresh(id) }
         hold.await()
 
+        var wasStopped = false
+        atChange = { wasStopped = withTimeoutOrNull(500) { service.awaitRunning(id) } != null }
         // Returns although the server has not answered yet.
         withTimeout(5_000) { playlists.edit(id, "Demo", login("changed")) }
 
-        assertTrue("Ended before the change was written", loading.isCompleted || withTimeoutOrNull(1_000) { loading.join() } != null)
+        assertTrue("Ended before the change was written", wasStopped)
+        withTimeout(1_000) { loading.join() }
         assertEquals(RefreshState.Idle, service.state(id).value)
         hold.letGo()
         service.awaitRunning(id)

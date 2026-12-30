@@ -54,8 +54,8 @@ internal fun expiryText(expiry: Expiry): String = when (expiry) {
 
 /** Only if there is something to do about it. */
 @Composable
-internal fun expiryWarning(expiresAt: Long?, now: Long): String? = when (expiryOf(expiresAt, now)) {
+internal fun expiryWarning(expiresAt: Long?, now: Long): String? = when (val expiry = expiryOf(expiresAt, now)) {
     null, is Expiry.On -> null
     is Expiry.Over -> stringResource(R.string.subscription_expired)
-    is Expiry.Soon -> expiryText(expiryOf(expiresAt, now)!!)
+    is Expiry.Soon -> expiryText(expiry)
 }

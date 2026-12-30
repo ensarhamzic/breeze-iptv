@@ -44,6 +44,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -73,8 +74,8 @@ import io.github.ensarhamzic.breeze.ui.TestApp
 import io.github.ensarhamzic.breeze.ui.account
 import io.github.ensarhamzic.breeze.ui.channel
 import io.github.ensarhamzic.breeze.ui.response
-import io.github.ensarhamzic.breeze.ui.shell.firstLetter
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
+import io.github.ensarhamzic.breeze.ui.shell.firstLetter
 import io.github.ensarhamzic.breeze.ui.theme.BreezeTheme
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -92,6 +93,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w400dp-h800dp-xhdpi")
@@ -258,6 +260,27 @@ class LiveScreenTest {
         assertEquals(whole.height, row("Channel 2").getUnclippedBoundsInRoot().height)
         // The server can be asked about a channel without a guide id too.
         assertEquals(whole.height, row("Channel 3").getUnclippedBoundsInRoot().height)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test @Config(qualifiers = "w320dp-h1200dp-xhdpi", fontScale = 2f) fun large_text_has_two_lines_and_the_rows_do_not_jump() {
+        val long = "Sky Cinema Premiere 4K"
+        val id = app.playlistWith(
+            listOf(channel("1", epgId = "one", name = long), channel("2", epgId = "two", name = long), channel("3", name = "Nova"), channel("4", epgId = "one", name = "Hayat")),
+        )
+        programme(id, "one", NOW - HOUR, NOW + HOUR, "Evening Football: Second Half")
+        start()
+        awaitText("Evening Football: Second Half")
+
+        for (text in listOf(long, "Evening Football: Second Half")) {
+            val layouts = ArrayList<TextLayoutResult>()
+            rule.onAllNodes(hasText(text), useUnmergedTree = true)[0].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+            assertEquals(text, 2, layouts.single().lineCount)
+            assertFalse(text, layouts.single().hasVisualOverflow)
+        }
+        val heights = rule.onAllNodes(hasClickAction() and hasAnyAncestor(hasScrollToIndexAction())).fetchSemanticsNodes().map { it.size.height }
+        assertEquals("$heights", heights[0], heights[1])
+        assertEquals("$heights", heights[2], heights[3])
     }
 
     @Test fun rows_are_equally_high_with_and_without_a_logo_and_a_program() {

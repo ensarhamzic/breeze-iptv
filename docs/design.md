@@ -107,7 +107,7 @@ Android TV and remotes **[agreed]**, bundled lists or channels, accounts and a c
 - **The title is a button:** tapping "Sports" opens all categories. There's no strip of 200 chips.
 - **No** purple gradients, glass, glow, or cards inside cards.
 - **Motion:** short, only where it explains something. The phone's reduced motion setting is respected.
-- **Accessibility:** touch targets of at least 48 dp, text follows the phone's font size, and nothing is cut or covered at 200% on a screen 320 dp wide. Everything a gesture does can be done with a screen reader too, and the controls of the player then stay.
+- **Accessibility:** touch targets of at least 48 dp, text follows the phone's font size, and at 200% on a screen 320 dp wide no button or message is cut or covered. In the lists of channels, search results and programs, large text gives each name two lines. A name that is still longer ends in "…", and so does one that doesn't fit on the one line it has in a title, in the player or in Continue watching. A screen reader says all of it. Everything a gesture does can be done with a screen reader too, and the controls of the player then stay.
 - **Tablet, from 840 dp:** menu on the left, list in the middle, player on the right. A series has its episodes beside it, and the settings are in two columns. Turning, folding and split screen never restart the stream.
 
 ### Empty states and errors

@@ -30,7 +30,7 @@ fun PlayerViewModel.followMediaButtons(context: Context) = viewModelScope.launch
         val remote = RemotePlayer(context, this@followMediaButtons)
         val session = MediaSession.Builder(context, remote).build()
         try {
-            combine(listOf(channel, episode, controller.state, hasNeighbors, previousEpisode, nextEpisode)) {}.collect { remote.changed() }
+            combine(listOf(channel, episode, controller.state, isLoginLost, hasNeighbors, previousEpisode, nextEpisode)) {}.collect { remote.changed() }
         } finally {
             session.release()
         }
@@ -45,7 +45,7 @@ fun PlayerViewModel.followMediaButtons(context: Context) = viewModelScope.launch
 internal class RemotePlayer(private val context: Context, private val model: PlayerViewModel) : SimpleBasePlayer(Looper.getMainLooper()) {
     /** What would be paused, also while it is still opening. */
     private val isGoing
-        get() = model.controller.state.value.let { it != PlayState.Paused && it != PlayState.Ended && it !is PlayState.Failed }
+        get() = !model.isLoginLost.value && model.controller.state.value.let { it != PlayState.Paused && it != PlayState.Ended && it !is PlayState.Failed }
 
     fun changed() = invalidateState()
 
@@ -77,7 +77,7 @@ internal class RemotePlayer(private val context: Context, private val model: Pla
             .setMaxSeekToPreviousPositionMs(Long.MAX_VALUE)
             .setPlayWhenReady(isGoing, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(
-                when (state) {
+                if (model.isLoginLost.value) Player.STATE_IDLE else when (state) {
                     PlayState.Idle, is PlayState.Opening -> Player.STATE_BUFFERING
                     PlayState.Playing, PlayState.Paused -> Player.STATE_READY
                     PlayState.Ended -> Player.STATE_ENDED

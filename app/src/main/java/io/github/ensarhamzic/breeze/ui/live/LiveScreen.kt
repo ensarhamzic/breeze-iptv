@@ -45,7 +45,7 @@ import io.github.ensarhamzic.breeze.ui.shell.ChannelRowPlaceholder
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.shell.RowPress
 import io.github.ensarhamzic.breeze.ui.shell.TwoPane
-import io.github.ensarhamzic.breeze.ui.shell.isWide
+import io.github.ensarhamzic.breeze.ui.shell.LocalIsWide
 import kotlinx.coroutines.flow.combine
 
 /**
@@ -70,7 +70,7 @@ fun LiveScreen(
     // Opened again, it is a change like any other.
     if (playing == null) SideEffect { seen.value = null }
     // Next to a picture the list is a column already.
-    TwoPane(second = if (isWide() && playing == null) ({ ChooseChannel() }) else null) {
+    TwoPane(second = if (LocalIsWide.current && playing == null) ({ ChooseChannel() }) else null) {
         ShelfScreen(live, hasTitle, isCovered, settings, onPrograms = { item, shelf -> programsOf = item to shelf }) { state, moving, onChoose ->
             val list = rememberLazyListState()
             if (moving == null) {

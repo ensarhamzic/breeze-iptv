@@ -59,7 +59,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 | `data/xtream/` | Xtream Codes API |
 | `playback/` | the one player: `PlayerController` decides and reconnects, `ExoStreamPlayer` carries it out; `CatchUp.kt` makes the links of past programs |
 | `ui/theme/` | colors and the Onest font |
-| `ui/shell/` | routes, the menu and where Back leads; `TwoPane` for two columns from 840 dp |
+| `ui/shell/` | routes, the menu and where Back leads; `TwoPane` for two columns from 840 dp: ask `LocalIsWide`, not the window, which turns while the picture is in full screen |
 | `ui/add/` | the form for adding or editing a playlist |
 | `ui/playlist/` | playlists and settings, expiry, licenses |
 | `ui/live/` | live TV, and the parts its list shares with movies and series: `ShelfViewModel`, `ShelfScreen`, the category sheet, and the list of a channel's programs. `VisibleGuide` is shared with search |

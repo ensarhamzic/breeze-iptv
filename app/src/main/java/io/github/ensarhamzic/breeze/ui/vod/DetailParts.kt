@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -59,7 +60,7 @@ import io.github.ensarhamzic.breeze.ui.live.QuietButton
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.shell.lineHeight
 import io.github.ensarhamzic.breeze.ui.shell.TwoPane
-import io.github.ensarhamzic.breeze.ui.shell.isWide
+import io.github.ensarhamzic.breeze.ui.shell.LocalIsWide
 import io.github.ensarhamzic.breeze.ui.shell.rowShape
 
 /** Wider than this, lines get too long to read. */
@@ -83,7 +84,7 @@ internal fun DetailPage(
     beside: (LazyListScope.(DetailState) -> Unit)? = null,
     content: @Composable ColumnScope.(DetailState) -> Unit,
 ) {
-    val isDivided = beside != null && isWide()
+    val isDivided = beside != null && LocalIsWide.current
     val list = rememberLazyListState()
     val besideList = rememberLazyListState()
     KeepPlace(isDivided, list, besideList)
@@ -140,9 +141,17 @@ internal fun DetailPage(
 @Composable
 private fun KeepPlace(isDivided: Boolean, list: LazyListState, beside: LazyListState) {
     val was = remember { booleanArrayOf(isDivided) }
+    // Where [list] was before it was divided, until something is scrolled. The two can be too short to hold that place.
+    var before by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    LaunchedEffect(list, beside) {
+        snapshotFlow { list.isScrollInProgress || beside.isScrollInProgress }.collect { if (it) before = null }
+    }
     SideEffect {
         if (was[0] == isDivided) return@SideEffect
         was[0] = isDivided
+        val back = before
+        before = if (isDivided) list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset else null
+        if (!isDivided && back != null) return@SideEffect list.requestScrollToItem(back.first, back.second)
         val (from, to, step) = if (isDivided) Triple(list, beside, -1) else Triple(beside, list, 1)
         val place = from.firstVisibleItemIndex + step
         val isAtTop = from.firstVisibleItemIndex == 0 && from.firstVisibleItemScrollOffset == 0

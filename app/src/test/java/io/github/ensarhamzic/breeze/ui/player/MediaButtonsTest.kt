@@ -133,6 +133,16 @@ class MediaButtonsTest {
         for (private in listOf("demo", "secret", "http", app.address)) assertFalse(all, private in all)
     }
 
+    @Test fun a_lost_login_is_not_told_as_playing() {
+        val (one) = items(channel("1"))
+        app.box.lost = true
+        model.open(one, Shelf.All)
+        waitFor("the lost login") { model.isLoginLost.value }
+        remote.changed()
+        assertFalse(remote.playWhenReady)
+        assertEquals(Player.STATE_IDLE, remote.playbackState)
+    }
+
     @Test fun it_is_there_only_while_the_player_is_open_and_seen() {
         val (one) = items(channel("1"))
         model.followMediaButtons(context)

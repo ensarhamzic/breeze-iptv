@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -229,29 +230,31 @@ fun BreezeShell(
                 PicturePlace.SIDE -> WindowInsets.safeDrawing.only(WindowInsetsSides.End)
                 else -> WindowInsets()
             }
-            Screens(
-                navController, start, playlists, live, vod, detail, configure, load, pictures, settings, watched = channel, player::watch,
-                Modifier.fillMaxSize().consumeWindowInsets(bar.union(left).union(picture)),
-                searchScreen = {
-                    SearchScreen(
-                        viewModel { search() }, pictures, player::openFound,
-                        onOpen = { navController.openPage(Tab.SEARCH, if (it.type == ItemType.MOVIE) MovieDetail(it.key) else SeriesDetail(it.key)) },
+            CompositionLocalProvider(LocalIsWide provides rail) {
+                Screens(
+                    navController, start, playlists, live, vod, detail, configure, load, pictures, settings, watched = channel, player::watch,
+                    Modifier.fillMaxSize().consumeWindowInsets(bar.union(left).union(picture)),
+                    searchScreen = {
+                        SearchScreen(
+                            viewModel { search() }, pictures, player::openFound,
+                            onOpen = { navController.openPage(Tab.SEARCH, if (it.type == ItemType.MOVIE) MovieDetail(it.key) else SeriesDetail(it.key)) },
+                            playing = channel,
+                            isCovered = isCovered,
+                            settings = settings,
+                        )
+                    },
+                ) { model ->
+                    LiveScreen(
+                        model, pictures, player::open,
                         playing = channel,
+                        // The picture takes its room, and says itself what is on.
+                        hasTitle = uncovered != PicturePlace.TOP,
                         isCovered = isCovered,
+                        onPlayPast = player::openPast,
+                        past = player.past.collectAsStateWithLifecycle().value,
                         settings = settings,
                     )
-                },
-            ) { model ->
-                LiveScreen(
-                    model, pictures, player::open,
-                    playing = channel,
-                    // The picture takes its room, and says itself what is on.
-                    hasTitle = uncovered != PicturePlace.TOP,
-                    isCovered = isCovered,
-                    onPlayPast = player::openPast,
-                    past = player.past.collectAsStateWithLifecycle().value,
-                    settings = settings,
-                )
+                }
             }
         },
         details = { if (channel?.type == ItemType.LIVE) ChannelDetails(player, channel, isBeside = uncovered == PicturePlace.SIDE) },

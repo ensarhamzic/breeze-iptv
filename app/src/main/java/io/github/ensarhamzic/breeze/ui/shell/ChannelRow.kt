@@ -48,6 +48,9 @@ import io.github.ensarhamzic.breeze.ui.theme.DarkTile
 import io.github.ensarhamzic.breeze.ui.theme.LightTile
 import kotlin.math.ceil
 
+/** From this font size of the phone on, few names fit on one line. */
+private const val LARGE_TEXT = 1.3f
+
 private val logoSize = 46.dp
 private val logoSpace = 4.dp
 private val logoCorner = 12.dp
@@ -59,7 +62,7 @@ val rowShape = RoundedCornerShape(14.dp)
 /**
  * A channel in a list, with [programme] as of [at] if it is known. With [mayHaveGuide] there is room
  * for one, so that the row does not grow when it arrives. That only makes a difference with large
- * text: otherwise the logo is higher than the text. Without a program, [about] is in its place. [title] is the
+ * text, which has two lines for each name: otherwise the logo is higher than the text. Without a program, [about] is in its place. [title] is the
  * [name] with parts of it marked. [isPlaying] marks the one that is watched. [hasArchive] says that past
  * programs can be watched. [trailing] is a button of 48 dp.
  */
@@ -79,7 +82,11 @@ fun ChannelRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val typography = MaterialTheme.typography
-    val lines = lineHeight(typography.bodyMedium) + lineHeight(typography.bodySmall) + progressHeight
+    val lines = if (LocalDensity.current.fontScale >= LARGE_TEXT) 2 else 1
+    val room = lineHeight(typography.bodySmall) * lines
+    val below = programme?.title ?: about
+    // What a program would add. The name is in the middle of it.
+    val missing = if (!mayHaveGuide || programme != null) 0.dp else if (below == null) room + progressHeight else progressHeight
     Row(
         modifier
             .fillMaxWidth()
@@ -90,9 +97,7 @@ fun ChannelRow(
     ) {
         Logo(name, logo, pictures)
         Column(
-            // Only the least it can be: a set height would cut off the progress if the text were higher.
-            Modifier.weight(1f).heightIn(min = if (mayHaveGuide) lines else 0.dp),
-            verticalArrangement = Arrangement.Center,
+            Modifier.weight(1f).padding(vertical = missing / 2),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -100,7 +105,7 @@ fun ChannelRow(
                     Modifier.weight(1f, fill = false),
                     color = if (isPlaying) MaterialTheme.colorScheme.primary else Color.Unspecified,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = lines,
                     overflow = TextOverflow.Ellipsis,
                     style = typography.bodyMedium,
                 )
@@ -111,12 +116,13 @@ fun ChannelRow(
                     )
                 }
             }
-            val below = programme?.title ?: about
             if (below != null) {
                 Text(
                     below,
+                    // Only the least it can be: a set height would cut off the text if that were higher.
+                    Modifier.heightIn(min = if (mayHaveGuide) room else 0.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = lines,
                     overflow = TextOverflow.Ellipsis,
                     style = typography.bodySmall,
                 )

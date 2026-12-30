@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
@@ -18,6 +19,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.ensarhamzic.breeze.ui.channel
@@ -117,6 +120,63 @@ class TwoPaneTest : PlayerTest() {
         resize(1280, 300)
         assertTrue("And back", isSeen("6. Part 1.6"))
         assertTrue("From its beginning", isSeen("Drama"))
+    }
+
+    private fun openSeries() {
+        start(channel("1"), series("s"))
+        app.reply = { seriesInfo(9, plot = "About it.") }
+        rule.onNode(hasText("Series") and isSelectable()).performClick()
+        awaitText("Series s")
+        button("Series s").performClick()
+        awaitText("1. Part 1.1")
+    }
+
+    private fun page(text: String) = rule.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText(text, substring = true)))
+
+    /** By less than the first item, and then says where the page is. */
+    private fun scrollALittle(): Dp {
+        page("Drama").performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, 60f)) }
+        rule.waitForIdle()
+        return bounds("Drama").top
+    }
+
+    @Test fun a_series_is_where_it_was_after_an_episode_in_full_screen() {
+        size = DpSize(411.dp, 500.dp)
+        openSeries()
+        val before = bounds("Drama").top
+        val place = scrollALittle()
+        assertTrue("$before $place", place < before - 50.dp)
+        button("1. Part 1.1").performClick()
+        await("the episode") { app.stream.isOpen }
+        // The phone turns with the picture.
+        resize(914, 411)
+        rule.runOnUiThread { player.close() }
+        resize(411, 500)
+        await("the page") { there(hasText("Drama")) }
+        assertEquals(place, bounds("Drama").top)
+    }
+
+    @Test fun a_series_keeps_its_place_when_two_columns_come_and_go() {
+        size = DpSize(411.dp, 500.dp)
+        openSeries()
+        val place = scrollALittle()
+        resize(900, 500)
+        assertTrue("Two columns", bounds("1. Part 1.1").left > bounds("About it.").right)
+        resize(411, 500)
+        assertEquals("Inside the first item", place, bounds("Drama").top)
+
+        page("Part 1.").performScrollToNode(hasText("6. Part 1.6"))
+        val episode = bounds("6. Part 1.6").top
+        // So high that every episode fits.
+        resize(900, 1400)
+        resize(411, 500)
+        assertEquals("At an episode", episode, bounds("6. Part 1.6").top)
+
+        resize(900, 300)
+        page("Part 1.").performScrollToNode(hasText("3. Part 1.3"))
+        rule.waitForIdle()
+        resize(411, 500)
+        assertTrue("Where it was scrolled since", isSeen("3. Part 1.3") && !isSeen("2. Part 1.2"))
     }
 
     @Test fun posters_are_larger_where_there_is_room() {

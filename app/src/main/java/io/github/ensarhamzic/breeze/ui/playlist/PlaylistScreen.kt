@@ -81,7 +81,7 @@ import io.github.ensarhamzic.breeze.ui.live.shortTime
 import io.github.ensarhamzic.breeze.ui.player.Choice
 import io.github.ensarhamzic.breeze.ui.player.ChoiceRow
 import io.github.ensarhamzic.breeze.ui.shell.TwoPane
-import io.github.ensarhamzic.breeze.ui.shell.isWide
+import io.github.ensarhamzic.breeze.ui.shell.LocalIsWide
 import io.github.ensarhamzic.breeze.ui.shell.rowShape
 import java.time.Instant
 import java.time.ZoneId
@@ -158,7 +158,7 @@ fun PlaylistScreen(
         model.notSavedShown()
     }
 
-    val wide = isWide()
+    val wide = LocalIsWide.current
     val settings = @Composable { SettingsRows(state, model, onLicenses) { panel = it } }
     Box {
         Page(stringResource(R.string.settings), onBack, maxWidth = if (wide) 1080.dp else widest) {
