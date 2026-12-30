@@ -13,8 +13,11 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import coil3.serviceLoaderEnabled
 import io.github.ensarhamzic.breeze.data.SettingsStore
+import io.github.ensarhamzic.breeze.data.VodDetails
+import io.github.ensarhamzic.breeze.data.WatchTracker
 import io.github.ensarhamzic.breeze.data.settingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
+import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.db.openBreezeDb
 import io.github.ensarhamzic.breeze.data.guide.GuideGaps
 import io.github.ensarhamzic.breeze.data.guide.GuideImporter
@@ -38,6 +41,8 @@ import io.github.ensarhamzic.breeze.playback.watchFor
 import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
 import io.github.ensarhamzic.breeze.ui.player.PlayerViewModel
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
+import io.github.ensarhamzic.breeze.ui.vod.DetailViewModel
+import io.github.ensarhamzic.breeze.ui.vod.VodViewModel
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +94,10 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
         AutoRefresh(db.catalogDao(), playlists, settings, refresh, guide, online = { isOnline(appContext) })
     }
 
+    private val tracker: WatchTracker by lazy { WatchTracker(db.libraryDao(), db.catalogDao(), scope) }
+
+    private val vodDetails: VodDetails by lazy { VodDetails(db.catalogDao(), playlists, xtream) }
+
     val pictures: Pictures by lazy {
         Pictures(imageLoader()).also { pictures ->
             val network = object : ConnectivityManager.NetworkCallback() {
@@ -137,7 +146,17 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
         load = { id, acceptSmaller -> loadPlaylist(id, acceptSmaller) },
     )
 
-    fun playerViewModel() = PlayerViewModel(player, playlists, db.libraryDao(), db.guideDao(), settings, guideGaps)
+    /** The Movies or the Series tab. */
+    fun vodViewModel(type: ItemType) = VodViewModel(
+        type, playlists, db.libraryDao(), settings, refresh, tracker,
+        load = { id, acceptSmaller -> loadPlaylist(id, acceptSmaller) },
+    )
+
+    fun detailViewModel(type: ItemType, key: String) =
+        DetailViewModel(type, key, playlists, db.libraryDao(), db.catalogDao(), vodDetails)
+
+    fun playerViewModel() =
+        PlayerViewModel(player, playlists, db.libraryDao(), db.catalogDao(), db.guideDao(), settings, guideGaps, tracker)
 
     /** Returns at once; the check goes on by itself. */
     fun appOpened() {

@@ -31,6 +31,9 @@ class PlayerScreenState {
     var fullScreen by mutableStateOf<FullScreen?>(null)
         private set
 
+    /** Movies and episodes have no other place than the whole screen, so leaving that closes the player. */
+    var isAlwaysWhole = false
+
     var isLocked by mutableStateOf(false)
         private set
 
@@ -117,7 +120,7 @@ class PlayerScreenState {
         when {
             sheet != null -> closeSheet()
             isLocked -> show()
-            fullScreen != null -> leaveFullScreen()
+            fullScreen != null && !isAlwaysWhole -> leaveFullScreen()
             else -> return false
         }
         return true
@@ -146,7 +149,8 @@ class PlayerScreenState {
     /** For when the player is closed. */
     fun reset() {
         leaveFullScreen()
-        isTurning = false
+        // A movie covers its page until the phone has turned back.
+        if (!isAlwaysWhole) isTurning = false
         hide()
     }
 }

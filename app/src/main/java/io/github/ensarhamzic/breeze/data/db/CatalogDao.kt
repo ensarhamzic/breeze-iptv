@@ -101,9 +101,13 @@ interface CatalogDao {
     @Query("SELECT * FROM Episode WHERE playlistId = :playlistId AND seriesKey = :seriesKey ORDER BY season, number, rowid")
     fun episodes(playlistId: Long, seriesKey: String): Flow<List<Episode>>
 
-    /** Puts [episodes], which must all be of that series, in the place of those it had. */
+    /**
+     * Puts [episodes], which must all be of that series, in the place of those it had. Does nothing if the
+     * playlist has another [secret] by now.
+     */
     @Transaction
-    suspend fun replaceEpisodes(playlistId: Long, seriesKey: String, episodes: List<Episode>) {
+    suspend fun replaceEpisodes(playlistId: Long, secret: ByteArray, seriesKey: String, episodes: List<Episode>) {
+        if (!hasSecret(playlistId, secret)) return
         deleteEpisodes(playlistId, seriesKey)
         putEpisodes(episodes)
     }

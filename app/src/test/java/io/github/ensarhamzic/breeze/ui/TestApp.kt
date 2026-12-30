@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.room.withTransaction
 import io.github.ensarhamzic.breeze.data.SettingsStore
+import io.github.ensarhamzic.breeze.data.VodDetails
+import io.github.ensarhamzic.breeze.data.WatchTracker
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.CatalogDao
 import io.github.ensarhamzic.breeze.data.db.Category
@@ -35,11 +37,14 @@ import io.github.ensarhamzic.breeze.playback.FakeSound
 import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
 import io.github.ensarhamzic.breeze.ui.player.PlayerViewModel
+import io.github.ensarhamzic.breeze.ui.vod.DetailViewModel
+import io.github.ensarhamzic.breeze.ui.vod.VodViewModel
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -141,6 +146,18 @@ class TestApp(folder: File) : AutoCloseable {
     fun live(guide: GuideDao = db.guideDao(), clock: () -> Long = { NOW }) =
         LiveViewModel(playlists, db.libraryDao(), guide, settings, refresh, gaps(clock), ::load, clock).also { models += it }
 
+    val tracker by lazy { WatchTracker(db.libraryDao(), db.catalogDao(), scope) { watchedAt.incrementAndGet() } }
+    private val watchedAt = AtomicLong(NOW)
+    private val details = VodDetails(db.catalogDao(), playlists, xtream)
+
+    /** What the Movies or the Series tab works with. */
+    fun vod(type: ItemType) =
+        VodViewModel(type, playlists, db.libraryDao(), settings, refresh, tracker, ::load) { NOW }.also { models += it }
+
+    /** What the page of a movie or series works with. */
+    fun detail(type: ItemType, key: String) =
+        DetailViewModel(type, key, playlists, db.libraryDao(), db.catalogDao(), details).also { models += it }
+
     val stream = FakePlayer(SystemClock::uptimeMillis)
 
     /** The one of the app. Its time is that of the main thread, which stands still unless a test moves it. */
@@ -153,11 +170,12 @@ class TestApp(folder: File) : AutoCloseable {
 
     /** What the player works with. */
     fun player(clock: () -> Long = { NOW }) =
-        PlayerViewModel(controller, playlists, db.libraryDao(), db.guideDao(), settings, gaps(clock), clock).also { models += it }
+        PlayerViewModel(controller, playlists, db.libraryDao(), db.catalogDao(), db.guideDao(), settings, gaps(clock), tracker, clock)
+            .also { models += it }
 
     private val models = CopyOnWriteArrayList<ViewModel>()
 
-    /** A saved playlist that has these channels, as if a refresh had brought them. */
+    /** A saved playlist that has these channels, movies and series, as if a refresh had brought them. */
     fun playlistWith(channels: List<Item>, updatedAt: Long? = NOW - HOUR, lastError: String? = null): Long = runBlocking {
         val id = playlists.add("Home", Source.Xtream(XtreamLogin(address, "demo", "secret")))
         requests.clear()
@@ -169,13 +187,15 @@ class TestApp(folder: File) : AutoCloseable {
 
     /** Puts [channels] in the place of the old ones in one step, like a refresh. */
     suspend fun replace(id: Long, channels: List<Item>) = db.withTransaction {
-        db.stagingDao().deleteItems(id, ItemType.LIVE)
-        db.stagingDao().deleteCategories(id, ItemType.LIVE)
-        db.catalogDao().insertItems(channels.mapIndexed { i, item -> item.copy(playlistId = id, position = i) })
-        val categories = channels.map { it.categoryKey }.distinct()
-        db.catalogDao().insertCategories(
-            categories.mapIndexed { i, key -> Category(id, ItemType.LIVE, key, key.ifEmpty { "Other" }, i) },
-        )
+        for ((type, items) in ItemType.entries.associateWith { type -> channels.filter { it.type == type } }) {
+            db.stagingDao().deleteItems(id, type)
+            db.stagingDao().deleteCategories(id, type)
+            db.catalogDao().insertItems(items.mapIndexed { i, item -> item.copy(playlistId = id, position = i) })
+            val categories = items.map { it.categoryKey }.distinct()
+            db.catalogDao().insertCategories(
+                categories.mapIndexed { i, key -> Category(id, type, key, key.ifEmpty { "Other" }, i) },
+            )
+        }
     }
 
     /** As with full storage: nothing can be added to [table]. */
@@ -209,6 +229,25 @@ fun channel(key: String, category: String = "News", epgId: String? = null, name:
     playlistId = 0, type = ItemType.LIVE, key = key, name = name, searchName = searchText(name), logo = null,
     categoryKey = category, position = 0, epgId = epgId, ext = null, url = null,
 )
+
+fun movie(key: String, category: String = "Drama", name: String = "Movie $key") =
+    channel(key, category, name = name).copy(type = ItemType.MOVIE, ext = "mkv")
+
+fun series(key: String, category: String = "Drama", name: String = "Series $key") =
+    channel(key, category, name = name).copy(type = ItemType.SERIES)
+
+/** The answer about a series with [seasons], which say how many episodes each has. Keys are like 102 for S1 E2. */
+fun seriesInfo(vararg seasons: Int, plot: String = "About it."): MockResponse {
+    val all = seasons.withIndex().joinToString(",") { (i, count) ->
+        val season = i + 1
+        val episodes = (1..count).joinToString(",") {
+            """{"id":"${season * 100 + it}","episode_num":$it,"title":"Show - S0${season}E0$it - Part $season.$it",""" +
+                """"container_extension":"mkv","season":$season,"info":{"duration_secs":3000}}"""
+        }
+        """"$season":[$episodes]"""
+    }
+    return response("""{"info":{"plot":"$plot","genre":"Drama","releaseDate":"2021-02-03"},"episodes":{$all}}""")
+}
 
 fun response(body: String, code: Int = 200): MockResponse = MockResponse.Builder().code(code).body(body).build()
 

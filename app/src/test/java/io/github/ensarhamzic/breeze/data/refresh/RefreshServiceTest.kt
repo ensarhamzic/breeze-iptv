@@ -120,6 +120,20 @@ class RefreshServiceTest {
         server.close()
     }
 
+    @Test fun episodes_that_were_asked_for_stay_with_their_series() = runBlocking<Unit> {
+        reply("get_series", json(2, id = "series_id"))
+        val id = playlists.add("Home", Source.Xtream(XtreamLogin(server.url("/").toString().trimEnd('/'), "demo", "secret")))
+        service.refresh(id)
+        val kept = texts("SELECT `key` FROM Item WHERE type = 'SERIES' LIMIT 1").single()!!
+        db.catalogDao().insertEpisodes(
+            listOf(Episode(id, kept, "e1", 1, 1, "One", null, null), Episode(id, "gone", "e2", 1, 1, "Two", null, null)),
+        )
+
+        service.refresh(id)
+
+        assertEquals(listOf("e1"), texts("SELECT `key` FROM Episode"))
+    }
+
     // Replies
 
     private fun reply(asked: String, body: String, code: Int = 200) {

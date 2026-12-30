@@ -123,6 +123,13 @@ interface StagingDao {
     )
     suspend fun publishCategories(playlistId: Long, type: ItemType)
 
+    /** For a list that does not name episodes. Those that were asked for stay as long as their series. */
+    @Query(
+        "DELETE FROM Episode WHERE playlistId = :playlistId AND seriesKey NOT IN " +
+            "(SELECT `key` FROM Item WHERE playlistId = :playlistId AND type = 'SERIES')",
+    )
+    suspend fun deleteLeftEpisodes(playlistId: Long)
+
     @Query("DELETE FROM Episode WHERE playlistId = :playlistId")
     suspend fun deleteEpisodes(playlistId: Long)
 

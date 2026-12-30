@@ -403,8 +403,12 @@ class CatalogImporter(
                     staging.deleteCategories(id, type)
                     staging.publishCategories(id, type)
                     if (type == ItemType.SERIES) {
-                        staging.deleteEpisodes(id)
-                        staging.publishEpisodes(id)
+                        if (source is Source.M3u) {
+                            staging.deleteEpisodes(id)
+                            staging.publishEpisodes(id)
+                        } else {
+                            staging.deleteLeftEpisodes(id)
+                        }
                     }
                 }
                 null
