@@ -511,16 +511,16 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, then
 
 **Interfaces:** Consumes: `CatalogDao.search`. Produces: `data class SearchResults(val query: String, val live: List<Item>, val movies: List<Item>, val series: List<Item>)`
 
-- [ ] **1.** Write the failing tests:
+- [x] **1.** Write the failing tests:
 ```kotlin
 @Test fun new_letter_cancels_old_search()   // the result for "sp" doesn't arrive after "spo"
 @Test fun blank_query_shows_nothing()
 @Test fun two_hundred_shows_plus()          // "Channels · 200+"
 @Test fun highlights_original_text()        // "sport" in "Šport Klub" → "Šport" is highlighted
 ```
-- [ ] **2.** Build the screen from the mockup. It waits 80 ms after a letter, and the keyboard opens by itself. No results: "Nothing found for “{query}”."
-- [ ] **3.** Run the tests. Expected: PASS.
-- [ ] **4.** Commit: `Add search screen`
+- [x] **2.** Build the screen from the mockup. It waits 80 ms after a letter, and the keyboard opens by itself. No results: "Nothing found for “{query}”."
+- [x] **3.** Run the tests. Expected: PASS.
+- [x] **4.** Commit: `Add search screen`
 
 ### Task 14A: catch-up
 
