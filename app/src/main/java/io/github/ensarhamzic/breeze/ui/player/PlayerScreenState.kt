@@ -16,7 +16,7 @@ enum class FullScreen {
 }
 
 /** What can be chosen in a panel over the picture. */
-enum class PlayerSheet { AUDIO, SUBTITLES, ASPECT }
+enum class PlayerSheet { AUDIO, SUBTITLES, ASPECT, PROGRAMS }
 
 /** A tablet as large as this in both directions shows the full screen the way it is held. */
 private const val LARGE_TABLET = 840

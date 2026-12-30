@@ -15,6 +15,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -30,6 +31,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.db.Item
+import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.data.db.Shelf
 import io.github.ensarhamzic.breeze.ui.shell.ChannelRow
 import io.github.ensarhamzic.breeze.ui.shell.ChannelRowPlaceholder
@@ -40,7 +42,8 @@ import kotlinx.coroutines.flow.combine
 private val columnWidth = 400.dp
 
 /**
- * The channels of the active playlist. [onPlay] gets the one that was tapped, and the list it is in.
+ * The channels of the active playlist. [onPlay] gets the one that was tapped, and the list it is in, and
+ * [onPlayPast] also a program from its archive.
  * [playing] is marked, and [isCovered] says that its picture is over all of this.
  */
 @Composable
@@ -51,17 +54,27 @@ fun LiveScreen(
     playing: Item? = null,
     hasTitle: Boolean = true,
     isCovered: Boolean = false,
+    onPlayPast: (Item, Shelf, Programme) -> Unit = { _, _, _ -> },
+    past: Programme? = null,
 ) {
+    var programsOf by remember { mutableStateOf<Pair<Item, Shelf>?>(null) }
     val seen = rememberSaveable { mutableStateOf<String?>(null) }
     // Opened again, it is a change like any other.
     if (playing == null) SideEffect { seen.value = null }
-    ShelfScreen(live, hasTitle, isCovered, columnWidth) { state, moving, onChoose ->
+    ShelfScreen(live, hasTitle, isCovered, columnWidth, onPrograms = { item, shelf -> programsOf = item to shelf }) { state, moving, onChoose ->
         val list = rememberLazyListState()
         if (moving == null) {
             ShelfContent(state, live) { Channels(state, list, live, pictures, playing, seen, { onPlay(it, state.shelf) }, onChoose) }
         } else {
             ReorderFavorites(moving, list, live, pictures)
         }
+    }
+    // A window of its own, as in ShelfScreen.
+    programsOf?.takeIf { !isCovered }?.let { (channel, shelf) ->
+        val isPlaying = channel.key == playing?.key && channel.playlistId == playing.playlistId
+        ProgramSheet(
+            channel, live::programs, { onPlayPast(channel, shelf, it) }, { programsOf = null }, playing = past.takeIf { isPlaying },
+        )
     }
 }
 
@@ -135,6 +148,7 @@ private fun Channels(
                 // The server of an Xtream playlist is asked about every channel, and only M3U ones have an address.
                 mayHaveGuide = channel.epgId != null || channel.url == null,
                 isPlaying = isPlaying,
+                hasArchive = channel.archiveDays != null,
                 trailing = if (state.shelf == Shelf.Recent) ({ RemoveButton { live.removeRecent(channel) } }) else null,
             )
         }

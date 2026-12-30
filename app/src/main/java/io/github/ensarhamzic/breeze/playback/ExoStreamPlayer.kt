@@ -109,7 +109,8 @@ class ExoStreamPlayer(
     override val cues = MutableStateFlow(emptyList<Cue>())
 
     private class Opened(
-        val address: String,
+        /** What it is, for [onlyFromStart]. */
+        val name: String,
         val isLive: Boolean,
         val calls: StreamCalls,
         val container: Container,
@@ -126,7 +127,7 @@ class ExoStreamPlayer(
     private var opened: Opened? = null
 
     /**
-     * The address of the last stream that can only be read from its start, because of its server or because
+     * The [nameOf] the last stream that can only be read from its start, because of its server or because
      * its end is missing. Holds the login.
      */
     private var onlyFromStart: String? = null
@@ -168,13 +169,16 @@ class ExoStreamPlayer(
             }
     }
 
+    /** Its address, but every place in an archived program has another one of those. */
+    private fun nameOf(item: Playable): String = item.past?.let { "${item.playlistId} ${item.key} ${it.start}" } ?: item.url
+
     override fun open(item: Playable, container: Container?, startMs: Long, playing: Boolean, events: (StreamEvent) -> Unit) {
         val address = Uri.parse(item.url)
         val type = Util.inferContentType(address)
         val packedAs = container ?: if (type == C.CONTENT_TYPE_HLS) Container.HLS else Container.PROGRESSIVE
         val inParts = !item.isLive && packedAs == Container.PROGRESSIVE
-        val calls = StreamCalls(http, item.url, inParts, hidesLength = inParts && item.url == onlyFromStart)
-        val stream = Opened(item.url, item.isLive, calls, packedAs, events)
+        val calls = StreamCalls(http, item.url, inParts, hidesLength = inParts && nameOf(item) == onlyFromStart)
+        val stream = Opened(nameOf(item), item.isLive, calls, packedAs, events)
         opened = stream
         stretch++
         loadControl.part = 0
@@ -211,7 +215,7 @@ class ExoStreamPlayer(
                 // Broadcasts can go on for long without a full key frame, and ffmpeg marks DTS this way.
                 val extractors = DefaultExtractorsFactory()
                     // Its table of places is often at the end of the file.
-                    .setMatroskaExtractorFlags(if (item.url == onlyFromStart) FLAG_DISABLE_SEEK_FOR_CUES else 0)
+                    .setMatroskaExtractorFlags(if (stream.name == onlyFromStart) FLAG_DISABLE_SEEK_FOR_CUES else 0)
                     .setTsExtractorFlags(FLAG_ALLOW_NON_IDR_KEYFRAMES or FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS)
                 ProgressiveMediaSource.Factory(data, extractors).setLoadErrorHandlingPolicy(policy).createMediaSource(media)
             }
@@ -279,6 +283,7 @@ class ExoStreamPlayer(
             drawsVideo = exo.surfaceSize != Size.ZERO && exo.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO),
             canSeek = exo.isCurrentMediaItemSeekable && opened?.calls?.ignoresRange != true,
             isOver = overIn == stretch,
+            slides = exo.isCurrentMediaItemDynamic,
         )
     }
 
@@ -358,7 +363,7 @@ class ExoStreamPlayer(
             val stream = opened ?: return
             val pastEnd = if (stream.calls.askedPastEnd) PastEnd(exo.isCurrentMediaItemSeekable) else null
             val problem = problemOf(error, stream.container, stream.calls.sawPlaylist, pastEnd)
-            if (problem.onlyFromStart) onlyFromStart = stream.address
+            if (problem.onlyFromStart) onlyFromStart = stream.name
             send(StreamEvent.Failed(problem))
         }
 

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -100,6 +101,7 @@ internal val ItemType.texts: ShelfTexts
  * A tab with the channels, movies or series of the active playlist: the title that opens the categories,
  * what there is to say about the list, and [content]. That gets the favorites while they are being put in
  * another order, and what to call when an item was held. In a wide window it is not wider than [columnWidth].
+ * [onPrograms] shows what is on a channel, and is null for what has no programs.
  */
 @Composable
 internal fun ShelfScreen(
@@ -107,6 +109,7 @@ internal fun ShelfScreen(
     hasTitle: Boolean = true,
     isCovered: Boolean = false,
     columnWidth: Dp = Dp.Unspecified,
+    onPrograms: ((Item, Shelf) -> Unit)? = null,
     content: @Composable (state: ShelfState, moving: List<Item>?, onChoose: (Item) -> Unit) -> Unit,
 ) {
     val state = model.state.collectAsStateWithLifecycle().value ?: return
@@ -145,7 +148,7 @@ internal fun ShelfScreen(
     }
     chosen?.let { item ->
         val favorites by model.favorites.collectAsStateWithLifecycle()
-        ItemSheet(item, item.key in favorites, { model.setFavorite(item, it) }) { chosen = null }
+        ItemSheet(item, item.key in favorites, { model.setFavorite(item, it) }, onPrograms?.let { { it(item, state.shelf) } }) { chosen = null }
     }
 }
 
@@ -158,6 +161,7 @@ internal fun ReorderFavorites(moving: List<Item>, list: LazyListState, model: Sh
             item.name,
             remember(item.logo, urls) { item.logo?.let { urls?.reveal(it) } },
             pictures,
+            hasArchive = item.archiveDays != null,
             trailing = handle,
         )
     }
@@ -366,7 +370,9 @@ internal fun RemoveButton(@StringRes description: Int = R.string.remove_recent, 
 
 /** What can be done with an item, after a long press on it. */
 @Composable
-private fun ItemSheet(item: Item, isFavorite: Boolean, onFavorite: (Boolean) -> Unit, onClosed: () -> Unit) =
+private fun ItemSheet(
+    item: Item, isFavorite: Boolean, onFavorite: (Boolean) -> Unit, onPrograms: (() -> Unit)?, onClosed: () -> Unit,
+) =
     Sheet(onClosed) { close ->
         // As it was when this opened, so that the text does not change while it closes.
         val wasFavorite = remember { isFavorite }
@@ -378,21 +384,23 @@ private fun ItemSheet(item: Item, isFavorite: Boolean, onFavorite: (Boolean) -> 
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             )
-            Box(
-                Modifier
-                    .padding(top = 8.dp)
-                    .fillMaxWidth()
-                    .clip(rowShape)
-                    .combinedClickable(role = Role.Button) { close { onFavorite(!wasFavorite) } }
-                    .heightIn(min = 48.dp)
-                    .padding(vertical = 12.dp),
-                Alignment.CenterStart,
-            ) {
-                Text(
-                    stringResource(if (wasFavorite) R.string.remove_from_favorites else R.string.add_to_favorites),
-                    fontWeight = FontWeight.Medium,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+            Spacer(Modifier.height(8.dp))
+            SheetAction(if (wasFavorite) R.string.remove_from_favorites else R.string.add_to_favorites) {
+                close { onFavorite(!wasFavorite) }
             }
+            if (onPrograms != null) SheetAction(R.string.programs) { close(onPrograms) }
         }
     }
+
+@Composable
+private fun SheetAction(@StringRes text: Int, onClick: () -> Unit) = Box(
+    Modifier
+        .fillMaxWidth()
+        .clip(rowShape)
+        .combinedClickable(role = Role.Button, onClick = onClick)
+        .heightIn(min = 48.dp)
+        .padding(vertical = 12.dp),
+    Alignment.CenterStart,
+) {
+    Text(stringResource(text), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+}

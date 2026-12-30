@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -43,10 +44,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.Aspect
+import io.github.ensarhamzic.breeze.data.db.Item
+import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.playback.Track
 import io.github.ensarhamzic.breeze.playback.TrackKind
+import io.github.ensarhamzic.breeze.ui.live.ProgramList
+import io.github.ensarhamzic.breeze.ui.live.Programs
 import io.github.ensarhamzic.breeze.ui.shell.rowShape
 import java.util.Locale
+import kotlinx.coroutines.flow.Flow
 
 /** Codes that say there is no language, or none in particular. */
 private val noLanguage = setOf("", "und", "mis", "mul", "zxx")
@@ -104,12 +110,30 @@ internal fun AspectSheet(current: Aspect, onChoose: (Aspect) -> Unit, onClosed: 
     ChoiceSheet(stringResource(R.string.aspect_ratio), choices, onClosed)
 }
 
+@Composable
+private fun ChoiceSheet(title: String, choices: List<Choice>, onClosed: () -> Unit) = PicturePanel(
+    title, onClosed, Modifier.verticalScroll(rememberScrollState()), Modifier.selectableGroup(),
+) { for (choice in choices) ChoiceRow(choice, onClosed) }
+
+/** What is on [channel], while its picture fills the screen. */
+@Composable
+internal fun ProgramPanel(
+    channel: Item, programs: (Item) -> Flow<Programs>, playing: Programme?, onPlay: (Programme) -> Unit, onClosed: () -> Unit,
+) = PicturePanel(channel.name, onClosed) {
+    ProgramList(channel, programs, playing) {
+        onPlay(it)
+        onClosed()
+    }
+}
+
 /**
  * A panel from the bottom of the picture. Not a window of its own like the other panels, because that
- * would bring the bars of Android back over a full screen.
+ * would bring the bars of Android back over a full screen. [scroll] is for what does not scroll by itself.
  */
 @Composable
-private fun ChoiceSheet(title: String, choices: List<Choice>, onClosed: () -> Unit) = Box(Modifier.fillMaxSize()) {
+private fun PicturePanel(
+    title: String, onClosed: () -> Unit, scroll: Modifier = Modifier, group: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit,
+) = Box(Modifier.fillMaxSize()) {
     // A tap next to the panel closes it. With a screen reader Back does.
     Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { onClosed() } })
     Column(
@@ -123,10 +147,10 @@ private fun ChoiceSheet(title: String, choices: List<Choice>, onClosed: () -> Un
             // Nothing in here is a tap next to it.
             .pointerInput(Unit) { detectTapGestures {} }
             .semantics { paneTitle = title }
-            .verticalScroll(rememberScrollState())
+            .then(scroll)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .padding(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 12.dp)
-            .selectableGroup(),
+            .then(group),
     ) {
         Text(
             title,
@@ -134,7 +158,7 @@ private fun ChoiceSheet(title: String, choices: List<Choice>, onClosed: () -> Un
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.headlineSmall.copy(fontSize = 20.sp, lineHeight = 23.sp),
         )
-        for (choice in choices) ChoiceRow(choice, onClosed)
+        content()
     }
 }
 

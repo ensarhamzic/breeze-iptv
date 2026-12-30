@@ -76,6 +76,7 @@ import io.github.ensarhamzic.breeze.data.Aspect
 import io.github.ensarhamzic.breeze.data.db.Episode
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType
+import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.data.episodeTitle
 import io.github.ensarhamzic.breeze.playback.FailReason
 import io.github.ensarhamzic.breeze.playback.PictureSize
@@ -84,6 +85,7 @@ import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.playback.TrackKind
 import io.github.ensarhamzic.breeze.ui.clockText
 import io.github.ensarhamzic.breeze.ui.joined
+import io.github.ensarhamzic.breeze.ui.live.ProgramSheet
 import io.github.ensarhamzic.breeze.ui.shell.Logo
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.theme.BreezeTheme
@@ -113,6 +115,10 @@ private val Item.failedText: Int
         ItemType.SERIES -> R.string.episode_failed
     }
 
+/** The same for a program from an archive. */
+private fun pastFailedText(state: PlayState): Int =
+    if ((state as? PlayState.Failed)?.reason == FailReason.REFUSED) R.string.program_gone else R.string.program_failed
+
 /**
  * [channel] with its picture and everything that is shown over it. Fills the place it is given, and
  * keeps the view it draws on for as long as something is watched.
@@ -130,7 +136,8 @@ internal fun PlayerPane(
     val state by controller.state.collectAsStateWithLifecycle()
     val isLoginLost by player.isLoginLost.collectAsStateWithLifecycle()
     val episode by player.episode.collectAsStateWithLifecycle()
-    val name = "${channel.playlistId} ${channel.key} ${episode?.key}"
+    val past by player.past.collectAsStateWithLifecycle()
+    val name = "${channel.playlistId} ${channel.key} ${episode?.key} ${past?.start}"
     val cover = coverFor(controller, name)
     var isTouched by remember { mutableStateOf(false) }
     BackHandler { if (!screen.back()) player.close() }
@@ -161,9 +168,13 @@ internal fun PlayerPane(
             if (screen.isPictureInPicture) {
                 OverSmall(player, channel, name, state, isFailed = isLoginLost || state is PlayState.Failed)
             } else if (!screen.isTurning) {
-                Over(player, channel, episode, name, state, isLoginLost, isTouched, smallWindow) { onEnterLogin(channel.playlistId) }
+                Over(player, channel, episode, past, name, state, isLoginLost, isTouched, smallWindow) { onEnterLogin(channel.playlistId) }
             }
         }
+    }
+    // Next to the list there is little room in the picture, and there are no bars that a window could bring back.
+    if (screen.sheet == PlayerSheet.PROGRAMS && screen.fullScreen == null && !screen.isPictureInPicture) {
+        ProgramSheet(channel, player::programs, player::watchPast, screen::closeSheet, past)
     }
 }
 
@@ -246,10 +257,15 @@ private fun OverSmall(player: PlayerViewModel, channel: Item, name: String, stat
             PillText(pluralStringResource(R.plurals.starts_in, next.seconds, next.seconds), isSmall = true)
         }
     }
+    val past by player.past.collectAsStateWithLifecycle()
+    val pastEnd by player.pastEnd.collectAsStateWithLifecycle()
+    if (pastEnd != null) {
+        return@Box Pill(Modifier.align(Alignment.Center), isSmall = true) { PillText(stringResource(R.string.program_over), isSmall = true) }
+    }
     if (!isFailed) return@Box Waiting(player.controller, state, name, isSmall = true)
     Box(Modifier.fillMaxSize().background(failedScrim), Alignment.Center) {
         Text(
-            stringResource(channel.failedText),
+            stringResource(if (past == null) channel.failedText else pastFailedText(state)),
             Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
             color = Color.White,
             fontWeight = FontWeight.SemiBold,
@@ -293,6 +309,7 @@ private fun Over(
     player: PlayerViewModel,
     channel: Item,
     episode: Episode?,
+    past: Programme?,
     name: String,
     state: PlayState,
     isLoginLost: Boolean,
@@ -308,17 +325,21 @@ private fun Over(
     val guide by player.guide.collectAsStateWithLifecycle()
     val tracks by controller.tracks.collectAsStateWithLifecycle()
     val hasPlayed by controller.hasPlayed.collectAsStateWithLifecycle()
-    val hasNeighbors by player.hasNeighbors.collectAsStateWithLifecycle()
+    val others by player.hasNeighbors.collectAsStateWithLifecycle()
+    // A swipe looks for a place in a past program, as in a movie.
+    val hasNeighbors = others && past == null
     val hasScreenReader = hasScreenReader()
     val nextEpisode by player.nextEpisode.collectAsStateWithLifecycle()
     val nextUp by player.nextUp.collectAsStateWithLifecycle()
+    val pastEnd by player.pastEnd.collectAsStateWithLifecycle()
+    val isOver = nextUp != null || pastEnd != null
     val seeking = rememberSeeking(controller)
     val canSeek by remember(controller) {
         controller.progress.map { it.canSeek && it.durationMs != null }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(false)
     val isFailed = isLoginLost || state is PlayState.Failed
     // A sheet has the picture to itself, and so does what comes next.
-    val isShown = (screen.isShown || hasScreenReader) && screen.sheet == null && (nextUp == null || screen.isLocked)
+    val isShown = (screen.isShown || hasScreenReader) && screen.sheet == null && (!isOver || screen.isLocked)
 
     HideControls(screen, isStill = !isTouched && !hasScreenReader && screen.sheet == null)
     val zap = { step: Int ->
@@ -335,7 +356,7 @@ private fun Over(
     val previous = stringResource(R.string.previous_channel)
     val gestures = if (screen.sheet == null) {
         Modifier.playerGestures(
-            isFullScreen, screen.isLocked, channel.type == ItemType.LIVE, canSeek && nextUp == null, screen::tap,
+            isFullScreen, screen.isLocked, channel.type == ItemType.LIVE && past == null, canSeek && !isOver, screen::tap,
             onSlideStart = {
                 levels.start(it)
                 if (it == DragAction.SEEK) seeking.start()
@@ -364,7 +385,7 @@ private fun Over(
                     }
                 },
         )
-        if (isFailed || nextUp != null) Box(Modifier.fillMaxSize().background(failedScrim))
+        if (isFailed || isOver) Box(Modifier.fillMaxSize().background(failedScrim))
 
         // Apart, so that one of them is never seen while the other one fades.
         AnimatedVisibility(isShown && screen.isLocked, Modifier.fillMaxSize(), enter = fadeIn(fade), exit = fadeOut(fade)) {
@@ -372,7 +393,7 @@ private fun Over(
         }
         AnimatedVisibility(isShown && !screen.isLocked, Modifier.fillMaxSize(), enter = fadeIn(fade), exit = fadeOut(fade)) {
             val actions = PlayerActions(
-                channel.name, guide, isFavorite,
+                past?.title ?: channel.name, guide.takeIf { past == null }, isFavorite,
                 hasAudio = tracks.any { it.kind == TrackKind.AUDIO },
                 hasSubtitles = tracks.any { it.kind == TrackKind.TEXT },
                 onFavorite = { player.setFavorite(!isFavorite); screen.show() },
@@ -384,22 +405,28 @@ private fun Over(
                 },
                 canBeSmall = canBeSmall(state, hasPlayed),
                 screen = screen,
-                episode = episode?.let { episodeText(it, channel.name) },
+                episode = episode?.let { episodeText(it, channel.name) } ?: past?.let { joined(listOf(channel.name, timesText(it))) },
                 onBack = player::close.takeIf { channel.type != ItemType.LIVE },
                 onNextEpisode = nextEpisode?.let { player::playNext },
                 seekBar = if (canSeek) ({ SeekBar(controller, seeking, it) }) else null,
+                onPrograms = { screen.open(PlayerSheet.PROGRAMS) }.takeIf { channel.type == ItemType.LIVE },
+                onLive = player::backToLive.takeIf { past != null },
             )
             if (isFullScreen) FullControls(actions) else SmallControls(actions)
         }
 
         if (isFailed) {
             val next = when {
+                past != null -> R.string.back_to_live to player::backToLive
                 hasNeighbors -> R.string.next_channel to { player.zap(1) }
                 nextEpisode != null -> R.string.next_episode to player::playNext
                 else -> null
             }
+            val isGone = past != null && pastFailedText(state) == R.string.program_gone
             Failure(
-                channel.failedText, isLoginLost, (state as? PlayState.Failed)?.reason, screen.isLocked, controller::retry, next, onEnterLogin,
+                if (past == null) channel.failedText else pastFailedText(state), isLoginLost,
+                (state as? PlayState.Failed)?.reason.takeIf { !isGone }, screen.isLocked, controller::retry, next, onEnterLogin,
+                isNextBetter = isGone,
             )
         } else {
             val isPaused = state == PlayState.Paused
@@ -426,6 +453,7 @@ private fun Over(
             Waiting(controller, state, name)
         }
         nextUp?.let { NextUpMessage(it, channel.name, screen.isLocked, player::playNext, player::close) }
+        pastEnd?.let { PastEndMessage(it.next, screen.isLocked, player::playNextPast, player::backToLive) }
         Pills(player, levels, seeking)
     }
 
@@ -436,6 +464,7 @@ private fun Over(
             val aspect by player.aspect.collectAsStateWithLifecycle()
             AspectSheet(aspect, player::setAspect, screen::closeSheet)
         }
+        PlayerSheet.PROGRAMS -> if (isFullScreen) ProgramPanel(channel, player::programs, past, player::watchPast, screen::closeSheet)
         null -> Unit
     }
 }
@@ -498,7 +527,7 @@ private val FailReason.text: Int
         FailReason.LOST -> R.string.failed_lost
     }
 
-/** Why nothing plays, and what can be done. [next] is null if there is no other channel or episode. While the picture is locked it only says why. */
+/** Why nothing plays, and what can be done. [next] is null if there is no other channel or episode. While the picture is locked it only says why. With [isNextBetter] trying again hardly helps. */
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BoxScope.Failure(
@@ -509,6 +538,7 @@ private fun BoxScope.Failure(
     onRetry: () -> Unit,
     next: Pair<Int, () -> Unit>?,
     onEnterLogin: () -> Unit,
+    isNextBetter: Boolean = false,
 ) = Column(
     // It scrolls where large text does not fit.
     Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
@@ -543,8 +573,12 @@ private fun BoxScope.Failure(
             if (isLoginLost) {
                 MessageButton(stringResource(R.string.enter_login), isMain = true, onEnterLogin)
             } else {
-                MessageButton(stringResource(R.string.retry), isMain = true, onRetry)
-                next?.let { (text, onNext) -> MessageButton(stringResource(text), isMain = false, onNext) }
+                val other: @Composable () -> Unit = {
+                    next?.let { (text, onNext) -> MessageButton(stringResource(text), isMain = isNextBetter, onNext) }
+                }
+                if (isNextBetter) other()
+                MessageButton(stringResource(R.string.retry), isMain = !isNextBetter, onRetry)
+                if (!isNextBetter) other()
             }
         }
     }
@@ -591,6 +625,52 @@ private fun BoxScope.NextUpMessage(next: NextUp, series: String, isLocked: Boole
         ) {
             MessageButton(stringResource(R.string.play_now), isMain = true, onPlay)
             MessageButton(stringResource(R.string.cancel), isMain = false, onCancel)
+        }
+    }
+}
+
+/** When [program] was on, such as 20:00 – 21:00. */
+@Composable
+private fun timesText(program: Programme): String {
+    val format = DateFormat.getTimeFormat(LocalContext.current)
+    return stringResource(R.string.from_until, format.format(Date(program.start)), format.format(Date(program.stop)))
+}
+
+/** After a program from the archive: the [next] one, or what is on now. While the picture is locked it only says that. */
+@kotlin.OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BoxScope.PastEndMessage(next: Programme?, isLocked: Boolean, onPlay: () -> Unit, onLive: () -> Unit) = Column(
+    Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
+    Arrangement.spacedBy(12.dp),
+    Alignment.CenterHorizontally,
+) {
+    Column(
+        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            stringResource(R.string.program_over),
+            color = Color.White,
+            fontWeight = if (next == null) FontWeight.Bold else null,
+            style = if (next == null) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall,
+        )
+        if (next != null) {
+            Text(
+                stringResource(R.string.next_programme, next.title),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+    }
+    if (!isLocked) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (next != null) MessageButton(stringResource(R.string.play_next), isMain = true, onPlay)
+            MessageButton(stringResource(R.string.back_to_live), isMain = next == null, onLive)
         }
     }
 }
@@ -644,8 +724,9 @@ internal fun ChannelDetails(player: PlayerViewModel, channel: Item, isBeside: Bo
     val format = DateFormat.getTimeFormat(LocalContext.current)
     val time = { ms: Long -> format.format(Date(ms)) }
     val colors = MaterialTheme.colorScheme
-    val now = guide?.now
-    val later = guide?.later.orEmpty()
+    val past by player.past.collectAsStateWithLifecycle()
+    val now = guide?.now.takeIf { past == null }
+    val later = if (past == null) guide?.later.orEmpty() else emptyList()
     val small = if (isBeside) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall
     val lines = if (isBeside) 2 else 1
 
@@ -669,6 +750,16 @@ internal fun ChannelDetails(player: PlayerViewModel, channel: Item, isBeside: Bo
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.headlineSmall.copy(fontSize = 20.sp, lineHeight = 23.sp),
         )
+        past?.let {
+            Text(
+                joined(listOf(it.title, timesText(it))),
+                Modifier.padding(top = if (isBeside) 6.dp else 2.dp),
+                color = colors.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = small,
+            )
+        }
         if (now != null) {
             Row(
                 Modifier.padding(top = if (isBeside) 6.dp else 2.dp).semantics(mergeDescendants = true) {},

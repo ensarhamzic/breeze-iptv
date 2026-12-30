@@ -1,0 +1,240 @@
+package io.github.ensarhamzic.breeze.ui.player
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
+import io.github.ensarhamzic.breeze.data.db.Item
+import io.github.ensarhamzic.breeze.data.db.ItemType
+import io.github.ensarhamzic.breeze.playback.FailReason
+import io.github.ensarhamzic.breeze.playback.PlayState
+import io.github.ensarhamzic.breeze.playback.StreamEvent
+import io.github.ensarhamzic.breeze.ui.HOUR
+import io.github.ensarhamzic.breeze.ui.NOW
+import io.github.ensarhamzic.breeze.ui.channel
+import java.util.TimeZone
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.robolectric.annotation.Config
+
+/** Past programs, from the list of channels to the picture. NOW is 08:00 in UTC. */
+class CatchUpScreenTest : PlayerTest() {
+    private val zone = TimeZone.getDefault()
+
+    init {
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    @After fun zoneBack() = TimeZone.setDefault(zone)
+
+    private fun archived(key: String = "1", days: Int? = 2): Item = channel(key, epgId = "one").copy(archiveDays = days)
+
+    /** What is on: from two days ago, an hour each and [NOW] in the middle of one. */
+    private fun startWithPrograms(first: Item = archived()): Long {
+        val id = start(first, channel("2"))
+        for (hours in -40..5) insert(id, NOW + hours * HOUR - HOUR / 2, "Show $hours")
+        return id
+    }
+
+    private fun insert(id: Long, from: Long, title: String) = app.db.openHelper.writableDatabase.execSQL(
+        "INSERT INTO Programme (playlistId, epgId, start, stop, title) VALUES (?, 'one', ?, ?, ?)",
+        arrayOf<Any>(id, from, from + HOUR, title),
+    )
+
+    private fun openPrograms(name: String = "Channel 1") {
+        row(name).performSemanticsAction(SemanticsActions.OnLongClick)
+        awaitText("Programs")
+        button("Programs").performClick()
+        awaitText("Show 0")
+    }
+
+    private val programs = hasScrollToIndexAction() and hasAnyDescendant(isHeading())
+
+    /** Not the row of the channel, which says too what is on. */
+    private fun listed(title: String): SemanticsMatcher = hasText(title) and hasAnyAncestor(programs)
+
+    private fun program(title: String): SemanticsMatcher = listed(title) and hasClickAction()
+
+    private fun playPast(title: String) {
+        rule.onNode(programs).performScrollToNode(hasText(title))
+        rule.onNode(program(title)).performClick()
+        await("$title plays") { app.stream.isOpen && app.stream.opens.last().item.past?.title == title }
+        pass(500)
+    }
+
+    private fun state() = app.controller.state.value
+
+    @Test fun only_channels_with_an_archive_have_a_clock() {
+        startWithPrograms()
+        await("the clock") { there(hasContentDescription("Past programs available")) }
+        assertEquals(1, rule.onAllNodes(hasContentDescription("Past programs available"), useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun the_programs_are_grouped_by_day() {
+        startWithPrograms()
+        openPrograms()
+        val list = rule.onNode(programs)
+        list.performScrollToNode(hasText("Yesterday") and isHeading())
+        // 08:00 less 8.5 hours is still the day before.
+        list.performScrollToNode(hasText("Show -8"))
+        assertTrue(there(hasText("23:30") or hasText("11:30 PM", substring = true)))
+        list.performScrollToNode(hasText("Show -40"))
+        assertTrue(there(isHeading() and hasText("13", substring = true)))
+        assertTrue(there(program("Show -40")))
+    }
+
+    @Test fun what_comes_can_be_seen_but_not_played() {
+        startWithPrograms()
+        openPrograms()
+        assertTrue(there(program("Show 0") and hasText("Watch from start", substring = true)))
+        rule.onNode(programs).performScrollToNode(hasText("Show 1"))
+        assertFalse(there(program("Show 1")))
+    }
+
+    @Test fun without_an_archive_the_list_begins_with_now() {
+        startWithPrograms(archived(days = null))
+        openPrograms()
+        assertFalse(there(listed("Show -1")))
+        assertFalse(there(program("Show 0")))
+        assertFalse(there(hasText("Watch from start", substring = true)))
+    }
+
+    @Test fun a_channel_without_programs_says_so() {
+        start(channel("1"))
+        row("Channel 1").performSemanticsAction(SemanticsActions.OnLongClick)
+        awaitText("Programs")
+        button("Programs").performClick()
+        awaitText("There are no programs for this channel.")
+    }
+
+    @Test fun a_past_program_plays_like_a_movie() {
+        startWithPrograms()
+        openPrograms()
+        playPast("Show -3")
+
+        val item = app.stream.opens.single().item
+        assertEquals(NOW - 3 * HOUR - HOUR / 2, item.past!!.start)
+        assertEquals("${app.address}/timeshift/demo/secret/60/2027-01-15:04-30/1.ts", item.url)
+        awaitText("Show -3")
+        showControls()
+        // Until it is known that this is no double tap.
+        await("the seek bar") { there(hasContentDescription("Position")) }
+        assertTrue(hasButton("Forward 10 seconds"))
+        assertFalse(there(hasText("LIVE")))
+        fullScreen()
+        assertTrue(there(hasText("Show -3")))
+        assertTrue(there(hasContentDescription("Position")))
+
+        button("Back to live").performClick()
+        await("live again") { app.stream.opens.size == 2 && app.stream.isOpen }
+        assertNull(app.stream.opens.last().item.past)
+        assertEquals("Channel 1", app.stream.opens.last().item.title)
+        assertEquals(1, app.stream.mostOpen)
+    }
+
+    @Test fun the_programs_open_from_full_screen_too() {
+        startWithPrograms()
+        play()
+        fullScreen()
+        button("Programs").performClick()
+        awaitText("Show 0")
+        playPast("Show 0")
+        assertEquals(NOW - HOUR / 2, app.stream.opens.last().item.past!!.start)
+        // The one that plays is marked.
+        showControls()
+        button("Programs").performClick()
+        awaitText("Show 0")
+        rule.onNode(program("Show 0")).assertIsSelected()
+        back()
+        assertEquals("Only the panel closed", PlayState.Playing, state())
+    }
+
+    @Test fun at_the_end_the_next_program_is_offered() {
+        startWithPrograms()
+        openPrograms()
+        playPast("Show -3")
+        rule.runOnUiThread { app.controller.seekTo(HOUR - 5_000) }
+        pass(12_000)
+        assertEquals(PlayState.Ended, state())
+        awaitText("Show -2")
+        assertTrue(hasButton("Back to live"))
+        button("Play next").performClick()
+        await("the next one") { app.stream.isOpen && app.stream.opens.last().item.past?.title == "Show -2" }
+    }
+
+    @Test fun after_the_one_that_is_on_there_is_only_the_channel() {
+        startWithPrograms()
+        openPrograms()
+        playPast("Show 0")
+        app.stream.send(StreamEvent.Ended)
+        pass(500)
+        // Half of it has not been sent yet, and that is the end of what there is.
+        if (state() != PlayState.Ended) {
+            pass(2_000)
+            app.stream.send(StreamEvent.Ended)
+            pass(500)
+        }
+        awaitText("Back to live")
+        assertFalse(hasButton("Play next"))
+        button("Back to live").performClick()
+        await("live again") { app.stream.isOpen && app.stream.opens.last().item.past == null }
+    }
+
+    @Test fun a_program_that_is_gone_leads_back_to_the_channel() {
+        startWithPrograms()
+        openPrograms()
+        app.stream.onOpen = { if (it.item.past != null) app.stream.fail(FailReason.REFUSED) else app.stream.ready() }
+        rule.onNode(programs).performScrollToNode(hasText("Show -3"))
+        rule.onNode(program("Show -3")).performClick()
+        repeat(12) { pass(500) }
+        awaitText("This program isn't available anymore.")
+        button("Back to live").performClick()
+        await("live again") { app.stream.isOpen && app.stream.opens.last().item.past == null }
+        pass(500)
+        assertEquals(PlayState.Playing, state())
+        assertFalse(there(hasText("This program isn't available anymore.")))
+    }
+
+    @Test fun a_past_program_is_not_continued_but_its_channel_was_watched() {
+        val id = startWithPrograms()
+        openPrograms()
+        playPast("Show -3")
+        repeat(15) { pass(5_000) }
+        rule.runOnUiThread { app.controller.pause() }
+        pass(500)
+        val watched = runBlocking { app.db.libraryDao().watch(id, ItemType.LIVE, "1", "") }
+        assertEquals("No place in it", 0L, watched?.positionMs)
+        assertEquals(1, runBlocking { app.db.libraryDao().shelves(id, ItemType.LIVE).first() }.recent)
+    }
+
+    // Letters have no width in these tests, so every word takes 48 dp, and this window is just wide enough for them.
+    @Test @Config(qualifiers = "w350dp-h320dp-land-xhdpi") fun the_words_below_the_picture_never_touch() {
+        startWithPrograms()
+        openPrograms()
+        playPast("Show -3")
+        showControls()
+        await("the controls") { hasButton("Full screen") }
+        fullScreen()
+        await("the words") { hasButton("Audio") }
+        val words = listOf("Programs", "Audio", "Subtitles", "Aspect ratio", "Lock")
+            .map { button(it).fetchSemanticsNode().boundsInRoot }
+        val gaps = words.zipWithNext().filter { (a, b) -> a.top == b.top }.map { (a, b) -> b.left - a.right }
+        assertTrue("$gaps", gaps.isNotEmpty() && gaps.all { it >= with(rule.density) { 12.dp.toPx() } - 1 })
+    }
+}

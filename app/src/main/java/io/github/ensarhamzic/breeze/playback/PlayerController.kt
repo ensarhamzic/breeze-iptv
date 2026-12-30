@@ -44,18 +44,29 @@ private const val PICTURE_REOPEN_GAP_MS = 30_000L
 private const val LIVE_REST_MS = 10_000L
 private const val AWAY_CLOSE_MS = 60_000L
 
+/** Nobody can jump closer to the end of what is in an archive. */
+private const val ARCHIVE_EDGE_MS = 10_000L
+
+/** So much can be missing at the end of an archived program, or of what there is so far of one that is still on. */
+private const val ARCHIVE_GAP_MS = 120_000L
+
+/** How often an archived program that the server refuses is asked for again. */
+private const val ARCHIVE_RETRIES = 2
+
 /**
  * Decides what plays, and brings a stream back by itself when it fails, ends or freezes. The app has
  * one of these, with one player, so there is never more than one stream.
  *
  * Can be called from any thread. The work is done in [scope], which must run on the one thread that
- * [player] belongs to. [clock] is in milliseconds and must run evenly with the delays of [scope].
+ * [player] belongs to. [clock] is in milliseconds and must run evenly with the delays of [scope]. [wallClock]
+ * tells how much of a program that is still on can be in the archive.
  */
 class PlayerController(
     private val player: StreamPlayer,
     private val sound: SoundFocus,
     private val headphones: Headphones,
     private val scope: CoroutineScope,
+    private val wallClock: () -> Long = System::currentTimeMillis,
     private val clock: () -> Long,
 ) {
     private val _current = MutableStateFlow<Playable?>(null)
@@ -99,6 +110,26 @@ class PlayerController(
             field = value
             if (value) headphones.watch(::hold) else headphones.stop()
         }
+
+    // About a program from an archive. Every place in it can be had from the server as a stream of its own, so
+    // its times are counted from the beginning of the program and not of the stream.
+
+    /** Where in the program the stream begins. */
+    private var baseMs = 0L
+
+    /** What the clock of the stream showed there. */
+    private var baseClockMs = 0L
+
+    /** Its streams can only be read from their beginning, so every other place is asked for. */
+    private var asksForPlaces = false
+
+    /** Which of the addresses is used, and the one that has worked, by playlist. */
+    private var form = 0
+    private val goodForms = HashMap<Long, Int>()
+    private var hasTriedForm = false
+
+    /** Where a stream ended too early. */
+    private var cutAt: Long? = null
 
     // About the current series of attempts.
     private var failures = 0
@@ -169,6 +200,8 @@ class PlayerController(
             _current.value = item
             watchPictureAgain()
             hasMoved = false
+            asksForPlaces = false
+            cutAt = null
             playedMs = 0
             _hasPlayed.value = false
             _progress.value = Progress()
@@ -203,6 +236,7 @@ class PlayerController(
 
     /** Does nothing for live, and for a stream that is known to have only one place to begin. */
     fun seekTo(positionMs: Long) = onThread {
+        _current.value?.past?.let { return@onThread seekIn(it, positionMs) }
         if (_current.value?.isLive != false || (ready && !player.now().canSeek)) return@onThread
         startMs = positionMs.coerceAtLeast(0)
         if (isOpen) {
@@ -216,6 +250,45 @@ class PlayerController(
         }
         _progress.value = _progress.value.copy(positionMs = startMs)
     }
+
+    /** Within the stream if that is possible, and else with another one that begins there. */
+    private fun seekIn(past: Past, positionMs: Long) {
+        if (isOpen) measure()
+        val snapshot = if (ready) player.now() else null
+        val last = (reachable(past) - ARCHIVE_EDGE_MS).coerceAtLeast(0)
+        var place = positionMs.coerceIn(0, last)
+        val inside = place - baseMs
+        val isInside = snapshot != null && snapshot.canSeek && !snapshot.slides && inside in 0 until (snapshot.durationMs ?: 0)
+        if (!isInside && asksForPlaces) {
+            place = beginning(past, place, from = _progress.value.positionMs)
+            if (place > last) return
+        }
+        cutAt = null
+        startMs = place
+        if (isInside) {
+            player.seekTo(inside)
+            lastClockMs = player.now().clockMs
+            movedAt = clock()
+        } else if (_state.value == Ended) {
+            restart(place)
+        } else if (isOpen || opening != null) {
+            // Several jumps in a row ask only for the last one.
+            newSeries(SETTLE_MS, isAsked = true)
+        }
+        _progress.value = _progress.value.copy(positionMs = place)
+    }
+
+    /**
+     * The place where a stream for [place] begins. Many servers know only minutes, and then a small step
+     * ahead must not lead behind the place that it came [from].
+     */
+    private fun beginning(past: Past, place: Long, from: Long): Long {
+        val begins = past.links.link(form, past.start + place, past.stop, wallClock()).from - past.start
+        return (if (place > from && begins <= from) begins + 60_000 else begins).coerceAtLeast(0)
+    }
+
+    /** How much of a program can be in the archive by now. */
+    private fun reachable(past: Past): Long = minOf(past.lengthMs, wallClock() - past.start)
 
     /** Null turns that kind off. */
     fun choose(kind: TrackKind, id: String?) = onThread { player.choose(kind, id) }
@@ -283,14 +356,17 @@ class PlayerController(
         newSeries(waitMs)
     }
 
-    private fun newSeries(waitMs: Long = 0) {
+    /** [isAsked] if the person wants another place, and nothing has failed. */
+    private fun newSeries(waitMs: Long = 0, isAsked: Boolean = false) {
         failures = 0
-        reconnecting = _hasPlayed.value
+        reconnecting = _hasPlayed.value && !isAsked
         failedForGood = false
         container = null
         trying = null
         hasTriedOther = false
         knowsStart = false
+        hasTriedForm = false
+        form = goodForms[_current.value?.playlistId] ?: 0
         openIn(waitMs)
     }
 
@@ -327,7 +403,15 @@ class PlayerController(
                 check()
             }
         }
-        player.open(item, trying ?: container, if (item.isLive) 0 else startMs, wanted, ::onEvent)
+        val past = item.past
+        if (past == null) {
+            player.open(item, trying ?: container, if (item.isLive) 0 else startMs, wanted, ::onEvent)
+        } else {
+            val link = past.links.link(form.coerceAtMost(past.links.forms - 1), past.start + startMs, past.stop, wallClock())
+            baseMs = link.from - past.start
+            val inside = if (asksForPlaces) 0 else startMs - baseMs
+            player.open(item.copy(url = link.url), trying ?: container, inside, wanted, ::onEvent)
+        }
     }
 
     /** Closes the stream, if one is open, and gives up everything that was going to happen. */
@@ -349,7 +433,9 @@ class PlayerController(
     private fun onEvent(event: StreamEvent) {
         when (event) {
             StreamEvent.Ready -> {
+                if (!ready) baseClockMs = player.now().let { it.clockMs - it.positionMs }
                 ready = true
+                _current.value?.let { if (it.past != null) goodForms[it.playlistId] = form }
                 _hasPlayed.value = true
                 trying?.let { container = it }
                 movedAt = clock()
@@ -360,13 +446,8 @@ class PlayerController(
                 measure()
                 if (_current.value?.isLive == true) {
                     failed(Problem(FailReason.LOST))
-                } else if (isCutOff(_progress.value)) {
-                    cutOff()
                 } else {
-                    close()
-                    releaseSound()
-                    wanted = false
-                    _state.value = Ended
+                    over()
                 }
                 return
             }
@@ -378,11 +459,33 @@ class PlayerController(
         measure()
     }
 
+    /** Nothing is left of the stream of a movie or program. */
+    private fun over() {
+        val place = _progress.value.positionMs
+        // An archive that ends twice at the same place has no more.
+        val endsAgain = cutAt?.let { place - it < ARCHIVE_EDGE_MS } == true
+        if (!isCutOff(_progress.value) || endsAgain) return finish()
+        if (_current.value?.past != null) cutAt = place
+        cutOff()
+    }
+
+    private fun finish() {
+        close()
+        releaseSound()
+        wanted = false
+        _state.value = Ended
+    }
+
     /** Whether a movie that is over now has more, going by its length. */
     private fun isCutOff(progress: Progress): Boolean {
+        _current.value?.past?.let { return progress.positionMs < reachable(it) - gap(it) }
         val length = progress.durationMs ?: return false
         return length > 0 && !isFinished(progress.positionMs, length)
     }
+
+    /** An archive is written in pieces, and often begins and ends a little beside the program. */
+    private fun gap(past: Past): Long =
+        if (reachable(past) < past.lengthMs) ARCHIVE_GAP_MS else minOf(past.lengthMs / 20, ARCHIVE_GAP_MS)
 
     /** Opened again it goes on there, or starts over if it can't seek, for which nobody asked. */
     private fun cutOff() = failed(Problem(FailReason.LOST, forGood = !_progress.value.canSeek))
@@ -403,15 +506,32 @@ class PlayerController(
         }
         trying = null
         hasTriedOther = false
+        val past = _current.value?.past
+        if (past != null && problem.onlyFromStart && !asksForPlaces) {
+            asksForPlaces = true
+            openIn(0)
+            return
+        }
+        // Some servers know only the other address for the same.
+        val isGone = past != null && isRefusal(problem)
+        if (isGone && past.links.forms > 1) {
+            if (!hasTriedForm) {
+                hasTriedForm = true
+                form = if (form == 0) 1 else 0
+                openIn(0)
+                return
+            }
+            form = goodForms[_current.value?.playlistId] ?: 0
+        }
         // Also from the beginning it is worth a second try, now without a look at the end of the file.
-        if (problem.onlyFromStart && (startMs > 0 || !knowsStart)) {
+        if (past == null && problem.onlyFromStart && (startMs > 0 || !knowsStart)) {
             startMs = 0
             knowsStart = true
             openIn(0)
             return
         }
         when {
-            problem.forGood || problem.onlyFromStart -> {
+            problem.forGood || (past == null && problem.onlyFromStart) -> {
                 failedForGood = true
                 wanted = false
                 fail(problem.reason)
@@ -421,11 +541,19 @@ class PlayerController(
             else -> {
                 failures++
                 reconnecting = true
-                val wait = retryDelayMs(failures)
-                if (wait != null) openIn(wait, isRetry = true) else fail(finalReason(problem))
+                val wait = if (isGone && failures > ARCHIVE_RETRIES) null else retryDelayMs(failures)
+                when {
+                    wait != null -> openIn(wait, isRetry = true)
+                    isGone -> fail(FailReason.REFUSED)
+                    else -> fail(finalReason(problem))
+                }
             }
         }
     }
+
+    /** Whether the server does not have it: it says so, or sends something in which there is nothing to play. */
+    private fun isRefusal(problem: Problem) = problem.reason == FailReason.REFUSED ||
+        (problem.reason == FailReason.UNSUPPORTED && !problem.forGood && player.tracks.value.isEmpty())
 
     private fun fail(reason: FailReason) {
         releaseSound()
@@ -593,7 +721,13 @@ class PlayerController(
     }
 
     private fun keepPosition() {
-        if (ready && _current.value?.isLive == false) startMs = player.now().positionMs
+        if (ready && _current.value?.isLive == false) startMs = placeOf(player.now())
+    }
+
+    private fun placeOf(snapshot: Snapshot): Long {
+        val past = _current.value?.past ?: return snapshot.positionMs
+        val played = if (snapshot.slides) snapshot.clockMs - baseClockMs else snapshot.positionMs
+        return (baseMs + played).coerceIn(0, past.lengthMs)
     }
 
     /** Starts all the limits over, as after a pause. */
@@ -618,6 +752,8 @@ class PlayerController(
             movedAt = now
         }
         measuredAt = now
+        val past = _current.value?.past
+        if (past != null && ready && (!snapshot.canSeek || snapshot.slides)) asksForPlaces = true
         if (seesNewPicture) {
             playedMs += unsureMs
             goodMs += unsureMs
@@ -629,11 +765,11 @@ class PlayerController(
         }
         _progress.value = Progress(
             // Not known yet, or not reached yet.
-            positionMs = if (ready) snapshot.positionMs else before.positionMs,
-            durationMs = if (live) null else snapshot.durationMs ?: before.durationMs,
+            positionMs = if (ready) placeOf(snapshot) else before.positionMs,
+            durationMs = if (live) null else past?.lengthMs ?: snapshot.durationMs ?: before.durationMs,
             playedMs = playedMs,
             buffering = snapshot.buffering,
-            canSeek = !live && if (ready) snapshot.canSeek else before.canSeek,
+            canSeek = past != null || !live && if (ready) snapshot.canSeek else before.canSeek,
         )
         return snapshot
     }
@@ -668,6 +804,8 @@ class PlayerController(
             return
         }
         val live = _current.value?.isLive == true
+        val past = _current.value?.past
+        val place = _progress.value.positionMs
         val stallLimit = when {
             networkChanged && snapshot.buffering -> CHANGED_NETWORK_STALL_MS
             live -> LIVE_STALL_MS
@@ -677,8 +815,11 @@ class PlayerController(
         // Video that stops arriving stops the sound too, a little later. That is the stall above.
         val stillMoves = movedAt == now && !snapshot.buffering
         when {
+            // The stream of a program can go on with the next one, or wait for more at the end of an archive.
+            past != null && ready && place >= past.lengthMs -> finish()
+            past != null && ready && stuck && !isCutOff(_progress.value) -> finish()
             stuck -> failed(Problem(FailReason.UNREACHABLE))
-            ready && snapshot.isOver && isCutOff(_progress.value) -> cutOff()
+            ready && snapshot.isOver && (past != null || isCutOff(_progress.value)) -> over()
             live && stillMoves && !pictureIgnored && now - frameAt >= LIVE_STALL_MS -> pictureFroze()
         }
     }

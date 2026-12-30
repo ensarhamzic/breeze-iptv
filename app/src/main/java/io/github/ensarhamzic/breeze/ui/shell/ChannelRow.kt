@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +30,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -39,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.transformations
+import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.ui.theme.DarkTile
 import io.github.ensarhamzic.breeze.ui.theme.LightTile
@@ -56,7 +60,8 @@ val rowShape = RoundedCornerShape(14.dp)
  * A channel in a list, with [programme] as of [at] if it is known. With [mayHaveGuide] there is room
  * for one, so that the row does not grow when it arrives. That only makes a difference with large
  * text: otherwise the logo is higher than the text. Without a program, [about] is in its place. [title] is the
- * [name] with parts of it marked. [isPlaying] marks the one that is watched. [trailing] is a button of 48 dp.
+ * [name] with parts of it marked. [isPlaying] marks the one that is watched. [hasArchive] says that past
+ * programs can be watched. [trailing] is a button of 48 dp.
  */
 @Composable
 fun ChannelRow(
@@ -70,6 +75,7 @@ fun ChannelRow(
     about: String? = null,
     title: AnnotatedString? = null,
     isPlaying: Boolean = false,
+    hasArchive: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val typography = MaterialTheme.typography
@@ -88,14 +94,23 @@ fun ChannelRow(
             Modifier.weight(1f).heightIn(min = if (mayHaveGuide) lines else 0.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(
-                title ?: AnnotatedString(name),
-                color = if (isPlaying) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = typography.bodyMedium,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title ?: AnnotatedString(name),
+                    Modifier.weight(1f, fill = false),
+                    color = if (isPlaying) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = typography.bodyMedium,
+                )
+                if (hasArchive) {
+                    Icon(
+                        painterResource(R.drawable.ic_clock), stringResource(R.string.has_archive),
+                        Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             val below = programme?.title ?: about
             if (below != null) {
                 Text(

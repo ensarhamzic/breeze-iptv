@@ -10,6 +10,7 @@ import io.github.ensarhamzic.breeze.data.guide.GuideGaps
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.refresh.RefreshService
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -21,10 +22,10 @@ private val guideWait = 150.milliseconds
 class LiveViewModel(
     playlists: PlaylistRepository,
     library: LibraryDao,
-    guideDao: GuideDao,
+    private val guideDao: GuideDao,
     settings: SettingsStore,
     refresh: RefreshService,
-    gaps: GuideGaps,
+    private val gaps: GuideGaps,
     load: (playlistId: Long, acceptSmaller: Boolean) -> Unit,
     clock: () -> Long = System::currentTimeMillis,
 ) : ShelfViewModel(ItemType.LIVE, playlists, library, settings, refresh, load, clock) {
@@ -35,4 +36,7 @@ class LiveViewModel(
 
     /** The channels that are on the screen now, from top to bottom. */
     fun showing(channels: List<Item>) = visible.showing(channels)
+
+    /** For the list of what is on [channel]. */
+    fun programs(channel: Item): Flow<Programs> = programsOf(channel, guideDao, gaps, clock)
 }

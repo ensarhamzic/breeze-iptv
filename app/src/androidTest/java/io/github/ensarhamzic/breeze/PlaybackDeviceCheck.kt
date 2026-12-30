@@ -75,7 +75,7 @@ class PlaybackDeviceCheck {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
         player = ExoStreamPlayer(context, OkHttpClient(), "Breeze/check")
-        controller = PlayerController(player, AndroidSoundFocus(context), AndroidHeadphones(context), scope, SystemClock::uptimeMillis)
+        controller = PlayerController(player, AndroidSoundFocus(context), AndroidHeadphones(context), scope, clock = SystemClock::uptimeMillis)
         onMain {
             val view = SurfaceView(activity)
             activity.addContentView(view, LayoutParams(LayoutParams.MATCH_PARENT, 600))

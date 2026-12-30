@@ -9,6 +9,7 @@ import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.WatchTracker
 import io.github.ensarhamzic.breeze.data.db.CatalogDao
 import io.github.ensarhamzic.breeze.data.db.Episode
+import io.github.ensarhamzic.breeze.data.db.programsOn
 import io.github.ensarhamzic.breeze.data.episodeAfter
 import io.github.ensarhamzic.breeze.data.db.GuideDao
 import io.github.ensarhamzic.breeze.data.db.Item
@@ -29,15 +30,24 @@ import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
 import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
 import io.github.ensarhamzic.breeze.data.retryUnreadable
+import io.github.ensarhamzic.breeze.playback.CatchUpLinks
+import io.github.ensarhamzic.breeze.playback.Past
 import io.github.ensarhamzic.breeze.playback.PlayState
 import io.github.ensarhamzic.breeze.playback.Playable
 import io.github.ensarhamzic.breeze.playback.PlayerController
+import io.github.ensarhamzic.breeze.playback.catchUpZone
+import io.github.ensarhamzic.breeze.playback.xtreamCatchUp
+import io.github.ensarhamzic.breeze.ui.live.Programs
 import io.github.ensarhamzic.breeze.ui.live.minutes
+import io.github.ensarhamzic.breeze.ui.live.programsOf
 import java.io.IOException
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +87,9 @@ private const val USUAL_EXT = "mp4"
 /** [episode] begins in [seconds]. */
 data class NextUp(val episode: Episode, val seconds: Int)
 
+/** An archived program is over. [next] is the one after it, if it has begun. */
+data class PastEnd(val next: Programme?)
+
 /** What is on a channel as of [at], and what comes after it. */
 data class ChannelGuide(val at: Long, val now: Programme?, val later: List<Programme>)
 
@@ -112,6 +125,16 @@ class PlayerViewModel(
     val nextEpisode: StateFlow<Episode?> = mutableEpisode
         .flatMapLatest { if (it == null) flowOf(null) else after(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
+
+    private val mutablePast = MutableStateFlow<Programme?>(null)
+
+    /** The program from the archive of [channel] that plays instead of what is on. */
+    val past: StateFlow<Programme?> = mutablePast.asStateFlow()
+
+    private val mutablePastEnd = MutableStateFlow<PastEnd?>(null)
+
+    /** Set while [past] is over and nothing else was chosen yet. */
+    val pastEnd: StateFlow<PastEnd?> = mutablePastEnd.asStateFlow()
 
     private val mutableNextUp = MutableStateFlow<NextUp?>(null)
 
@@ -207,12 +230,17 @@ class PlayerViewModel(
     }
 
     /** Plays [channel]. Its neighbors are those on [shelf]. */
-    fun open(channel: Item, shelf: Shelf) {
+    fun open(channel: Item, shelf: Shelf) = open(channel, shelf, null)
+
+    /** The same with a [program] from its archive. */
+    fun openPast(channel: Item, shelf: Shelf, program: Programme) = open(channel, shelf, program)
+
+    private fun open(channel: Item, shelf: Shelf, past: Programme?) {
         val from = Origin(shelf)
         origin.value = from
         place = 0
         screen.isAlwaysWhole = false
-        start(channel)
+        start(channel, past = past)
         viewModelScope.launch {
             zapping.withLock {
                 val recent = if (shelf == Shelf.Recent) library.recentKeys(channel.playlistId, LIVE) else null
@@ -239,6 +267,24 @@ class PlayerViewModel(
         start(item, episode, fromStart)
     }
 
+    /** Plays a [program] from the archive of the channel that is watched. */
+    fun watchPast(program: Programme) {
+        channel.value?.let { start(it, past = program) }
+    }
+
+    /** From a program in the archive to what is on now. */
+    fun backToLive() {
+        channel.value?.let { start(it) }
+    }
+
+    /** For the list of what is on [channel]. */
+    fun programs(channel: Item): Flow<Programs> = programsOf(channel, guideDao, gaps, clock)
+
+    /** The one after [program] on this channel, unless that is still to come. */
+    private suspend fun after(channel: Item, program: Programme): Programme? = clock().let { now ->
+        guideDao.programsOn(channel, program.stop, now + 1).first().firstOrNull { it.start > program.start && it.start <= now }
+    }
+
     private fun after(episode: Episode): Flow<Episode?> =
         catalog.episodes(episode.playlistId, episode.seriesKey).map { episodeAfter(it, episode.key) }
 
@@ -257,6 +303,15 @@ class PlayerViewModel(
 
     /** What was watched is over. A movie leads back to its page, and an episode to the next one after a while. */
     private suspend fun ended() {
+        val over = past.value
+        if (over != null) {
+            try {
+                mutablePastEnd.value = PastEnd(channel.value?.let { after(it, over) })
+                awaitCancellation()
+            } finally {
+                mutablePastEnd.value = null
+            }
+        }
         val next = episode.value?.let { after(it).first() }
         if (next == null) {
             // The small window would show the page, on which nothing can be read there.
@@ -303,11 +358,12 @@ class PlayerViewModel(
         }
     }
 
-    private fun start(channel: Item, episode: Episode? = null, fromStart: Boolean = false) {
+    private fun start(channel: Item, episode: Episode? = null, fromStart: Boolean = false, past: Programme? = null) {
         savePlace()
         opening?.cancel()
         mutableChannel.value = channel
         mutableEpisode.value = episode
+        mutablePast.value = past
         mutableNextUp.value = null
         mutableLoginLost.value = false
         mutableLogo.value = null
@@ -324,8 +380,20 @@ class PlayerViewModel(
             }
             mutableLogo.value = channel.logo?.let(urls::reveal)
             val item = playable(channel, episode, urls)
-            controller.play(item, if (item.isLive || fromStart) 0 else tracker.resumeAt(item))
+            if (past != null) {
+                // One that failed goes on from its place.
+                controller.play(item.copy(past = Past(past.start, past.stop, past.title, archiveOf(channel, urls))))
+            } else {
+                controller.play(item, if (item.isLive || fromStart) 0 else tracker.resumeAt(item))
+            }
         }
+    }
+
+    private suspend fun archiveOf(channel: Item, urls: StreamUrls): CatchUpLinks {
+        val stored = catalog.playlist(channel.playlistId)?.serverZone
+        // A list of links says nothing about its server, and other players take the time of the phone then.
+        return channel.archiveUrl?.let { CatchUpLinks(it, urls, catchUpZone(stored, ZoneId.systemDefault())) }
+            ?: xtreamCatchUp(urls, channel.key, catchUpZone(stored, ZoneOffset.UTC))
     }
 
     private fun playable(channel: Item, episode: Episode?, urls: StreamUrls) = Playable(
@@ -342,10 +410,13 @@ class PlayerViewModel(
     /** Also for the button in the small window, which tries again what has failed, and goes on after an episode. */
     fun togglePlaying() = when (controller.state.value) {
         PlayState.Paused -> controller.resume()
-        PlayState.Ended -> playNextOr(controller::resume)
+        PlayState.Ended -> if (past.value == null) playNextOr(controller::resume) else playNextPast()
         is PlayState.Failed -> controller.retry()
         else -> controller.pause()
     }
+
+    /** After a program from the archive the next one, or the channel if it has not begun yet. */
+    fun playNextPast() = pastEnd.value?.next?.let(::watchPast) ?: backToLive()
 
     fun setFavorite(on: Boolean) {
         val channel = channel.value ?: return
@@ -381,6 +452,7 @@ class PlayerViewModel(
         controller.stop()
         mutableChannel.value = null
         mutableEpisode.value = null
+        mutablePast.value = null
         mutableLoginLost.value = false
         screen.reset()
     }
@@ -398,7 +470,7 @@ class PlayerViewModel(
     private var savedAt = 0L
 
     private fun savePlace() {
-        val item = controller.current.value?.takeIf { !it.isLive } ?: return
+        val item = controller.current.value?.takeIf { it.type != LIVE } ?: return
         val progress = controller.progress.value
         val isOver = controller.state.value == PlayState.Ended
         // Without this, only opening it would already make it the last one that was watched.

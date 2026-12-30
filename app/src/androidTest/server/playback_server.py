@@ -8,8 +8,14 @@ Makes the clips with ffmpeg if they are missing. short, cut and notable are movi
 /down?seconds=20                                 nothing listens on 8090 for a while
 /log                                             every stream: key, opened, closed, headers
 /clear                                           forgets the orders and the log
+
+Ports 8092 and 8093 are whole Xtream servers (demo, secret) with archives, both with clocks in Bogota. 8092 sends any
+part of an archive and knows only /timeshift/. 8093 always sends all of it and knows only timeshift.php. Channel 1 has
+an archive of 3 days, 2 of one day, 3 of 4 days that the guide says nothing about, 4 refuses it, and 5 has none.
+/get.php on 8092 is the same as a list of links. The picture shows the minute of the hour it is from.
 """
-import json, os, re, select, socket, subprocess, sys, threading, time
+import base64, json, os, re, select, socket, subprocess, sys, threading, time
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -39,6 +45,12 @@ CLIPS = {
     "movie.mkv": H264 + ["-c:a", "eac3", "-ac", "2"],
 }
 
+RANGES, NO_RANGES = 8092, 8093
+# It has no summer time, so this needs no time zone data.
+SERVER_ZONE = timezone(timedelta(hours=-5), "America/Bogota")
+HOUR = 3600
+ARCHIVE_DAYS = {"1": 3, "2": "1", "3": 4, "4": 2, "5": 0}
+
 CLUSTER, SEEK_TABLE = b"\x1f\x43\xb6\x75", b"\x1c\x53\xbb\x6b"
 
 behavior, streams, lock = {}, [], threading.Lock()
@@ -54,6 +66,13 @@ def make_clips():
     uhd = os.path.join(FOLDER, "uhd.ts")
     if not os.path.exists(uhd):
         subprocess.run(["ffmpeg", "-v", "error", "-y", *UHD_PICTURE, *SOUND, *UHD, uhd], check=True)
+    archive = os.path.join(FOLDER, "archive.ts")
+    if not os.path.exists(archive):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size=320x180:rate=10:duration={HOUR}",
+                        "-f", "lavfi", "-i", f"sine=frequency=330:sample_rate=48000:duration={HOUR}", "-c:v", "libx264",
+                        "-preset", "ultrafast", "-b:v", "150k", "-maxrate", "150k", "-bufsize", "150k", "-g", "10",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", "-b:a", "64k", "-muxrate", "400k", "-f", "mpegts",
+                        archive], check=True)
     make_short_movies()
     make_parts("aac.ts", "part", 2)
     make_parts("uhd.ts", "partuhd", 10)
@@ -151,6 +170,8 @@ class Streams(BaseHTTPRequestHandler):
         self.end_headers()
 
     def answer(self, path, name, key, entry):
+        if self.server.server_port in (RANGES, NO_RANGES):
+            return self.xtream(path, name, key, entry)
         if path.startswith("/login/"):
             if self.headers.get("Authorization") != AUTH:
                 return self.refuse(401, entry)
@@ -187,6 +208,111 @@ class Streams(BaseHTTPRequestHandler):
             clip.seek(start)
             while data := clip.read(65536):
                 self.connection.sendall(data)
+
+    def xtream(self, path, name, key, entry):
+        query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        has_ranges = self.server.server_port == RANGES
+        if path in ("/player_api.php", "/xmltv.php", "/get.php"):
+            entry["key"] = "api"
+            if (query.get("username"), query.get("password")) != ("demo", "secret"):
+                return self.refuse(403, entry)
+            return self.text(self.guide() if path == "/xmltv.php" else self.links() if path == "/get.php" else self.api(query))
+        entry["asked"] = self.path
+        if has_ranges and path.startswith("/timeshift/demo/secret/"):
+            minutes, start = path.split("/")[4:6]
+        elif not has_ranges and path == "/streaming/timeshift.php" and query["username"] == "demo" and query["password"] == "secret":
+            minutes, start = query["duration"], query["start"]
+            entry["key"] = key = query["stream"]
+        elif "/demo/secret/" in path and "timeshift" not in path:
+            if "utc" in query:
+                return self.archive(int(query["utc"]), HOUR, entry)
+            return self.refuse(403, entry) if take(key, "refuse") else self.live(key)
+        else:
+            return self.refuse(404, entry)
+        if key == "4" or take(key, "refuse"):
+            return self.refuse(403, entry)
+        at = datetime.strptime(start, "%Y-%m-%d:%H-%M").replace(tzinfo=SERVER_ZONE).timestamp()
+        self.archive(int(at), int(minutes) * 60, entry)
+
+    def archive(self, start, seconds, entry):
+        """What was sent from [start] on, which is the clip from that second of the hour."""
+        entry["start"] = datetime.fromtimestamp(start, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        path = os.path.join(FOLDER, "archive.ts")
+        packets = os.path.getsize(path) // PACKET
+        first = packets * (start % HOUR) // HOUR
+        count = min(packets - first, packets * seconds // HOUR)
+        has_ranges = self.server.server_port == RANGES
+        asked = self.headers.get("Range") if has_ranges else None
+        skip = int((asked or "bytes=0-")[6:].split("-")[0])
+        size = count * PACKET
+        if skip >= size:
+            return self.refuse(416, entry)
+        entry["status"] = 206 if asked else 200
+        self.send_response(entry["status"])
+        self.send_header("Content-Type", "video/mp2t")
+        if has_ranges:
+            self.send_header("Content-Length", str(size - skip))
+        if asked:
+            self.send_header("Content-Range", f"bytes {skip}-{size - 1}/{size}")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        with open(path, "rb") as clip:
+            clip.seek(first * PACKET + skip)
+            left = size - skip
+            while left > 0 and (data := clip.read(min(65536, left))):
+                self.connection.sendall(data)
+                left -= len(data)
+
+    def text(self, body):
+        data = body.encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def hours(self, days):
+        """The programs of a channel, an hour each: the number of days before today and the time in UTC."""
+        now = int(time.time()) // HOUR * HOUR
+        return [(at, at + HOUR, datetime.fromtimestamp(at, timezone.utc).strftime("Show of %d %b %H:00 UTC"))
+                for at in range(now - days * 24 * HOUR, now + 24 * HOUR, HOUR)]
+
+    def api(self, query):
+        action = query.get("action")
+        if action is None:
+            now = datetime.now(SERVER_ZONE)
+            return json.dumps({
+                "user_info": {"auth": 1, "status": "Active", "max_connections": "1", "allowed_output_formats": ["ts"]},
+                "server_info": {"timezone": SERVER_ZONE.tzname(None), "timestamp_now": int(now.timestamp()),
+                                "time_now": now.strftime("%Y-%m-%d %H:%M:%S")}})
+        if action == "get_live_categories":
+            return json.dumps([{"category_id": "1", "category_name": "Archive"}])
+        if action == "get_live_streams":
+            return json.dumps([
+                {"stream_id": int(key), "name": f"Channel {key}", "category_id": "1",
+                 "epg_channel_id": None if key == "3" else f"channel{key}",
+                 "tv_archive": 1 if days else 0, "tv_archive_duration": days} for key, days in ARCHIVE_DAYS.items()])
+        if action in ("get_simple_data_table", "get_short_epg"):
+            found = self.hours(5) if action == "get_simple_data_table" else [p for p in self.hours(0)][:4]
+            return json.dumps({"epg_listings": [
+                {"title": base64.b64encode(title.encode()).decode(), "start_timestamp": str(at), "stop_timestamp": str(end)}
+                for at, end, title in found]})
+        return "[]"
+
+    def guide(self):
+        clock = lambda at: datetime.fromtimestamp(at, timezone.utc).strftime("%Y%m%d%H%M%S +0000")
+        return "<?xml version=\"1.0\"?><tv>" + "".join(
+            f'<programme start="{clock(at)}" stop="{clock(end)}" channel="channel{key}"><title>{title}</title></programme>'
+            for key in ("1", "2", "4", "5") for at, end, title in self.hours(5)) + "</tv>"
+
+    def links(self):
+        host = self.headers.get("Host")
+        append = 'catchup="append" catchup-days="2" catchup-source="?utc={utc}&lutc={lutc}"'
+        kinds = [("Append", append), ("Shift", 'catchup="shift" catchup-days="1"'), ("Codes", 'catchup="xc" catchup-days="3"'),
+                 ("None", ""), ("Unknown", 'catchup="strange" catchup-days="3"')]
+        return f'#EXTM3U url-tvg="http://{host}/xmltv.php?username=demo&password=secret"\n' + "".join(
+            f'#EXTINF:-1 tvg-id="channel{1 if i == 3 else i}" group-title="Links" {how},{name}\nhttp://{host}/demo/secret/{i}.ts\n'
+            for i, (name, how) in enumerate(kinds, 1))
 
     def playlist(self, name, seconds):
         # Six parts that move on with the clock, until the clip ends.
@@ -291,5 +417,7 @@ class Orders(BaseHTTPRequestHandler):
 
 make_clips()
 gate = Gate()
+for port in (RANGES, NO_RANGES):
+    threading.Thread(target=StreamServer(("0.0.0.0", port), Streams).serve_forever, daemon=True).start()
 print("ready", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8091), Orders).serve_forever()

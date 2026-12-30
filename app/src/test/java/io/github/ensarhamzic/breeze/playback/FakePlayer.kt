@@ -43,6 +43,12 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
     var durationMs: Long? = null
     var canSeek = true
 
+    /** A stream that can't seek begins at its beginning, wherever it was asked to. */
+    var startsAtZero = false
+
+    /** A playlist that loses its beginning, so that the position stays where it is. */
+    var slides = false
+
     /** Everything that arrived was played, but the length said that there is more. */
     var isOver = false
 
@@ -86,7 +92,7 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
         this.playing = playing
         isReady = false
         isOver = false
-        position = startMs
+        position = if (startsAtZero) 0 else startMs
         played = 0
         frames = 0
         val opened = Open(item, container, startMs, playing, clock())
@@ -120,7 +126,7 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
 
     override fun now(): Snapshot {
         settle()
-        return Snapshot(position, durationMs, played, !isReady, frames.toInt(), hasVideo && hasSurface, canSeek, isOver)
+        return Snapshot(if (slides) 0 else position, durationMs, played, !isReady, frames.toInt(), hasVideo && hasSurface, canSeek, isOver, slides)
     }
 
     override fun choose(kind: TrackKind, id: String?) {

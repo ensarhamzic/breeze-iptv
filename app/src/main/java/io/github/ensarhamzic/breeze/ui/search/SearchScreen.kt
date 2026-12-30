@@ -288,6 +288,7 @@ private fun Results(
                     about = if (mayHaveGuide && programme == null) null else categories[type to item.categoryKey],
                     title = remember(item.name, words, mark) { marked(item.name, words, mark) },
                     isPlaying = isPlaying,
+                    hasArchive = item.archiveDays != null,
                 )
             }
         }

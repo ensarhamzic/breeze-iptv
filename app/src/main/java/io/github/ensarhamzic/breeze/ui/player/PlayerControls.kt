@@ -73,22 +73,31 @@ internal class PlayerActions(
     val onBack: (() -> Unit)? = null,
     val onNextEpisode: (() -> Unit)? = null,
     val seekBar: (@Composable (Modifier) -> Unit)? = null,
+    /** What is on the channel, null for everything else. */
+    val onPrograms: (() -> Unit)? = null,
+    /** From a program in the archive to what is on now. Null while that is what plays. */
+    val onLive: (() -> Unit)? = null,
 )
 
 /** Over the picture above or next to the list. */
 @Composable
 internal fun SmallControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().background(scrim)) {
-    LiveBadge(Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 12.dp))
-    Row(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+    Row(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            actions.onLive?.let { LiveButton(it) } ?: LiveBadge(Modifier.padding(start = 10.dp))
+        }
+        actions.onPrograms?.let { IconAction(R.drawable.ic_clock, stringResource(R.string.programs), it) }
         FavoriteButton(actions)
         actions.onPictureInPicture?.let {
             IconAction(R.drawable.ic_picture_in_picture, stringResource(R.string.picture_in_picture), it, enabled = actions.canBeSmall)
         }
     }
-    IconAction(
-        R.drawable.ic_full_screen, stringResource(R.string.full_screen), actions.screen::enterFullScreen,
-        Modifier.align(Alignment.BottomEnd).padding(4.dp),
-    )
+    Row(
+        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(4.dp), Arrangement.End, Alignment.CenterVertically,
+    ) {
+        actions.seekBar?.invoke(Modifier.weight(1f).padding(horizontal = 10.dp))
+        IconAction(R.drawable.ic_full_screen, stringResource(R.string.full_screen), actions.screen::enterFullScreen)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -125,7 +134,7 @@ internal fun FullControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().b
                 )
             }
         }
-        if (actions.onBack == null) LiveBadge()
+        if (actions.onLive != null) LiveButton(actions.onLive) else if (actions.onBack == null) LiveBadge()
         FavoriteButton(actions)
     }
     Column(
@@ -160,7 +169,8 @@ internal fun FullControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().b
         actions.seekBar?.invoke(Modifier.padding(end = 12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             // On another line where large text does not fit.
-            FlowRow(Modifier.weight(1f), Arrangement.SpaceBetween) {
+            FlowRow(Modifier.weight(1f), SpreadOut) {
+                actions.onPrograms?.let { TextAction(stringResource(R.string.programs), it) }
                 TextAction(stringResource(R.string.audio), { screen.open(PlayerSheet.AUDIO) }, actions.hasAudio)
                 TextAction(stringResource(R.string.subtitles), { screen.open(PlayerSheet.SUBTITLES) }, actions.hasSubtitles)
                 TextAction(stringResource(R.string.aspect_ratio), { screen.open(PlayerSheet.ASPECT) })
@@ -177,6 +187,11 @@ internal fun FullControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().b
             }
         }
     }
+}
+
+/** Like [Arrangement.SpaceBetween], but a word that would touch the one before it goes to the next line. */
+private object SpreadOut : Arrangement.Horizontal by Arrangement.SpaceBetween {
+    override val spacing = 12.dp
 }
 
 /** All there is while the picture is locked. */
@@ -238,6 +253,25 @@ private fun BigPlayButton(isPlaying: Boolean, onClick: () -> Unit) = Box(
         stringResource(if (isPlaying) R.string.pause else R.string.play),
         Modifier.size(32.dp),
         tint = Color.White,
+    )
+}
+
+/** In the place of [LiveBadge] while a past program plays. */
+@Composable
+private fun LiveButton(onClick: () -> Unit) = Box(
+    Modifier
+        .clip(buttonShape)
+        .clickable(role = Role.Button, onClick = onClick)
+        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+        .padding(horizontal = 10.dp),
+    Alignment.Center,
+) {
+    Text(
+        stringResource(R.string.back_to_live),
+        color = Color.White,
+        fontWeight = FontWeight.Bold,
+        maxLines = 2,
+        style = MaterialTheme.typography.bodySmall,
     )
 }
 

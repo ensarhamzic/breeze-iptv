@@ -57,26 +57,28 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 | `data/guide/` | TV guide import, and asking about single channels that it has nothing about |
 | `data/m3u/` | M3U reading |
 | `data/xtream/` | Xtream Codes API |
-| `playback/` | the one player: `PlayerController` decides and reconnects, `ExoStreamPlayer` carries it out |
+| `playback/` | the one player: `PlayerController` decides and reconnects, `ExoStreamPlayer` carries it out; `CatchUp.kt` makes the links of past programs |
 | `ui/theme/` | colors and the Onest font |
 | `ui/shell/` | routes, the menu and where Back leads |
 | `ui/add/` | the form for adding or editing a playlist |
-| `ui/live/` | live TV, and the parts its list shares with movies and series: `ShelfViewModel`, `ShelfScreen`, the category sheet. `VisibleGuide` is shared with search |
+| `ui/live/` | live TV, and the parts its list shares with movies and series: `ShelfViewModel`, `ShelfScreen`, the category sheet, and the list of a channel's programs. `VisibleGuide` is shared with search |
 | `ui/search/` | one search over channels, movies and series, and the results as you type |
 | `ui/vod/` | movies and series: the grid of posters and the page of each one |
 | `ui/player/` | the player: picture, controls, gestures, seeking, next episode, full screen, picture in picture |
 | `ui/LoadErrorText.kt` | the text for every loading error, for all screens |
 | `app/src/test/` | unit tests, Robolectric on SDK 35 |
-| `app/src/androidTest/` | device tests and benchmarks; `PlaybackDeviceCheck` needs `server/playback_server.py` running |
+| `app/src/androidTest/` | device tests and benchmarks; `PlaybackDeviceCheck` needs `server/playback_server.py` running, which also has two whole mock Xtream servers with archives (ports 8092 and 8093) |
 
 ## Rules that are easy to break
 
 - **Lists are huge.** A real one has 28,000 channels, or 150,000 M3U entries in 40 MB. Read responses as a stream and never hold a whole one in memory.
 - **The old list must survive.** A download can be cut in half, or a server can answer 200 with an empty list. Fill staging tables and swap in one transaction only when that part is complete. Writing straight into the main tables also makes the visible list reload constantly.
 - **A cut guide is used, a cut list is not.** The guide is downloaded to a file in the cache first, at full speed, because servers cut slow readers off. What arrived of a cut one replaces the old programs channel by channel, and only a complete one sets `guideUpdatedAt`. With several addresses, a complete one goes before a cut one, and it is complete once complete ones cover every channel. Programs asked for one channel are stored under `streamGuideId()`, which no import may delete.
+- **Past programs only for archives.** `Item.archiveDays` says how far back each channel's programs are kept. Everything that stores or deletes programs must follow it, or the guide grows by days for 28,000 channels.
+- **An archive's start is in the server's time zone** (`Playlist.serverZone`), never the phone's. `playback/CatchUp.kt` builds these links. Test with a server in another zone, and across a change to summer time.
 - **One stream at a time.** Many subscriptions allow a single connection, so the app has exactly one player and stops the old stream before opening the next.
 - **Servers are inconsistent.** The same field can be a number, text, empty or null. A wrong password can come back as HTTP 512.
-- **Logins leak easily.** M3U stream links contain the username and password. Keep them out of stored links, displayed names, errors, exception messages and `toString()`.
+- **Logins leak easily.** M3U stream links contain the username and password. So can `catchup-source`, which is why `Item.archiveUrl` is hidden the same way. Keep them out of stored links, displayed names, errors, exception messages and `toString()`.
 - **Some servers can't seek.** They ignore `Range` and send the whole file. `StreamCalls` notices, and the movie then plays from the beginning without a seek bar. The same is done for an mkv whose seek table, at its end, is missing.
 - **A movie can stop without an error.** Media3 lets the time run on to the declared length when the data stops cleanly. `Snapshot.isOver` tells, and `PlayerController` treats it as a lost connection.
 - **Posters are software bitmaps.** With hardware bitmaps, flinging the grid stuttered on the emulator.

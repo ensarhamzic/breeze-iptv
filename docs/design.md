@@ -30,6 +30,11 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
 - **Hiding categories**, and bringing them back **[agreed]**
 - Favorites and hidden categories survive a refresh **[proposed]**
 - **Catch-up:** on channels the provider records, play programs from past days, or the current one from its start **[agreed]**
+  - A small clock marks these channels. The list of programs opens from the menu of a channel (long press) and from the player, by day and in the phone's time zone. Programs still to come are shown but can't be played.
+  - A past program plays like a movie, with a seek bar, and "Back to live" is always there. At its end the next one is offered. Of a program still on, everything up to 10 s ago can be watched.
+  - If the server can't seek, the app asks it for a later start. Most servers take only whole minutes, so it then moves to the start of a minute.
+  - Past programs aren't in Continue watching. The channel is in Recently watched as usual.
+  - M3U lists can have archives too: the kinds `default`, `append`, `shift`, `flussonic` and `xc`. A kind the app doesn't know means no archive.
 
 ### 3. Movies and series
 - Categories, posters, description, seasons and episodes **[proposed]**
@@ -58,6 +63,7 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
 - TV guide every 12 h, or again after 1 h if it failed or was cut off. "Manual only" means no automatic tries here either. **[proposed]**
 - The guide is downloaded to a temporary file first and read into the database after that, because some servers stop sending after a few seconds. The file is always deleted. **[after check]**
 - A guide that is cut off anyway is used as far as it goes: its channels get the new programs, but keep the later ones they already had, and the other channels keep their old guide. Only a complete guide replaces everything. If a list names several guide addresses, a complete one counts more than a cut one, and the guide is complete once complete ones cover every channel. A page that isn't a guide, or one without current programs, changes nothing. **[after check]**
+- Past programs are kept only for channels with an archive, and only for as many days as it has. If an M3U list doesn't say how many, 5 days are assumed. If an Xtream channel has no past programs in the guide, the server is asked for them when its list of programs is opened. **[after check]**
 - With Xtream, the server is also asked about single channels that have no current program: the one that plays, and those on the screen once the list stands still for half a second. When it moves, only requests already sent are finished. At most two requests at a time, one while something plays, and the same channel again only after 30 minutes. After three failures in a row or a refused login it stops until the app is started again. **[after check]**
 - Manual: pull the list down **[agreed that it exists]**
 - Android picks the exact moment for background work, so the interval isn't to the minute. An outdated list also refreshes when the app opens.
@@ -105,6 +111,7 @@ Android TV and remotes **[agreed]**, bundled lists or channels, accounts and a c
 | First load | the number of items loaded; with Xtream, channels appear before movies and series |
 | Refresh failed | the old list and a "Not updated since…" row with Retry |
 | Channel doesn't work | a message over the picture, Retry and Next channel |
+| Past program refused by the server | "This program isn't available anymore.", Back to live and Retry |
 | No guide data | just the channel name; with very large text the row keeps room for a program, so that nothing jumps |
 
 ## How it's built
@@ -153,9 +160,10 @@ Test data: a generated list of 100k in the code, and a real list used only local
 - The TV guide is 70 MB with 211,550 programs. Only 8,491 of 28,019 channels have a guide id, so most won't show what's on.
 - The server ends the guide after about 13 s, whatever has arrived, and it looks like a normal end (2026-12-30). At full speed all of it arrives in 10.7 s. Written to the database while it loaded, it was cut at 56 MB.
 - One connection is allowed.
+- 61 of 28,019 channels have an archive: 26 for 1 day, 31 for 3 days and 4 for 4 days.
 - For a wrong password the server returns error 512 instead of the usual message.
 - The same field is sometimes a number, sometimes text, sometimes empty. 33 channels have no category.
 - One checked episode has E-AC-3 audio. One checked channel is 720p with H.264 and AAC.
 
 ### Security
-Logins are stored encrypted on the phone and never appear in logs. Links in an M3U list contain the username and password, so they're stored without them and the app adds them back only for playback. Real lists and logins never go into the repo.
+Logins are stored encrypted on the phone and never appear in logs. Links in an M3U list contain the username and password, so they're stored without them and the app adds them back only for playback. The same goes for the links of archives. Real lists and logins never go into the repo.

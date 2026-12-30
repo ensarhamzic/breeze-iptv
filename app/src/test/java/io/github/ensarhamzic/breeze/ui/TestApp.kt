@@ -169,7 +169,8 @@ class TestApp(folder: File) : AutoCloseable {
     val controller by lazy {
         PlayerController(
             stream, FakeSound(), FakeHeadphones(), CoroutineScope(SupervisorJob(scope.coroutineContext.job) + Dispatchers.Main.immediate),
-            SystemClock::uptimeMillis,
+            wallClock = { NOW },
+            clock = SystemClock::uptimeMillis,
         )
     }
 

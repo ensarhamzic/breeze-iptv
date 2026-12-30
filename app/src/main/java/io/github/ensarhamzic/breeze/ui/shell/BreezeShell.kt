@@ -226,6 +226,8 @@ fun BreezeShell(
                     // The picture takes its room, and says itself what is on.
                     hasTitle = uncovered != PicturePlace.TOP,
                     isCovered = isCovered,
+                    onPlayPast = player::openPast,
+                    past = player.past.collectAsStateWithLifecycle().value,
                 )
             }
         },

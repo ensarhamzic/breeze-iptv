@@ -144,6 +144,21 @@
     <string name="next">Next</string>
     <!-- Example: 21:50 Weather -->
     <string name="at_time">%1$s %2$s</string>
+    <string name="programs">Programs</string>
+    <string name="has_archive">Past programs available</string>
+    <string name="no_programs">There are no programs for this channel.</string>
+    <string name="now">Now</string>
+    <string name="watch_from_start">Watch from start</string>
+    <string name="today">Today</string>
+    <string name="yesterday">Yesterday</string>
+    <string name="tomorrow">Tomorrow</string>
+    <!-- When a program was on. Example: 20:00 – 21:00 -->
+    <string name="from_until">%1$s \u2013 %2$s</string>
+    <string name="back_to_live">Back to live</string>
+    <string name="program_over">The program is over.</string>
+    <string name="play_next">Play next</string>
+    <string name="program_failed">This program isn\'t working.</string>
+    <string name="program_gone">This program isn\'t available anymore.</string>
     <string name="opening">Opening</string>
     <string name="connecting">Connecting\u2026</string>
     <string name="reconnecting">Reconnecting\u2026</string>

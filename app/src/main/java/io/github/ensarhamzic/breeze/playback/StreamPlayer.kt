@@ -43,6 +43,8 @@ data class Snapshot(
     val canSeek: Boolean = false,
     /** All of a movie that arrived was played. The time can still run on, up to the length the movie says it has. */
     val isOver: Boolean = false,
+    /** A playlist that can lose its beginning while it plays. [positionMs] is then not how far it has come. */
+    val slides: Boolean = false,
 )
 
 /**
