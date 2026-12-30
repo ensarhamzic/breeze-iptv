@@ -14,8 +14,12 @@ fun inOrder(episodes: List<Episode>): List<Episode> =
 fun bySeason(episodes: List<Episode>): Map<Int, List<Episode>> = inOrder(episodes).groupBy { it.season }
 
 /** What comes after the episode with [key]. Another version of that same one is passed over. */
-fun episodeAfter(episodes: List<Episode>, key: String): Episode? {
-    val ordered = inOrder(episodes)
+fun episodeAfter(episodes: List<Episode>, key: String): Episode? = following(inOrder(episodes), key)
+
+/** The same in the other direction. */
+fun episodeBefore(episodes: List<Episode>, key: String): Episode? = following(inOrder(episodes).asReversed(), key)
+
+private fun following(ordered: List<Episode>, key: String): Episode? {
     val index = ordered.indexOfFirst { it.key == key }
     if (index < 0) return null
     val current = ordered[index]

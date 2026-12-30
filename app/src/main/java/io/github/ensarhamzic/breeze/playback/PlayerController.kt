@@ -80,12 +80,16 @@ class PlayerController(
     private val _state = MutableStateFlow<PlayState>(Idle)
     private val _progress = MutableStateFlow(Progress())
     private val _hasPlayed = MutableStateFlow(false)
+    private val _isAway = MutableStateFlow(false)
 
     val current: StateFlow<Playable?> = _current.asStateFlow()
     val state: StateFlow<PlayState> = _state.asStateFlow()
 
     /** The current item has shown a picture or played sound at least once since it was chosen. */
     val hasPlayed: StateFlow<Boolean> = _hasPlayed.asStateFlow()
+
+    /** Nobody can see the app, not even its small window. */
+    val isAway: StateFlow<Boolean> = _isAway.asStateFlow()
 
     /** Renewed about once a second while a stream is open. */
     val progress: StateFlow<Progress> = _progress.asStateFlow()
@@ -194,6 +198,10 @@ class PlayerController(
     private var onScreen = true
     private var inPicture = false
     private var away = false
+        set(value) {
+            field = value
+            _isAway.value = value
+        }
 
     /**
      * Plays [item] from [startMs], which only counts for a movie. Without it a movie that failed goes on

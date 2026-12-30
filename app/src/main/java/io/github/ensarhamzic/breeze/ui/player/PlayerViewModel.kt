@@ -11,6 +11,7 @@ import io.github.ensarhamzic.breeze.data.db.CatalogDao
 import io.github.ensarhamzic.breeze.data.db.Episode
 import io.github.ensarhamzic.breeze.data.db.programsOn
 import io.github.ensarhamzic.breeze.data.episodeAfter
+import io.github.ensarhamzic.breeze.data.episodeBefore
 import io.github.ensarhamzic.breeze.data.db.GuideDao
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType.LIVE
@@ -125,6 +126,13 @@ class PlayerViewModel(
     /** What comes after [episode]. */
     val nextEpisode: StateFlow<Episode?> = mutableEpisode
         .flatMapLatest { if (it == null) flowOf(null) else after(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
+
+    /** What comes before it. */
+    val previousEpisode: StateFlow<Episode?> = mutableEpisode
+        .flatMapLatest { now ->
+            if (now == null) flowOf(null) else catalog.episodes(now.playlistId, now.seriesKey).map { episodeBefore(it, now.key) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 
     private val mutablePast = MutableStateFlow<Programme?>(null)
@@ -291,6 +299,12 @@ class PlayerViewModel(
 
     /** Plays the episode after this one now. */
     fun playNext() = playNextOr {}
+
+    /** Plays the episode before this one. */
+    fun playPrevious() {
+        val previous = previousEpisode.value ?: return
+        channel.value?.let { watch(it, previous) }
+    }
 
     private fun playNextOr(ifNone: () -> Unit) {
         val now = episode.value ?: return ifNone()

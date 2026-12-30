@@ -34,6 +34,14 @@ class EpisodesTest {
         assertEquals("b", episodeAfter(listOf(episode(1, 0, "a"), episode(1, 0, "b")), "a")?.key)
     }
 
+    @Test fun the_one_before_is_found_in_the_same_way() {
+        val episodes = listOf(episode(1, 1), episode(1, 2), episode(1, 2, "again"), episode(2, 1))
+
+        assertEquals("again", episodeBefore(episodes, "2.1")?.key)
+        assertEquals("1.1", episodeBefore(episodes, "again")?.key)
+        assertNull(episodeBefore(episodes, "1.1"))
+    }
+
     @Test fun the_main_button_plays_the_right_one() {
         val episodes = listOf(episode(0, 1), episode(1, 1), episode(1, 2), episode(2, 1))
         fun choice(vararg watches: Watch) = episodeToPlay(episodes, watches.toList())?.let { it.episode.key to it.resumeMs }
