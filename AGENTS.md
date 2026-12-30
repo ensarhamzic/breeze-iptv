@@ -5,9 +5,9 @@ Open source IPTV player for Android phones and tablets. Xtream Codes and M3U. No
 ## Start here
 
 - [docs/design.md](docs/design.md): what the app does and how it looks. This is the authority.
-- [docs/plan.md](docs/plan.md): the 16 tasks, with exact names, versions, tests and limits.
+- [docs/plan.md](docs/plan.md): the 16 tasks the first version was built in, all done. The code goes before it.
 - [docs/mockup.html](docs/mockup.html): the screens.
-- `.superpowers/sdd/plan/progress.md`: which tasks are done, every decision that changed the plan, and postponed small fixes. Local only, not in git. If it exists, read it before continuing the plan; it and `git log` show where to resume.
+- `.superpowers/sdd/plan/progress.md`: every decision that changed the plan, and postponed small fixes. Local only, not in git. If it exists, read it before changing something it decided.
 
 The owner often writes in Serbian: answer them in plain Serbian. Everything in the repo and the app is in English: screen text, code, comments, commits and docs.
 
@@ -39,11 +39,13 @@ adb -s emulator-5554 shell am start -W -n io.github.ensarhamzic.breeze/.MainActi
   -Pandroid.testInstrumentationRunnerArguments.class=io.github.ensarhamzic.breeze.SearchBenchmark
 ```
 
+`RealListTest` takes `server`, `username` and `password` as such arguments and is skipped without them. Only the owner runs it with a real login. A connected test removes the app and its lists from the device afterwards.
+
 Run only one Gradle build at a time in this folder.
 
 ## Layout
 
-One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the files still to come.
+One module, `app`, package `io.github.ensarhamzic.breeze`.
 
 | Path | Job |
 |---|---|
@@ -65,8 +67,10 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 | `ui/live/` | live TV, and the parts its list shares with movies and series: `ShelfViewModel`, `ShelfScreen`, the category sheet, and the list of a channel's programs. `VisibleGuide` is shared with search |
 | `ui/search/` | one search over channels, movies and series, and the results as you type |
 | `ui/vod/` | movies and series: the grid of posters and the page of each one |
+| `ui/playlist/` | playlists and settings, expiry, licenses |
 | `ui/player/` | the player: picture, controls, gestures, seeking, next episode, full screen, picture in picture; `MediaButtons.kt` answers headsets and the system |
 | `ui/LoadErrorText.kt` | the text for every loading error, for all screens |
+| `.github/workflows/build.yml` | unit tests and a debug APK on every push and pull request. No release signing |
 | `app/src/test/` | unit tests, Robolectric on SDK 35 |
 | `app/src/androidTest/` | device tests and benchmarks; `PlaybackDeviceCheck` needs `server/playback_server.py` running, which also has two whole mock Xtream servers with archives (ports 8092 and 8093) |
 
@@ -86,7 +90,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 - **Some servers can't seek.** They ignore `Range` and send the whole file. `StreamCalls` notices, and the movie then plays from the beginning without a seek bar. The same is done for an mkv whose seek table, at its end, is missing.
 - **A movie can stop without an error.** Media3 lets the time run on to the declared length when the data stops cleanly. `Snapshot.isOver` tells, and `PlayerController` treats it as a lost connection.
 - **Posters are software bitmaps.** With hardware bitmaps, flinging the grid stuttered on the emulator.
-- **Search is a plain scan** with `instr` over `searchName`, not a text index. On an emulator the slowest query on 100,000 items took about 19 ms. Changing `searchText()` means recomputing stored names. The search and the marking of what was found both use `searchWords()`.
+- **Search is a plain scan** with `instr` over `searchName`, not a text index. On an emulator the slowest query on 100,000 items took about 19 ms. It has to walk the index in list order: by key, an M3U list takes twice as long. Changing `searchText()` means recomputing stored names. The search and the marking of what was found both use `searchWords()`.
 - **Every table owned by a playlist** has a foreign key to `Playlist` with cascade delete.
 - **Database changes** need the exported schema in `app/schemas` committed.
 - **Media3 stays at 1.9.0** together with the Jellyfin FFmpeg decoder. Raise both or neither.
