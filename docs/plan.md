@@ -492,7 +492,7 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, then
 
 **Interfaces:** Produces: `suspend fun WatchTracker.resumeAt(item: Playable): Long`, `fun continueWatching(playlistId: Long, type: ItemType): Flow<List<Item>>`, `suspend fun VodViewModel.episodes(seriesKey: String): Map<Int, List<Episode>>`
 
-- [ ] **1.** Write the failing tests:
+- [x] **1.** Write the failing tests:
 ```kotlin
 @Test fun resumes_five_seconds_earlier()      // stopped at 600 s → 595 s
 @Test fun ignores_first_minute()              // 40 s → 0 and not in "Continue watching"
@@ -501,9 +501,9 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, then
 @Test fun m3u_and_xtream_episodes_look_same() // season → episodes by number
 @Test fun detail_works_when_info_fails()      // without a description, Play still works
 ```
-- [ ] **2.** Poster grid from the mockup, at least 104 dp per column. The position is saved every 10 s and on leaving. Without a picture, the name is shown on a color.
-- [ ] **3.** Run the tests, then a movie and an episode on the device.
-- [ ] **4.** Commit: `Add movies and series`
+- [x] **2.** Poster grid from the mockup, at least 104 dp per column. The position is saved every 10 s and on leaving. Without a picture, the name is shown on a color.
+- [x] **3.** Run the tests, then a movie and an episode on the device.
+- [x] **4.** Commit: `Add movies and series`
 
 ### Task 14: search screen
 
