@@ -136,14 +136,14 @@ class M3uParserTest {
 
     @Test
     fun skips_entry_without_url() {
-        val items = media("#EXTINF:-1,Lost\n#EXTINF:-1,Kept\n\n$LIVE_URL\n")
+        val items = media("#EXTINF:-1,Lost\n#EXTINF:-1,Kept\n\n$LIVE_URL\n#EXTINF:-1,--- END ---\n")
 
         assertEquals(listOf("Kept"), items.map { it.name })
     }
 
     @Test
-    fun an_entry_without_its_address_at_the_end_means_cut_off() {
-        for (end in listOf("#EXTINF:-1,Cut off\n", "#EXTINF:-1 tvg-id=\"on", "#EXTINF:-1,Cut off\n#EXTGRP:Kids\n")) {
+    fun an_entry_that_ends_without_a_line_break_means_cut_off() {
+        for (end in listOf("#EXTINF:-1,Cut off", "#EXTINF:-1 tvg-id=\"on", "#EXTINF:-1,Cut off\n#EXTGRP:Ki")) {
             val entries = parseM3u(Buffer().writeUtf8("#EXTINF:-1,One\n$LIVE_URL\n$end")).iterator()
 
             assertEquals("One", (entries.next() as M3uEntry.Media).name)

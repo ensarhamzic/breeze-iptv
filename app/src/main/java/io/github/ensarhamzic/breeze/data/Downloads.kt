@@ -20,8 +20,9 @@ import okio.source
 /** How much of one file is loaded. The largest guide seen has 74 MB. */
 private const val MAX_SIZE = 512L * 1024 * 1024
 
-/** What stays free on the device, because the rest of it needs room too. */
-private const val MIN_FREE = 200L * 1024 * 1024
+/** What stays free on the device, because the rest of it needs room too. A list matters more than a guide. */
+private const val FREE_FOR_GUIDE = 200L * 1024 * 1024
+internal const val FREE_FOR_LIST = 50L * 1024 * 1024
 
 /** How much is read at once, and after how much the free space is looked at again. */
 private const val PIECE = 64L * 1024
@@ -34,10 +35,11 @@ private const val BEGINNING = 8L * 1024
  * Downloads to a file in [folder] first, as fast as it comes, because some servers end the answer after a few
  * seconds, whatever has arrived. The files can hold logins, so none of them stays.
  *
- * Nothing else may be in [folder]. [maxSize] is how much of one file is loaded.
+ * Nothing else may be in [folder]. [minFree] is how much space must stay free, and [maxSize] is how much of one file is loaded.
  */
 class Downloads(
     private val folder: File,
+    private val minFree: Long = FREE_FOR_GUIDE,
     private val freeSpace: () -> Long = folder::getUsableSpace,
     private val maxSize: Long = MAX_SIZE,
 ) {
@@ -68,7 +70,7 @@ class Downloads(
         val file = File(folder, name)
         try {
             folder.mkdirs()
-            if (freeSpace() < MIN_FREE) throw LoadException(LoadError.STORAGE)
+            if (freeSpace() < minFree) throw LoadException(LoadError.STORAGE)
             http.load(
                 request,
                 badLoginCodes,
@@ -123,7 +125,7 @@ class Downloads(
             unchecked += count
             if (unchecked >= CHECK_EVERY) {
                 unchecked = 0
-                if (freeSpace() < MIN_FREE) throw LoadException(LoadError.STORAGE)
+                if (freeSpace() < minFree) throw LoadException(LoadError.STORAGE)
             }
         }
         throw LoadException(LoadError.INTERRUPTED)

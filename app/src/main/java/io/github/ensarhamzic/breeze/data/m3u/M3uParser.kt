@@ -37,14 +37,15 @@ data class SeriesPart(val title: String, val season: Int, val number: Int)
 /** The message never quotes the content, which can hold logins. */
 class NotAPlaylistException : Exception("Not a playlist")
 
-/** The list ends with an entry whose address never came. */
+/** The list ends in the middle of a line, and the address of an entry never came. */
 class CutOffException : IOException("Cut off")
 
 /**
  * Reads the entries one at a time as the sequence is consumed, which works only once. The caller
  * closes [source]. Throws [NotAPlaylistException] if the content is not a playlist, and passes on
- * what [source] throws. A list has no mark at its end, so one that was cut off shows only if it happened
- * before the address of an entry: that is a [CutOffException].
+ * what [source] throws. A list has no mark at its end, so one that was cut off shows only if it stops in
+ * the middle of a line before the address of an entry: that is a [CutOffException]. Some lists close with a whole
+ * line that looks like an entry.
  *
  * No more than [MAX_LINE] of a line is held in memory. A longer one loses its middle, and with it the
  * value that was there; an entry whose address is that long is left out.
@@ -73,8 +74,8 @@ fun parseM3u(source: BufferedSource): Sequence<M3uEntry> = sequence {
                 info = null
             }
         }
+        if (!read.isWhole && line.isNotEmpty() && info != null) throw CutOffException()
     }
-    if (info != null) throw CutOffException()
 }.constrainOnce()
 
 /** In bytes. Honest lines are far shorter, except for some with an image in them. */
@@ -112,33 +113,40 @@ internal fun skipToContent(source: BufferedSource) {
     throw NotAPlaylistException()
 }
 
-/** If the line was too long, the part that was left out was at [gap] in [text]. Otherwise it is -1. */
-private class Line(val text: String, val gap: Int = -1)
+/**
+ * If the line was too long, the part that was left out was at [gap] in [text]. Otherwise it is -1. [isWhole] if
+ * there was a line break at its end.
+ */
+private class Line(val text: String, val isWhole: Boolean, val gap: Int = -1)
 
 private fun readLine(source: BufferedSource): Line? {
     val end = source.indexOf(LINE_FEED, 0, MAX_LINE + 1)
     if (end >= 0) {
         val text = source.readUtf8(end)
         source.skip(1)
-        return Line(text.trim())
+        return Line(text.trim(), isWhole = true)
     }
     if (!source.request(MAX_LINE + 1)) {
-        return if (source.exhausted()) null else Line(source.readUtf8().trim())
+        return if (source.exhausted()) null else Line(source.readUtf8().trim(), isWhole = false)
     }
     // A cut can go through a character, which then reads as a replacement character.
     val start = source.readUtf8(MAX_LINE - LINE_END).trimStart()
-    return Line(start + readLineEnd(source).trimEnd(), gap = start.length)
+    val (rest, isWhole) = readLineEnd(source)
+    return Line(start + rest.trimEnd(), isWhole, gap = start.length)
 }
 
-/** The last [LINE_END] bytes of the line. What comes before them is dropped as it arrives. */
-private fun readLineEnd(source: BufferedSource): String {
+/**
+ * The last [LINE_END] bytes of the line, and whether there was a line break. What comes before them is dropped as
+ * it arrives.
+ */
+private fun readLineEnd(source: BufferedSource): Pair<String, Boolean> {
     while (true) {
         val end = source.buffer.indexOf(LINE_FEED)
         val size = if (end >= 0) end else source.buffer.size
         if (size > LINE_END) source.skip(size - LINE_END)
         val kept = minOf(size, LINE_END)
-        if (end >= 0) return source.readUtf8(kept).also { source.skip(1) }
-        if (!source.request(kept + 1)) return source.readUtf8()
+        if (end >= 0) return source.readUtf8(kept).also { source.skip(1) } to true
+        if (!source.request(kept + 1)) return source.readUtf8() to false
     }
 }
 

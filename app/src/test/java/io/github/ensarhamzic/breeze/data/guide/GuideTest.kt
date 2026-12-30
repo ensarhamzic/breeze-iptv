@@ -108,7 +108,7 @@ class GuideTest {
     }
 
     private fun importer(maxSize: Long = 512_000_000, freeSpace: () -> Long = { 10_000_000_000 }) =
-        GuideImporter(db, playlists, OkHttpClient(), Downloads(downloads, freeSpace, maxSize), clock = { NOW })
+        GuideImporter(db, playlists, OkHttpClient(), Downloads(downloads, freeSpace = freeSpace, maxSize = maxSize), clock = { NOW })
 
     @After fun close() {
         runBlocking { scope.coroutineContext.job.cancelAndJoin() }

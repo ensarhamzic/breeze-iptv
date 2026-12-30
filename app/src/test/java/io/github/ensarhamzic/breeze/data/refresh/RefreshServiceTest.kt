@@ -2,6 +2,7 @@ package io.github.ensarhamzic.breeze.data.refresh
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import io.github.ensarhamzic.breeze.data.Downloads
+import io.github.ensarhamzic.breeze.data.FREE_FOR_LIST
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.Category
@@ -265,13 +266,22 @@ class RefreshServiceTest {
     @Test fun an_m3u_that_ends_within_an_entry_keeps_the_old_list() = runBlocking {
         val id = addM3u()
         oldItems(id, 100)
-        reply("/list", channels(99) + channel(100).substringBefore("http"))
+        reply("/list", channels(99) + channel(100).substringBefore(" 100"))
 
         assertEquals(Failed(LoadError.INTERRUPTED), service.refresh(id))
 
         assertOldKept(100)
         assertNothingStaged()
         assertEquals("INTERRUPTED", row(id).lastError)
+    }
+
+    @Test fun a_closing_line_without_an_address_does_not_stop_a_list() = runBlocking {
+        val id = addM3u()
+        reply("/list", channels(3) + "#EXTINF:-1,END\n")
+
+        assertEquals(Idle, service.refresh(id))
+
+        assertEquals(3, count("Item"))
     }
 
     private fun files(): List<File> = lists.walk().filter { it.isFile }.toList()
@@ -326,11 +336,14 @@ class RefreshServiceTest {
     @Test fun an_m3u_that_is_too_large_or_has_no_room_keeps_the_old_list() = runBlocking {
         val id = addM3u()
         oldItems(id, 2)
-        reply("/list", channels(5_000))
+        // More than what is written before the space is looked at again.
+        reply("/list", channels(20_000))
         val m3u = M3uClient(OkHttpClient())
         for ((downloads, error) in listOf(
             Downloads(lists, maxSize = 100_000) to LoadError.INTERRUPTED,
-            Downloads(lists, freeSpace = { 199L * 1024 * 1024 }) to LoadError.STORAGE,
+            Downloads(lists, FREE_FOR_LIST, freeSpace = { FREE_FOR_LIST - 1 }) to LoadError.STORAGE,
+            // It gets full on the way.
+            Downloads(lists, FREE_FOR_LIST, freeSpace = { if (files().isEmpty()) FREE_FOR_LIST else 0 }) to LoadError.STORAGE,
         )) {
             val importer = CatalogImporter(db, playlists, XtreamClient(OkHttpClient()), m3u, labels, downloads)
             assertEquals(Failed(error), importer.refresh(id, null, {}, {}, {}).state)
