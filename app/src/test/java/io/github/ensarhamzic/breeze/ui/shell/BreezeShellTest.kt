@@ -81,7 +81,7 @@ class BreezeShellTest {
             // The control for looking into what is saved.
             rememberSaveable { "saved-control" }
             BreezeTheme(dark = true) {
-                BreezeShell(app.playlists, { app.live() }, app::vod, app::detail, { app.player() }, pictures, load, navController)
+                BreezeShell(app.playlists, { app.live() }, app::vod, app::detail, { app.search() }, { app.player() }, pictures, load, navController)
             }
         }
     }
@@ -272,7 +272,7 @@ class BreezeShellTest {
         startWithPlaylist()
         rule.onNode(hasText("Movies") and isSelectable()).performClick()
         rule.onNode(hasText("Search") and isSelectable()).performClick()
-        rule.onNodeWithText("Not ready yet.").assertIsDisplayed()
+        rule.onNodeWithText("Channels, movies and series").assertIsDisplayed()
 
         back()
 

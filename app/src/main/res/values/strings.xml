@@ -16,7 +16,14 @@
     <string name="tab_movies">Movies</string>
     <string name="tab_series">Series</string>
     <string name="tab_search">Search</string>
-    <string name="not_ready">Not ready yet.</string>
+    <string name="search_hint">Channels, movies and series</string>
+    <string name="clear">Clear</string>
+    <string name="nothing_found">Nothing found for \u201c%1$s\u201d.</string>
+    <string name="found_channels">Channels</string>
+    <!-- When only so many were looked for. -->
+    <string name="count_or_more">%1$,d+</string>
+    <!-- Read out for a button. Example: Channels: Show all -->
+    <string name="button_of">%1$s: %2$s</string>
     <plurals name="items_loaded">
         <item quantity="one">%1$,d item loaded</item>
         <item quantity="other">%1$,d items loaded</item>

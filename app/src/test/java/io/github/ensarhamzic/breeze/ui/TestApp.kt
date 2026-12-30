@@ -37,6 +37,7 @@ import io.github.ensarhamzic.breeze.playback.FakeSound
 import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
 import io.github.ensarhamzic.breeze.ui.player.PlayerViewModel
+import io.github.ensarhamzic.breeze.ui.search.SearchViewModel
 import io.github.ensarhamzic.breeze.ui.vod.DetailViewModel
 import io.github.ensarhamzic.breeze.ui.vod.VodViewModel
 import java.io.File
@@ -157,6 +158,10 @@ class TestApp(folder: File) : AutoCloseable {
     /** What the page of a movie or series works with. */
     fun detail(type: ItemType, key: String) =
         DetailViewModel(type, key, playlists, db.libraryDao(), db.catalogDao(), details).also { models += it }
+
+    /** What the Search tab works with. */
+    fun search(catalog: CatalogDao = db.catalogDao(), clock: () -> Long = { NOW }) =
+        SearchViewModel(playlists, catalog, db.libraryDao(), db.guideDao(), gaps(clock), clock).also { models += it }
 
     val stream = FakePlayer(SystemClock::uptimeMillis)
 

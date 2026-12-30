@@ -19,6 +19,7 @@ import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.data.db.Shelf
 import io.github.ensarhamzic.breeze.data.db.Watch
 import io.github.ensarhamzic.breeze.data.db.neighbor
+import io.github.ensarhamzic.breeze.data.db.neighborIn
 import io.github.ensarhamzic.breeze.data.db.nowLaterOn
 import io.github.ensarhamzic.breeze.data.db.placeOn
 import io.github.ensarhamzic.breeze.data.db.recentKeys
@@ -154,9 +155,9 @@ class PlayerViewModel(
 
     /**
      * The list that the channel was opened from. [recent] is its order at that time if it is the one of
-     * what was watched recently, because watching changes it.
+     * what was watched recently, because watching changes it. [found] is what a search found instead.
      */
-    private data class Origin(val shelf: Shelf, val recent: List<String>? = null)
+    private data class Origin(val shelf: Shelf, val recent: List<String>? = null, val found: List<String>? = null)
 
     private val origin = MutableStateFlow(Origin(Shelf.All))
 
@@ -223,6 +224,14 @@ class PlayerViewModel(
         }
     }
 
+    /** Plays [channel], which is one of those that a search [found]. The others are its neighbors. */
+    fun openFound(channel: Item, found: List<String>) {
+        origin.value = Origin(Shelf.All, found = found)
+        place = 0
+        screen.isAlwaysWhole = false
+        start(channel)
+    }
+
     /** Plays [item], which is a movie, or this [episode] of a series, where it was left or [fromStart]. */
     fun watch(item: Item, episode: Episode? = null, fromStart: Boolean = false) {
         screen.isAlwaysWhole = true
@@ -269,6 +278,9 @@ class PlayerViewModel(
     private fun isCurrent(channel: Item) = this.channel.value.let { it?.playlistId == channel.playlistId && it.key == channel.key }
 
     private suspend fun next(channel: Item, origin: Origin, step: Int): Placed? {
+        if (origin.found != null) {
+            return library.neighborIn(origin.found, channel.playlistId, LIVE, channel.key, step)?.let { Placed(it, 0) }
+        }
         val order = origin.recent
         if (order == null || channel.key !in order) {
             return library.neighbor(channel.playlistId, LIVE, origin.shelf, channel.key, step, place)

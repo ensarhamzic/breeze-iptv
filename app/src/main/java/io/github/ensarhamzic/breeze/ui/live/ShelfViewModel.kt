@@ -58,6 +58,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** The items of one shelf. Another shelf is another object, with its own place in the list. */
 class ItemList(val playlistId: Long, val shelf: Shelf, val items: Flow<PagingData<Item>>)
 
+/** Turns the stored addresses of [playlist] into real ones. Null if the login cannot be read. */
+internal fun PlaylistRepository.urlsOf(playlist: Flow<Playlist?>): Flow<StreamUrls?> = playlist
+    // A row is read again for many reasons, and opening the login takes a while.
+    .distinctUntilChanged { old, new -> old?.id == new?.id && old?.secret.contentEquals(new?.secret) }
+    .map {
+        try {
+            it?.let { StreamUrls(source(it)) }
+        } catch (e: SecretLostException) {
+            null
+        }
+    }
+
 /** Something the person should know about the list they see. */
 sealed interface Notice {
     /** The list is from [updatedAt], or has never loaded in full. */
@@ -126,7 +138,7 @@ class CategoryNames(private val categories: List<CategoryCount>, private val pre
 @OptIn(ExperimentalCoroutinesApi::class)
 abstract class ShelfViewModel(
     val type: ItemType,
-    private val playlists: PlaylistRepository,
+    playlists: PlaylistRepository,
     protected val library: LibraryDao,
     private val settings: SettingsStore,
     private val refresh: RefreshService,
@@ -156,17 +168,7 @@ abstract class ShelfViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     /** Turns the stored address of a picture into the real one. Null if the login cannot be read. */
-    val urls: StateFlow<StreamUrls?> = active
-        // A row is read again for many reasons, and opening the login takes a while.
-        .distinctUntilChanged { old, new -> old?.id == new?.id && old?.secret.contentEquals(new?.secret) }
-        .map { playlist ->
-            try {
-                playlist?.let { StreamUrls(playlists.source(it)) }
-            } catch (e: SecretLostException) {
-                null
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val urls: StateFlow<StreamUrls?> = playlists.urlsOf(active).stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val mutableUndo = MutableStateFlow<Undo?>(null)
     val undo: StateFlow<Undo?> = mutableUndo.asStateFlow()

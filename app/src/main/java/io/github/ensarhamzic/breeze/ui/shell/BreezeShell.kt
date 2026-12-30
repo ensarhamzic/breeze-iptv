@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
@@ -50,8 +49,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -79,12 +76,13 @@ import io.github.ensarhamzic.breeze.ui.player.PlayerPane
 import io.github.ensarhamzic.breeze.ui.player.PlayerViewModel
 import io.github.ensarhamzic.breeze.ui.player.PlayerWindow
 import io.github.ensarhamzic.breeze.ui.player.rememberSmallWindow
+import io.github.ensarhamzic.breeze.ui.search.SearchScreen
+import io.github.ensarhamzic.breeze.ui.search.SearchViewModel
 import io.github.ensarhamzic.breeze.ui.vod.DetailViewModel
 import io.github.ensarhamzic.breeze.ui.vod.MovieDetailScreen
 import io.github.ensarhamzic.breeze.ui.vod.PosterGridScreen
 import io.github.ensarhamzic.breeze.ui.vod.SeriesDetailScreen
 import io.github.ensarhamzic.breeze.ui.vod.VodViewModel
-import kotlin.reflect.KClass
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 
@@ -107,20 +105,27 @@ import kotlinx.serialization.Serializable
 
 @Serializable data class SeriesDetail(val key: String)
 
-/** [page] is what is opened from there, and belongs to it. */
-private enum class Tab(val route: Any, @StringRes val label: Int, @DrawableRes val icon: Int, val page: KClass<*>? = null) {
+private enum class Tab(val route: Any, @StringRes val label: Int, @DrawableRes val icon: Int) {
     LIVE(Live, R.string.tab_live, R.drawable.ic_live),
-    MOVIES(Movies, R.string.tab_movies, R.drawable.ic_movies, MovieDetail::class),
-    SERIES(Series, R.string.tab_series, R.drawable.ic_series, SeriesDetail::class),
+    MOVIES(Movies, R.string.tab_movies, R.drawable.ic_movies),
+    SERIES(Series, R.string.tab_series, R.drawable.ic_series),
     SEARCH(Search, R.string.tab_search, R.drawable.ic_search),
 }
 
-private fun NavDestination.isPageOf(tab: Tab) = tab.page?.let { hasRoute(it) } == true
+/** The page of a movie or series. It belongs to the tab that it was opened from, which is right below it. */
+private val NavDestination.isPage get() = hasRoute<MovieDetail>() || hasRoute<SeriesDetail>()
+
+private fun tabOf(destination: NavDestination?, below: NavDestination?): Tab? {
+    val root = if (destination?.isPage == true) below else destination
+    return Tab.entries.firstOrNull { root?.hasRoute(it.route::class) == true }
+}
+
+private val NavHostController.tab: Tab? get() = tabOf(currentDestination, previousBackStackEntry?.destination)
 
 /** What can be watched on this destination. */
 private val NavDestination.watchable: ItemType?
     get() = when {
-        hasRoute<Live>() -> ItemType.LIVE
+        hasRoute<Live>() || hasRoute<Search>() -> ItemType.LIVE
         hasRoute<MovieDetail>() -> ItemType.MOVIE
         hasRoute<SeriesDetail>() -> ItemType.SERIES
         else -> null
@@ -132,8 +137,8 @@ private val railFrom = 840.dp
 /**
  * The menu and the screens. Every screen keeps clear of the system bars and the keyboard by itself;
  * what the menu already covers is taken off for it. [live] makes what is behind the Live tab, [vod] what is
- * behind Movies and Series, [detail] what is behind the page of one of them, [watch] what is behind the
- * player, and [load] starts loading a playlist in the background.
+ * behind Movies and Series, [detail] what is behind the page of one of them, [search] what is behind Search,
+ * [watch] what is behind the player, and [load] starts loading a playlist in the background.
  */
 @Composable
 fun BreezeShell(
@@ -141,6 +146,7 @@ fun BreezeShell(
     live: () -> LiveViewModel,
     vod: (ItemType) -> VodViewModel,
     detail: (type: ItemType, key: String) -> DetailViewModel,
+    search: () -> SearchViewModel,
     watch: () -> PlayerViewModel,
     pictures: Pictures,
     load: (playlistId: Long) -> Unit,
@@ -157,16 +163,23 @@ fun BreezeShell(
     PlayerWindow(player)
     val smallWindow = rememberSmallWindow(player)
 
-    val destination = navController.currentBackStackEntryAsState().value?.destination
-    val selected = Tab.entries.firstOrNull { destination != null && (destination.hasRoute(it.route::class) || destination.isPageOf(it)) }
+    val entry = navController.currentBackStackEntryAsState().value
+    val destination = entry?.destination
+    val selected = remember(entry) { tabOf(destination, navController.previousBackStackEntry?.destination) }
     // The first frame does not have a destination yet.
     val menu = selected != null || (destination == null && start == Live)
     val open = { tab: Tab -> navController.open(tab) }
 
-    // Nothing is watched, and nothing is heard, anywhere but in Live and on the page of what is watched.
-    val channel = player.channel.collectAsStateWithLifecycle().value.takeIf { destination == null || it?.type == destination.watchable }
+    // Nothing is watched, and nothing is heard, anywhere but in the place it was opened from: Live, Search, and
+    // the page of what is watched.
+    var here by rememberSaveable { mutableStateOf<String?>(null) }
+    val hasLeft = destination != null && here != null && here != destination.route
+    val channel = player.channel.collectAsStateWithLifecycle().value
+        .takeIf { destination == null || (!hasLeft && it?.type == destination.watchable) }
     LaunchedEffect(destination) {
-        if (destination != null && player.channel.value?.type != destination.watchable) player.close()
+        if (destination == null) return@LaunchedEffect
+        if (hasLeft || player.channel.value?.type != destination.watchable) player.close()
+        here = destination.route
     }
     // A movie that was closed leaves the screen dark until the phone has turned back.
     val isLeaving = channel == null && player.screen.isTurning
@@ -198,6 +211,14 @@ fun BreezeShell(
             Screens(
                 navController, start, playlists, live, vod, detail, load, pictures, watched = channel, player::watch,
                 Modifier.fillMaxSize().consumeWindowInsets(bar.union(left).union(picture)),
+                searchScreen = {
+                    SearchScreen(
+                        viewModel { search() }, pictures, player::openFound,
+                        onOpen = { navController.openPage(Tab.SEARCH, if (it.type == ItemType.MOVIE) MovieDetail(it.key) else SeriesDetail(it.key)) },
+                        playing = channel,
+                        isCovered = isCovered,
+                    )
+                },
             ) { model ->
                 LiveScreen(
                     model, pictures, player::open,
@@ -232,10 +253,12 @@ private fun Screens(
     watched: Item?,
     onWatch: (item: Item, episode: Episode?, fromStart: Boolean) -> Unit,
     modifier: Modifier,
+    searchScreen: @Composable () -> Unit,
     liveScreen: @Composable (LiveViewModel) -> Unit,
 ) {
     // The graph is made once, so it must not hold on to the first one of these.
     val showLive by rememberUpdatedState(liveScreen)
+    val showSearch by rememberUpdatedState(searchScreen)
     val inPlayer by rememberUpdatedState(watched)
     // The player belongs to the page of the same type, so that need not be compared.
     NavHost(
@@ -260,7 +283,7 @@ private fun Screens(
                 viewModel { detail(ItemType.MOVIE, key) }, pictures,
                 isWatched = inPlayer?.key == key,
                 onPlay = { movie, fromStart -> onWatch(movie, null, fromStart) },
-                onBack = { navController.leavePage(Tab.MOVIES) },
+                onBack = { navController.leavePage() },
             )
         }
         composable<SeriesDetail> { entry ->
@@ -269,10 +292,13 @@ private fun Screens(
                 viewModel { detail(ItemType.SERIES, key) }, pictures,
                 isWatched = inPlayer?.key == key,
                 onWatch,
-                onBack = { navController.leavePage(Tab.SERIES) },
+                onBack = { navController.leavePage() },
             )
         }
-        composable<Search> { NotReady(Tab.SEARCH, navController) }
+        composable<Search> {
+            BackToLive(navController)
+            showSearch()
+        }
         composable<AddPlaylist> { entry ->
             val editId = entry.toRoute<AddPlaylist>().editId
             AddPlaylistScreen(viewModel { AddPlaylistViewModel(playlists, load, editId) }) { result ->
@@ -289,7 +315,7 @@ private fun Screens(
 
 /** Live always stays at the bottom of the stack, and every tab keeps its state. The tab of a page leads back to all of them. */
 private fun NavHostController.open(tab: Tab) {
-    if (currentDestination?.isPageOf(tab) == true) return leavePage(tab)
+    if (currentDestination?.isPage == true && this.tab == tab) return leavePage()
     navigate(tab.route) {
         popUpTo<Live> { saveState = true }
         launchSingleTop = true
@@ -303,8 +329,8 @@ private fun NavHostController.openPage(tab: Tab, page: Any) {
 }
 
 /** Does nothing if the page was already left. */
-private fun NavHostController.leavePage(tab: Tab) {
-    if (currentDestination?.isPageOf(tab) == true) popBackStack()
+private fun NavHostController.leavePage() {
+    if (currentDestination?.isPage == true) popBackStack()
 }
 
 @Composable
@@ -364,23 +390,6 @@ private fun MenuItem(
             textAlign = TextAlign.Center,
             maxLines = 1,
             style = MaterialTheme.typography.labelSmall,
-        )
-    }
-}
-
-@Composable
-private fun NotReady(tab: Tab, navController: NavHostController) {
-    BackToLive(navController)
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 18.dp, vertical = 12.dp)) {
-        Text(
-            stringResource(tab.label),
-            Modifier.semantics { heading() },
-            style = MaterialTheme.typography.headlineSmall,
-        )
-        Text(
-            stringResource(R.string.not_ready),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
         )
     }
 }

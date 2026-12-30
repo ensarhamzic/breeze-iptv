@@ -40,6 +40,7 @@ import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.playback.watchFor
 import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
 import io.github.ensarhamzic.breeze.ui.player.PlayerViewModel
+import io.github.ensarhamzic.breeze.ui.search.SearchViewModel
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.vod.DetailViewModel
 import io.github.ensarhamzic.breeze.ui.vod.VodViewModel
@@ -151,6 +152,8 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
         type, playlists, db.libraryDao(), settings, refresh, tracker,
         load = { id, acceptSmaller -> loadPlaylist(id, acceptSmaller) },
     )
+
+    fun searchViewModel() = SearchViewModel(playlists, db.catalogDao(), db.libraryDao(), db.guideDao(), guideGaps)
 
     fun detailViewModel(type: ItemType, key: String) =
         DetailViewModel(type, key, playlists, db.libraryDao(), db.catalogDao(), vodDetails)

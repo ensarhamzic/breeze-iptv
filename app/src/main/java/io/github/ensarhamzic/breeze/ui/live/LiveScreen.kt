@@ -92,7 +92,7 @@ private fun Channels(
         combine(rows, loaded) { visible, now -> visible.mapNotNull { now.items.getOrNull(it) } }
             .collect(live::showing)
     }
-    KeepInSight(playing, seen, list, channels) { live.placeOn(state.list, it) }
+    KeepInSight(playing, seen, list) { channels.placeOf(it) ?: live.placeOn(state.list, it) }
     val favorites by live.favorites.collectAsStateWithLifecycle()
     val urls by live.urls.collectAsStateWithLifecycle()
     val guide by live.guide.collectAsStateWithLifecycle()

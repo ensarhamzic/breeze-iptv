@@ -8,11 +8,8 @@ import androidx.room.RawQuery
 import androidx.room.RoomRawQuery
 import androidx.room.Transaction
 import androidx.room.Update
-import io.github.ensarhamzic.breeze.data.searchText
+import io.github.ensarhamzic.breeze.data.searchWords
 import kotlinx.coroutines.flow.Flow
-
-private const val MAX_WORDS = 6
-private val whitespace = Regex("\\s+")
 
 @Dao
 interface CatalogDao {
@@ -94,6 +91,10 @@ interface CatalogDao {
     @Insert
     suspend fun insertCategories(categories: List<Category>)
 
+    /** Of all types, hidden ones too. */
+    @Query("SELECT * FROM Category WHERE playlistId = :playlistId")
+    fun categories(playlistId: Long): Flow<List<Category>>
+
     @Insert
     suspend fun insertEpisodes(episodes: List<Episode>)
 
@@ -134,7 +135,7 @@ suspend fun CatalogDao.search(
     query: String,
     limit: Int = 200,
 ): List<Item> {
-    val words = searchText(query).split(whitespace).filter { it.isNotEmpty() }.take(MAX_WORDS)
+    val words = searchWords(query)
     if (words.isEmpty()) return emptyList()
 
     // instr, not LIKE, so that % and _ in a query are ordinary characters.

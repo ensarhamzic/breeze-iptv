@@ -16,6 +16,7 @@ import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 
 // What the person made of a playlist. These rows name items and categories without a foreign key to
 // them, so they survive a refresh, and also a channel that is away for a while.
@@ -338,6 +339,14 @@ suspend fun LibraryDao.recentNeighbor(order: List<String>, playlistId: Long, typ
     val recent = shortList(playlistId, type, Shelf.Recent).associateBy { it.key }
     val from = order.indexOf(key)
     return (1 until order.size).firstNotNullOfOrNull { recent[order[(from + it * step).mod(order.size)]] }
+}
+
+/** The same for an [order] that comes from a search, where only the playlist can take something away. */
+suspend fun LibraryDao.neighborIn(order: List<String>, playlistId: Long, type: ItemType, key: String, step: Int): Item? {
+    val existing = existing(playlistId, type, order).toSet()
+    val from = order.indexOf(key)
+    val next = (1 until order.size).map { order[(from + it * step).mod(order.size)] }.firstOrNull { it in existing }
+    return next?.let { item(playlistId, type, it).first() }
 }
 
 /** The place of an item on [shelf], or null if it is not there. */

@@ -148,36 +148,39 @@ private val settling = 500.milliseconds
 
 /**
  * Moves the list when [playing] changes, but no more than it takes to see that channel. [find] gives
- * the place of one that is not loaded. [seen] remembers for which channel that was done, for as long as
- * the list is only away or made again.
+ * its place, and [above] how much at the top of the list is covered. [seen] remembers for which channel that
+ * was done, for as long as the list is only away or made again.
  */
 @Composable
 internal fun KeepInSight(
     playing: Item?,
     seen: MutableState<String?>,
     list: LazyListState,
-    channels: LazyPagingItems<Item>,
+    above: () -> Int = { 0 },
     find: suspend (key: String) -> Int?,
 ) = LaunchedEffect(list, playing?.playlistId, playing?.key) {
     val key = playing?.key ?: return@LaunchedEffect
     val name = "${playing.playlistId} $key"
     if (seen.value == name) return@LaunchedEffect
-    val place = channels.itemSnapshotList.find(listOf(key))?.place ?: find(key)
+    val place = find(key)
     seen.value = name
     if (place == null) return@LaunchedEffect
     // The picture above the list makes it shorter only with the next layout.
     withTimeoutOrNull(settling) {
-        snapshotFlow { list.layoutInfo.viewportSize }.collect { list.showRow(place) }
+        snapshotFlow { list.layoutInfo.viewportSize }.collect { list.showRow(place, above()) }
     }
 }
 
-private suspend fun LazyListState.showRow(index: Int) {
+/** The place of the item with [key], if it is loaded. */
+internal fun LazyPagingItems<Item>.placeOf(key: String): Int? = itemSnapshotList.find(listOf(key))?.place
+
+private suspend fun LazyListState.showRow(index: Int, above: Int) {
     val rows = layoutInfo.visibleItemsInfo
     val row = rows.firstOrNull { it.index == index }
     val end = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
     when {
-        row != null && row.offset >= 0 && row.offset + row.size <= end -> Unit
-        index <= firstVisibleItemIndex -> scrollToItem(index)
+        row != null && row.offset >= above && row.offset + row.size <= end -> Unit
+        index <= firstVisibleItemIndex -> scrollToItem(index, -above)
         else -> {
             val height = (row ?: rows.lastOrNull())?.size ?: 0
             scrollToItem(index, -(end - height).coerceAtLeast(0))

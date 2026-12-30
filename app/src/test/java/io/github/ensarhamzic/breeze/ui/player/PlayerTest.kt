@@ -64,15 +64,20 @@ abstract class PlayerTest {
 
     protected fun start(vararg channels: Item): Long {
         val id = app.playlistWith(channels.toList())
+        show()
+        awaitText(channels.first().name)
+        return id
+    }
+
+    /** Also for an activity that was made again. */
+    protected fun show() {
         rule.activityRule.scenario.onActivity { activity ->
             activity.setContent {
                 BreezeTheme(dark = true) {
-                    BreezeShell(app.playlists, { app.live() }, app::vod, app::detail, { app.player().also { player = it } }, pictures, {})
+                    BreezeShell(app.playlists, { app.live() }, app::vod, app::detail, { app.search() }, { app.player().also { player = it } }, pictures, {})
                 }
             }
         }
-        awaitText(channels.first().name)
-        return id
     }
 
     protected fun startWithThree() = start(channel("1"), channel("2"), channel("3"))

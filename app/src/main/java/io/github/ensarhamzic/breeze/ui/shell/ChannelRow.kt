@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,7 +55,8 @@ val rowShape = RoundedCornerShape(14.dp)
 /**
  * A channel in a list, with [programme] as of [at] if it is known. With [mayHaveGuide] there is room
  * for one, so that the row does not grow when it arrives. That only makes a difference with large
- * text: otherwise the logo is higher than the text. [isPlaying] marks the one that is watched. [trailing] is a button of 48 dp.
+ * text: otherwise the logo is higher than the text. Without a program, [about] is in its place. [title] is the
+ * [name] with parts of it marked. [isPlaying] marks the one that is watched. [trailing] is a button of 48 dp.
  */
 @Composable
 fun ChannelRow(
@@ -65,6 +67,8 @@ fun ChannelRow(
     programme: Programme? = null,
     at: Long = 0,
     mayHaveGuide: Boolean = programme != null,
+    about: String? = null,
+    title: AnnotatedString? = null,
     isPlaying: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -85,23 +89,24 @@ fun ChannelRow(
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                name,
+                title ?: AnnotatedString(name),
                 color = if (isPlaying) MaterialTheme.colorScheme.primary else Color.Unspecified,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = typography.bodyMedium,
             )
-            if (programme != null) {
+            val below = programme?.title ?: about
+            if (below != null) {
                 Text(
-                    programme.title,
+                    below,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = typography.bodySmall,
                 )
-                Progress(progressOf(programme, at))
             }
+            if (programme != null) Progress(progressOf(programme, at))
         }
         // A button is higher than the logo by the little that there is around the row anyway.
         if (trailing != null) {
