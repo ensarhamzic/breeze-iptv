@@ -528,12 +528,12 @@ Asked for by the owner. Built after they have tried live TV.
 
 **Files:** Create: `playback/CatchUp.kt`, `ui/live/ProgramSheet.kt`. Modify: `XtreamClient.kt`, `M3uParser.kt`, `Entities.kt`, `GuideImporter.kt`, `ChannelRow.kt`, the player screen. Test: `playback/CatchUpTest.kt`, `data/guide/GuideTest.kt`
 
-- [ ] **1.** Write the failing tests: links for Xtream and for every M3U type, the server's time zone, the guide window per channel, no login in stored links.
-- [ ] **2.** Read which channels have an archive and for how many days: `tv_archive` and `tv_archive_duration` for Xtream; `catchup`, `catchup-days` and `catchup-source` for M3U.
-- [ ] **3.** Keep past programs only for those channels, for as many days as the archive has. Measure the guide import and the database size again.
-- [ ] **4.** A clock marks a channel with an archive. Its programs are listed by day; a tap plays a past one, and the current one offers "Watch from start". It seeks like a movie and has "Back to live".
-- [ ] **5.** Run the tests. Expected: PASS.
-- [ ] **6.** Commit: `Add catch-up`
+- [x] **1.** Write the failing tests: links for Xtream and for every M3U type, the server's time zone, the guide window per channel, no login in stored links.
+- [x] **2.** Read which channels have an archive and for how many days: `tv_archive` and `tv_archive_duration` for Xtream; `catchup`, `catchup-days` and `catchup-source` for M3U.
+- [x] **3.** Keep past programs only for those channels, for as many days as the archive has. Measure the guide import and the database size again.
+- [x] **4.** A clock marks a channel with an archive. Its programs are listed by day; a tap plays a past one, and the current one offers "Watch from start". It seeks like a movie and has "Back to live".
+- [x] **5.** Run the tests. Expected: PASS.
+- [x] **6.** Commit: `Add catch-up`
 
 ### Task 15: settings and tablet
 
