@@ -2,13 +2,17 @@ package io.github.ensarhamzic.breeze
 
 import android.content.ComponentName
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
+import android.provider.Settings
+import android.view.View
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ActivityScenario
 import io.github.ensarhamzic.breeze.data.ThemeMode
 import io.github.ensarhamzic.breeze.data.refresh.ScheduledApp
 import io.github.ensarhamzic.breeze.ui.FinishFrames
+import io.github.ensarhamzic.breeze.ui.clockPattern
 import io.github.ensarhamzic.breeze.ui.waitUntil
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -40,6 +44,47 @@ class MainActivityTest {
 
             waitUntil("light") { background() == Color(0xFFEEF2F2).toArgb() }
             scenario.onActivity { assertEquals(first, it) }
+        }
+    }
+
+    /** English has other rules for numbers than Serbian, where 21 counts like 1. */
+    @Test @Config(qualifiers = "sr") fun the_texts_follow_english_rules_on_any_phone() {
+        Settings.System.putString(app.contentResolver, Settings.System.TIME_12_24, null)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity {
+                assertEquals("21 channels", it.resources.getQuantityString(R.plurals.channels, 21, 21))
+                assertEquals("28,021 channels", it.resources.getQuantityString(R.plurals.channels, 28_021, 28_021))
+                assertEquals("The clock is that of the phone", "HH:mm", clockPattern(it))
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "ar") fun nothing_is_mirrored() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { assertEquals(View.LAYOUT_DIRECTION_LTR, it.window.decorView.layoutDirection) }
+        }
+    }
+
+    @Test @Config(qualifiers = "sr-w400dp-h800dp-port-night", fontScale = 2f) fun the_rest_is_as_the_phone_says_also_when_it_changes() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var found: Configuration
+            fun shown(): Configuration {
+                scenario.onActivity { found = it.resources.configuration }
+                return found
+            }
+            assertEquals("en", shown().locales[0].language)
+            assertEquals(2f, shown().fontScale)
+            assertEquals(Configuration.UI_MODE_NIGHT_YES, shown().uiMode and Configuration.UI_MODE_NIGHT_MASK)
+            assertEquals(400 to 800, shown().run { screenWidthDp to screenHeightDp })
+
+            RuntimeEnvironment.setQualifiers("+w800dp-h400dp-land-notnight")
+            RuntimeEnvironment.setFontScale(1.5f)
+            scenario.recreate()
+
+            assertEquals(1.5f, shown().fontScale)
+            assertEquals(Configuration.UI_MODE_NIGHT_NO, shown().uiMode and Configuration.UI_MODE_NIGHT_MASK)
+            // Not the language: Robolectric puts that of the phone over everything here, and Android does not.
+            assertEquals(800 to 400, shown().run { screenWidthDp to screenHeightDp })
         }
     }
 

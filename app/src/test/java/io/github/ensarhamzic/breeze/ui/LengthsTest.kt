@@ -1,10 +1,22 @@
 package io.github.ensarhamzic.breeze.ui
 
 import io.github.ensarhamzic.breeze.ui.player.placeAfter
+import java.time.LocalDate
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LengthsTest {
+    @Test fun a_day_is_named_in_english_whatever_the_phone_speaks() {
+        val before = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("sr"))
+            assertEquals("Monday, December 28", dayName(LocalDate.of(2026, 12, 28)))
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
+
     @Test fun a_place_is_written_like_on_a_clock() {
         assertEquals(
             listOf("0:00", "0:09", "42:10", "1:02:10", "10:00:00"),

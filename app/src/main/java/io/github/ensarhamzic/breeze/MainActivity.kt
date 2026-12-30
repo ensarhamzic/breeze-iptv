@@ -1,6 +1,8 @@
 package io.github.ensarhamzic.breeze
 
 import android.app.UiModeManager
+import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.media.AudioManager
 import android.os.Build
@@ -27,12 +29,20 @@ import androidx.core.graphics.drawable.toDrawable
 import io.github.ensarhamzic.breeze.data.ThemeMode
 import io.github.ensarhamzic.breeze.ui.shell.BreezeShell
 import io.github.ensarhamzic.breeze.ui.theme.BreezeTheme
+import java.util.Locale
 
 // What enableEdgeToEdge puts behind the navigation buttons if nothing else is said.
 private val lightScrim = Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
 private val darkScrim = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
 
 class MainActivity : ComponentActivity() {
+    /** The texts are in English only, so the rules for numbers and plurals must be too. */
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // Everything that isn't set here goes on following the phone. The size of text counts as set unless it is 0.
+        applyOverrideConfiguration(Configuration().apply { fontScale = 0f; setLocale(Locale.ENGLISH) })
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

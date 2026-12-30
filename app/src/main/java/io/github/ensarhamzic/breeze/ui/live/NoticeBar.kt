@@ -2,7 +2,6 @@ package io.github.ensarhamzic.breeze.ui.live
 
 import android.content.Context
 import android.content.res.Resources
-import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.refresh.Shrunk
+import io.github.ensarhamzic.breeze.ui.clockPattern
 import io.github.ensarhamzic.breeze.ui.text
 import java.time.Instant
 import java.time.ZoneId
@@ -135,6 +135,6 @@ internal fun shortTime(
         moment.toLocalDate() == today.toLocalDate() -> ""
         moment.year == today.year -> "d MMM, "
         else -> "d MMM yyyy, "
-    } + if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"
+    } + clockPattern(context)
     return moment.format(DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH))
 }

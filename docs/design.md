@@ -81,7 +81,7 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
 ### 7. General
 - Dark and light theme, following the phone or chosen in the settings, without a flash of the other one at the start **[proposed]**
 - Licenses of everything in the app, and a link to the source
-- English only **[agreed]**
+- English only, on any phone: also the rules for numbers and plurals, and nothing is mirrored for languages that go from right to left. The clock with 12 or 24 hours, text size and theme are those of the phone. **[agreed]**
 - Layouts for phone and tablet **[agreed]**
 - No ads, accounts or tracking **[proposed]**
 

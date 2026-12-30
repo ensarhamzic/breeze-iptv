@@ -1,9 +1,32 @@
 package io.github.ensarhamzic.breeze.ui
 
+import android.content.Context
+import android.text.format.DateFormat
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import io.github.ensarhamzic.breeze.R
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+/**
+ * The clock that the person uses. The app knows it and not the screen, which is always in English: without
+ * a choice in the settings of the phone it depends on the language.
+ */
+internal fun clockPattern(context: Context): String =
+    if (DateFormat.is24HourFormat(context.applicationContext)) "HH:mm" else "h:mm a"
+
+/** Such as 20:00 or 8:00 PM. */
+internal fun timeText(context: Context, time: Long): String =
+    Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern(clockPattern(context), Locale.ENGLISH))
+
+private val dayFormat = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.ENGLISH)
+
+/** Such as Monday, December 28. */
+internal fun dayName(day: LocalDate): String = dayFormat.format(day)
 
 /** Such as 1 h 52 min. Never less than a minute. */
 @Composable

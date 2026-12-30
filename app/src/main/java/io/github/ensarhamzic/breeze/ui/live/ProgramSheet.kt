@@ -1,8 +1,5 @@
 package io.github.ensarhamzic.breeze.ui.live
 
-import android.content.Context
-import android.text.format.DateFormat
-import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,12 +43,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.Programme
+import io.github.ensarhamzic.breeze.ui.dayName
 import io.github.ensarhamzic.breeze.ui.joined
 import io.github.ensarhamzic.breeze.ui.shell.rowShape
+import io.github.ensarhamzic.breeze.ui.timeText
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Date
 import kotlinx.coroutines.flow.Flow
 
 /** The programs of [channel]. [playing] is the past one that is watched, and [onPlay] gets another one. */
@@ -94,14 +92,13 @@ internal fun ProgramList(
     val today = Instant.ofEpochMilli(known.at).atZone(zone).toLocalDate()
     val list = rememberLazyListState(remember { placeOfNow(days, known.at) })
     val context = LocalContext.current
-    val format = remember(context) { DateFormat.getTimeFormat(context) }
     LazyColumn(modifier.fillMaxWidth(), list, PaddingValues(bottom = 12.dp)) {
         for ((day, all) in days) {
-            stickyHeader(day.toEpochDay(), "day") { DayHeader(dayText(context, day, today, zone)) }
+            stickyHeader(day.toEpochDay(), "day") { DayHeader(dayText(day, today)) }
             items(all, { "${it.start}" }, { "program" }) { program ->
                 val isOn = program.start <= known.at && program.stop > known.at
                 ProgramRow(
-                    program, format.format(Date(program.start)), isOn,
+                    program, timeText(context, program.start), isOn,
                     isPlaying = playing?.start == program.start,
                     onPlay = if (known.canPlay(program)) ({ onPlay(program) }) else null,
                 )
@@ -122,14 +119,11 @@ private fun placeOfNow(days: Map<LocalDate, List<Programme>>, at: Long): Int {
 }
 
 @Composable
-private fun dayText(context: Context, day: LocalDate, today: LocalDate, zone: ZoneId): String = when (day) {
+private fun dayText(day: LocalDate, today: LocalDate): String = when (day) {
     today -> stringResource(R.string.today)
     today.minusDays(1) -> stringResource(R.string.yesterday)
     today.plusDays(1) -> stringResource(R.string.tomorrow)
-    else -> DateUtils.formatDateTime(
-        context, day.atStartOfDay(zone).toInstant().toEpochMilli(),
-        DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_YEAR,
-    )
+    else -> dayName(day)
 }
 
 @Composable

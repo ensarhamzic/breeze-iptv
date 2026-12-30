@@ -1,7 +1,6 @@
 package io.github.ensarhamzic.breeze.ui.player
 
 import android.graphics.Rect
-import android.text.format.DateFormat
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -91,7 +90,7 @@ import io.github.ensarhamzic.breeze.ui.shell.Logo
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.theme.BreezeTheme
 import io.github.ensarhamzic.breeze.ui.theme.DarkColors
-import java.util.Date
+import io.github.ensarhamzic.breeze.ui.timeText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -638,8 +637,8 @@ private fun BoxScope.NextUpMessage(next: NextUp, series: String, isLocked: Boole
 /** When [program] was on, such as 20:00 – 21:00. */
 @Composable
 private fun timesText(program: Programme): String {
-    val format = DateFormat.getTimeFormat(LocalContext.current)
-    return stringResource(R.string.from_until, format.format(Date(program.start)), format.format(Date(program.stop)))
+    val context = LocalContext.current
+    return stringResource(R.string.from_until, timeText(context, program.start), timeText(context, program.stop))
 }
 
 /** After a program from the archive: the [next] one, or what is on now. While the picture is locked it only says that. */
@@ -727,8 +726,8 @@ private fun BoxScope.Pills(player: PlayerViewModel, levels: Levels, seeking: See
 @Composable
 internal fun ChannelDetails(player: PlayerViewModel, channel: Item, isBeside: Boolean) {
     val guide by player.guide.collectAsStateWithLifecycle()
-    val format = DateFormat.getTimeFormat(LocalContext.current)
-    val time = { ms: Long -> format.format(Date(ms)) }
+    val context = LocalContext.current
+    val time = { ms: Long -> timeText(context, ms) }
     val colors = MaterialTheme.colorScheme
     val past by player.past.collectAsStateWithLifecycle()
     val now = guide?.now.takeIf { past == null }
