@@ -5,7 +5,7 @@ Open source IPTV player for Android phones and tablets. Xtream Codes and M3U. No
 ## Start here
 
 - [docs/design.md](docs/design.md): what the app does and how it looks. This is the authority.
-- [docs/plan.md](docs/plan.md): the 16 tasks the first version was built in. The code goes before it. Still open: the trial by the owner, and the release.
+- [docs/plan.md](docs/plan.md): the 16 tasks the first version was built in. All done. The code goes before it.
 - [docs/mockup.html](docs/mockup.html): the screens.
 - `.superpowers/sdd/plan/progress.md`: every decision that changed the plan, and postponed small fixes. Local only, not in git. If it exists, read it before changing something it decided.
 
@@ -102,6 +102,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`.
 
 - Write the failing test first. Never weaken a test or a speed limit to make it pass.
 - Every task gets a separate review before the next one starts.
-- Work on a branch, currently `v1-live-tv`. Check new commits for real login data, then push the branch regularly.
-- Merge to `main` and publish the v1 release, with notes and a signed APK, only after the owner has tested the app and said it is good.
+- Work on a branch, not on `main`. Check new commits for real login data, then push the branch regularly.
+- Merge to `main` and publish a release only after the owner has tested the app and said it is good.
+- A release: raise `versionCode` and `versionName`, build `:app:assembleRelease`, sign the APK locally with `apksigner`, tag `vX.Y.Z` on `main`, and publish the APK with its SHA-256 and notes on GitHub Releases. Always the same key, or nobody can update.
 - Update this file when a command, folder or rule here changes.

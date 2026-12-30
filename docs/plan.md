@@ -563,4 +563,4 @@ Asked for by the owner. Built after they have tried live TV.
 - [x] **4.** README in English: the repo description, screenshots with a generated list, "For phones and tablets. Android TV isn't supported.", "Breeze doesn't include or provide any channels.", installing, building from source, license.
 - [x] **5.** GitHub Actions: tests and a debug APK on every push. The release APK is signed locally with the key in `signing/`, which never leaves that folder.
 - [x] **6.** Before release: `git log -p` and the APK contain no real address, username or password.
-- [ ] **7.** Commit: `Add README and CI`. Merging to `main` and publishing v1 on GitHub Releases, with notes and the APK, only after the owner has tested the app and approved it.
+- [x] **7.** Commit: `Add README and CI`. Merging to `main` and publishing v1 on GitHub Releases, with notes and the APK, only after the owner has tested the app and approved it.

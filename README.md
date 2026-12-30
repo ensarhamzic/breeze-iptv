@@ -41,7 +41,7 @@ The app is in English only. Casting, recording and M3U files from the phone aren
 
 Breeze needs Android 8.0 or newer.
 
-The first version isn't out yet. When it is, the APK will be on the [Releases](https://github.com/ensarhamzic/breeze-iptv/releases) page. Until then you can build the app yourself.
+Download the APK from the [latest release](https://github.com/ensarhamzic/breeze-iptv/releases/latest) and open it on your phone or tablet. There is one file for all devices. Android asks once to allow installing apps from your browser or file manager.
 
 ## Build
 
