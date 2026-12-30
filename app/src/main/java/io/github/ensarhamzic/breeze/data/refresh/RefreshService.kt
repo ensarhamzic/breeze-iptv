@@ -10,6 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.joinAll
 
 sealed interface RefreshState {
     data object Idle : RefreshState
@@ -67,6 +68,23 @@ class RefreshService(
             } ?: return
             running.join()
         }
+    }
+
+    /**
+     * Cancels every refresh of the playlist and returns when none is left. Whoever waits for one is
+     * cancelled too. For before the playlist is changed or removed.
+     */
+    suspend fun stop(playlistId: Long) {
+        while (true) {
+            val running = synchronized(lock) {
+                runs[playlistId].orEmpty().onEach { it.closed = true }.map { it.result }.filterNot { it.isCompleted }
+            }
+            if (running.isEmpty()) break
+            running.forEach { it.cancel() }
+            running.joinAll()
+        }
+        synchronized(lock) { turnedDown.remove(playlistId) }
+        mutableState(playlistId).value = RefreshState.Idle
     }
 
     /** Takes the question of a [RefreshState.MuchSmaller] away until the next refresh. */

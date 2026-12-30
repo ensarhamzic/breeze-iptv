@@ -165,6 +165,43 @@ class VodViewModelTest {
         waitUntil("the new answer") { page.state.value?.facts?.plot == "Another one." }
     }
 
+    @Test fun another_playlist_never_gets_the_facts_of_the_one_before() {
+        val film = movie("m")
+        val first = app.playlistWith(listOf(film))
+        app.reply = { response("""{"info":{"plot":"Of the first."}}""") }
+        val page = page(film)
+        page.loaded()
+        app.reply = { account() }
+        val second = app.playlistWith(listOf(movie("m", name = "Another film")))
+        val held = Held(response("""{"info":{"plot":"Of the second."}}"""))
+        app.reply = held
+        runBlocking { app.playlists.select(first) }
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Pair<Long, String?>>()
+        CoroutineScope(Dispatchers.Main + watcher).launch { page.state.collect { if (it != null) seen += it.item.playlistId to it.facts?.plot } }
+        waitUntil("the first one again") { page.state.value?.let { it.item.playlistId == first && it.facts != null } == true }
+
+        runBlocking { app.playlists.select(second) }
+
+        waitUntil("the second one") { page.state.value?.item?.name == "Another film" }
+        assertNull(page.state.value?.facts)
+        held.release()
+        waitUntil("its facts") { page.state.value?.facts?.plot == "Of the second." }
+        assertEquals("Mixed up", emptyList<Any>(), seen.filter { (id, plot) -> plot == if (id == first) "Of the second." else "Of the first." })
+    }
+
+    @Test fun an_open_page_uses_the_new_login_for_its_pictures() {
+        val film = movie("m")
+        val id = app.playlistWith(listOf(film))
+        app.reply = { response("{}") }
+        val page = page(film)
+        fun address() = page.urls.value?.xtream(MOVIE, "m", "mkv").orEmpty()
+        waitUntil("the login") { "/demo/secret/" in address() }
+
+        newLogin(id)
+
+        waitUntil("the new login") { "/demo/other/" in address() }
+    }
+
     @Test fun a_new_name_alone_forgets_nothing() {
         val film = movie("m")
         val id = app.playlistWith(listOf(film))

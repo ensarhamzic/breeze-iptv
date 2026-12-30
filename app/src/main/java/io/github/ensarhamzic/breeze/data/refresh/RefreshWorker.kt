@@ -13,6 +13,8 @@ import io.github.ensarhamzic.breeze.data.RefreshEvery
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.retryUnreadable
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -48,12 +50,11 @@ fun scheduleRefresh(work: WorkManager, every: RefreshEvery) {
     work.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
 }
 
-/** Schedules again whenever the setting changes. Does not return. */
-suspend fun followSettings(settings: SettingsStore, work: WorkManager) {
-    settings.settings
-        .map { it.refreshEvery }
-        // The job that is already scheduled stays while the settings cannot be read.
-        .retryUnreadable()
+/** Schedules again whenever the setting changes. Without a playlist there is no job. Does not return. */
+suspend fun followSettings(settings: SettingsStore, hasPlaylists: Flow<Boolean>, work: WorkManager) {
+    // The job that is already scheduled stays while the settings cannot be read.
+    val chosen = settings.settings.map { it.refreshEvery }.retryUnreadable()
+    combine(chosen, hasPlaylists) { every, isNeeded -> if (isNeeded) every else RefreshEvery.MANUAL }
         .distinctUntilChanged()
         .collect { scheduleRefresh(work, it) }
 }

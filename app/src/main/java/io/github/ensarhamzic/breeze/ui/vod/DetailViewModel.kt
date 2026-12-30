@@ -20,6 +20,7 @@ import io.github.ensarhamzic.breeze.data.resumeMs
 import io.github.ensarhamzic.breeze.data.retryUnreadable
 import io.github.ensarhamzic.breeze.data.xtream.LoadException
 import io.github.ensarhamzic.breeze.data.yearIn
+import io.github.ensarhamzic.breeze.ui.live.urlsOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -88,8 +89,8 @@ class DetailViewModel(
     /** The playlist does not have it any more. */
     val isGone: StateFlow<Boolean> = mutableGone.asStateFlow()
 
-    /** What the server said, if it did. */
-    private class Told(val facts: Facts?)
+    /** What the server of a playlist said, if it did. */
+    private class Told(val playlistId: Long, val facts: Facts?)
 
     /** Null until it is known whether it said something earlier, so that the page does not change right after it opens. */
     private val told = MutableStateFlow<Told?>(null)
@@ -113,7 +114,10 @@ class DetailViewModel(
             ToPlay(null, stored.watches.firstOrNull()?.resumeMs ?: 0)
         }
         DetailState(
-            stored.item, stored.isFavorite, told.facts, asking, stored.seasons,
+            stored.item, stored.isFavorite,
+            // Another playlist can have something else under the same key.
+            told.facts.takeIf { told.playlistId == stored.item.playlistId },
+            asking, stored.seasons,
             season = chosen?.takeIf { it in stored.seasons } ?: main?.episode?.season,
             watches = stored.watches.associateBy { it.episodeKey },
             main = main,
@@ -127,28 +131,22 @@ class DetailViewModel(
     ) { isFavorite, seasons, watches -> Stored(item, isFavorite, seasons, watches) }
 
     /** Null while the login can't be read. */
-    val urls: StateFlow<StreamUrls?> = item.map { it?.playlistId }.distinctUntilChanged()
-        .map { id -> id?.let { readUrls(it) } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    private suspend fun readUrls(id: Long): StreamUrls? = try {
-        playlists.streamUrls(id)
-    } catch (e: SecretLostException) {
-        null
-    } catch (e: IllegalArgumentException) {
-        // The playlist was removed a moment ago.
-        null
-    }
+    val urls: StateFlow<StreamUrls?> =
+        playlists.urlsOf(playlists.active.retryUnreadable()).stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private var loading: Job? = null
+
+    /** The playlist that is asked. */
+    private var askedOf: Long? = null
 
     init {
         viewModelScope.launch {
             playlists.active.retryUnreadable().filterNotNull().distinctUntilChanged { old, new -> old.id == new.id && old.secret.contentEquals(new.secret) }
                 .map { it.id to details.source(it) }.distinctUntilChanged()
-                .collect {
+                .collect { (id, _) ->
+                    askedOf = id
                     // The old source may have said something else about this key.
-                    if (told.value != null) told.value = Told(null)
+                    if (told.value != null) told.value = Told(id, null)
                     load()
                 }
         }
@@ -157,15 +155,17 @@ class DetailViewModel(
 
     /** Asks the server. What is already known stays on the page. */
     fun load() {
+        val id = askedOf ?: return
         loading?.cancel()
         loading = viewModelScope.launch {
-            val item = item.filterNotNull().first()
-            if (told.value?.facts == null) told.value = Told(details.known(item))
+            // For a moment after a change it is still that of the playlist before.
+            val item = item.filterNotNull().first { it.playlistId == id }
+            if (told.value?.facts == null) told.value = Told(id, details.known(item))
             asking.value = Asking.ASKING
             asking.value = try {
-                details.ask(item)?.let { told.value = Told(it) }
+                details.ask(item)?.let { told.value = Told(id, it) }
                 // Or it would seem for a moment that there are no episodes.
-                if (hasEpisodes(item)) state.first { it != null && it.seasons.isNotEmpty() }
+                if (hasEpisodes(item)) state.first { it?.item?.playlistId == id && it.seasons.isNotEmpty() }
                 Asking.DONE
             } catch (e: CancellationException) {
                 throw e

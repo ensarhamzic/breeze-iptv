@@ -1191,6 +1191,34 @@ class RefreshServiceTest {
 
     // Storage
 
+    @Test fun stopping_ends_every_refresh_and_forgets_what_it_asked() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 100)
+        reply("/list", channels(10))
+        assertEquals(smaller(100, 10), service.refresh(id))
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        replies["/list"] = {
+            started.countDown()
+            release.await(10, TimeUnit.SECONDS)
+            MockResponse.Builder().body(channels(100)).build()
+        }
+        val running = scope.launch { service.refresh(id) }
+        started.await(10, TimeUnit.SECONDS)
+        // Waits for the first one.
+        val waiting = scope.launch { service.refresh(id, acceptSmaller = true) }
+
+        withTimeout(5_000) { service.stop(id) }
+
+        assertEquals(Idle, service.state(id).value)
+        assertNothingStaged()
+        assertOldKept(100)
+        release.countDown()
+        withTimeout(5_000) { running.join(); waiting.join() }
+        reply("/list", channels(10))
+        assertEquals("Nothing is accepted any more", smaller(100, 10), service.refresh(id, acceptSmaller = true))
+    }
+
     @Test fun a_full_disk_keeps_the_old_list() = runBlocking {
         val id = addM3u()
         oldItems(id, 1_000)

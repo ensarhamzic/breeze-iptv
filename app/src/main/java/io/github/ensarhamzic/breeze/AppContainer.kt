@@ -49,6 +49,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -76,7 +77,7 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
     }
 
     val playlists: PlaylistRepository by lazy {
-        PlaylistRepository(db.catalogDao(), secretBox, settings, xtream, m3u)
+        PlaylistRepository(db.catalogDao(), secretBox, settings, xtream, m3u) { id, change -> autoRefresh.whileStopped(id, change) }
     }
 
     val refresh: RefreshService by lazy {
@@ -180,8 +181,16 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
         if (refresh.refresh(id, acceptSmaller) !is RefreshState.Failed) autoRefresh.loadGuide(id)
     }
 
+    /** The same for the button that says so, which does not leave out a guide that is not due yet. */
+    fun refreshNow(id: Long): Job = scope.launch {
+        if (refresh.refresh(id) !is RefreshState.Failed) autoRefresh.loadGuide(id, evenFresh = true)
+    }
+
     /** Keeps the background job in line with the settings for as long as the process lives. */
     fun keepRefreshScheduled() {
-        scope.launch { followSettings(settings, WorkManager.getInstance(appContext)) }
+        scope.launch {
+            val hasPlaylists = playlists.playlists.map { it.isNotEmpty() }
+            followSettings(settings, hasPlaylists, WorkManager.getInstance(appContext))
+        }
     }
 }

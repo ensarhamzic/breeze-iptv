@@ -23,13 +23,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okio.Buffer
 
-/** The saved playlists. A source is stored sealed, never as plain text. */
+/**
+ * The saved playlists. A source is stored sealed, never as plain text. [whileStopped] makes a change to a
+ * playlist while nothing of it is loading.
+ */
 class PlaylistRepository(
     private val dao: CatalogDao,
     private val box: SecretBox,
     private val settings: SettingsStore,
     private val xtream: XtreamClient,
     private val m3u: M3uClient,
+    private val whileStopped: suspend (id: Long, change: suspend () -> Unit) -> Unit = { _, change -> change() },
 ) {
     val playlists: Flow<List<Playlist>> = dao.playlists()
 
@@ -78,15 +82,22 @@ class PlaylistRepository(
         val account = check(checked)
         val playlist = row(id, name, checked, account)
         // As in [add]: once written, the caller has to learn that it was.
-        withContext(NonCancellable) { dao.replaceSource(playlist) }
+        whileStopped(id) { withContext(NonCancellable) { dao.replaceSource(playlist) } }
         return true
     }
 
-    suspend fun remove(id: Long) {
-        dao.deletePlaylist(id)
-        val next = dao.playlists().first().firstOrNull()?.id
-        settings.update { if (it.activePlaylist == id) it.copy(activePlaylist = next) else it }
-        settings.forgetShelves(id)
+    /** With everything that belongs to it, the login too. If it was active, another one is from then on. */
+    suspend fun remove(id: Long) = whileStopped(id) {
+        withContext(NonCancellable) {
+            dao.deletePlaylist(id)
+            val next = dao.playlists().first().firstOrNull()?.id
+            try {
+                settings.update { if (it.activePlaylist == id) it.copy(activePlaylist = next) else it }
+                settings.forgetShelves(id)
+            } catch (e: IOException) {
+                // It is gone all the same, and its id is never used again.
+            }
+        }
     }
 
     suspend fun select(id: Long) = settings.update { it.copy(activePlaylist = id) }

@@ -295,6 +295,33 @@ class PlaylistRepositoryTest {
         assertEquals(1, count("Category"))
     }
 
+    @Test fun a_new_login_keeps_favorites_and_what_was_watched() = runBlocking {
+        replyAccount()
+        val id = repository.add("Home", xtream())
+        db.libraryDao().setFavorite(id, ItemType.LIVE, "7", true)
+        db.libraryDao().setHidden(id, ItemType.MOVIE, "c", true)
+        db.libraryDao().recordWatch(Watch(id, ItemType.LIVE, "7", "", 0, 0, 5))
+
+        replyAccount()
+        assertTrue(repository.edit(id, "Home", xtream("changed")))
+
+        assertEquals(listOf("7"), db.libraryDao().favoriteKeys(id, ItemType.LIVE).first())
+        assertEquals("7", db.libraryDao().watches(id, ItemType.LIVE, "7").first().single().key)
+    }
+
+    @Test fun removing_works_when_the_settings_can_not_be_written() = runBlocking {
+        replyAccount()
+        val id = repository.add("Home", xtream())
+        val full = object : DataStore<Preferences> by preferences {
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences = throw IOException("full")
+        }
+
+        repositoryWith(SettingsStore(full)).remove(id)
+
+        assertEquals(emptyList<Playlist>(), rows())
+        assertNull(activeId())
+    }
+
     @Test fun a_failed_edit_changes_nothing() = runBlocking {
         replyAccount()
         val id = repository.add("Home", xtream())

@@ -22,12 +22,16 @@ import io.github.ensarhamzic.breeze.data.RefreshEvery.H24
 import io.github.ensarhamzic.breeze.data.RefreshEvery.H48
 import io.github.ensarhamzic.breeze.data.RefreshEvery.MANUAL
 import io.github.ensarhamzic.breeze.data.SettingsStore
+import io.github.ensarhamzic.breeze.data.db.Playlist
+import io.github.ensarhamzic.breeze.data.db.PlaylistKind
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -70,8 +74,29 @@ class RefreshScheduleTest {
 
     private fun waiting() = jobs().filterNot { it.state.isFinished }
 
-    /** Waits for the job that starting the app schedules, so that it cannot come in the middle of a test. */
+    private val catalog get() = app.container.db.catalogDao()
+
+    private suspend fun addPlaylist(): Long =
+        catalog.insertPlaylist(Playlist(0, "Home", PlaylistKind.M3U, byteArrayOf(1), null, null, null, null, null))
+
+    /** Waits for the job that the first playlist brings, so that it cannot come in the middle of a test. */
     @Before fun started() = runBlocking {
+        addPlaylist()
+        withTimeout(10_000) { while (waiting().isEmpty()) delay(20) }
+    }
+
+    @Test fun the_last_playlist_takes_the_job_with_it() = runBlocking {
+        val second = addPlaylist()
+        val job = waiting().single().id
+
+        catalog.deletePlaylist(second)
+        delay(300)
+        assertEquals(job, waiting().single().id)
+
+        catalog.playlists().first().forEach { catalog.deletePlaylist(it.id) }
+        withTimeout(10_000) { while (waiting().isNotEmpty()) delay(20) }
+
+        addPlaylist()
         withTimeout(10_000) { while (waiting().isEmpty()) delay(20) }
     }
 
@@ -150,7 +175,7 @@ class RefreshScheduleTest {
             },
         )
 
-        val following = launch { followSettings(store, work) }
+        val following = launch { followSettings(store, flowOf(true), work) }
         runCurrent()
         assertEquals(1, waiting().size)
 
@@ -178,6 +203,7 @@ class RefreshScheduleTest {
     @Test fun the_worker_succeeds_with_nothing_to_do() = runBlocking {
         val worker = TestListenableWorkerBuilder<RefreshWorker>(app).build()
 
+        catalog.playlists().first().forEach { catalog.deletePlaylist(it.id) }
         assertEquals(ListenableWorker.Result.success(), worker.doWork())
     }
 

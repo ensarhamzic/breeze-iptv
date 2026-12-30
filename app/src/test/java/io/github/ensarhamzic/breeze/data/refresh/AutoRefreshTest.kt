@@ -11,6 +11,8 @@ import io.github.ensarhamzic.breeze.data.playlist.SecretBox
 import io.github.ensarhamzic.breeze.data.playlist.Source
 import io.github.ensarhamzic.breeze.data.settingsStore
 import io.github.ensarhamzic.breeze.data.SettingsStore
+import io.github.ensarhamzic.breeze.data.xtream.LoadError
+import io.github.ensarhamzic.breeze.data.xtream.LoadException
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import java.io.File
@@ -95,7 +97,7 @@ class AutoRefreshTest {
         val http = OkHttpClient()
         val xtream = XtreamClient(http)
         val m3u = M3uClient(http)
-        playlists = PlaylistRepository(db.catalogDao(), PlainBox, settings, xtream, m3u)
+        playlists = PlaylistRepository(db.catalogDao(), PlainBox, settings, xtream, m3u) { id, change -> auto.whileStopped(id, change) }
         val labels = CatalogLabels(other = "Other", untitled = "Untitled")
         service = RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels, clock = { now }), scope)
         val guide = GuideImporter(db, playlists, http, File(folder.root, "guide"), clock = { now })
@@ -525,6 +527,156 @@ class AutoRefreshTest {
         withTimeout(10_000) { next.join() }
         assertEquals(GUIDE, requests.last())
         assertEquals(1, requests.count { it == GUIDE })
+    }
+
+    // Changing a playlist while it loads
+
+    /** An answer that is only given at the end of the test. */
+    private inner class Hold(asked: String) {
+        private val arrived = CountDownLatch(1)
+        private val release = CountDownLatch(1)
+        private val answer = replies.getValue(asked)
+
+        init {
+            replies[asked] = {
+                arrived.countDown()
+                release.await(10, TimeUnit.SECONDS)
+                answer()
+            }
+        }
+
+        fun await() = assertTrue(arrived.await(10, TimeUnit.SECONDS))
+
+        fun letGo() = release.countDown()
+    }
+
+    private fun count(table: String): Int =
+        db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM $table").use { it.moveToFirst(); it.getInt(0) }
+
+    @Test fun a_new_login_stops_the_list_that_is_loading() = runBlocking {
+        val id = add()
+        val hold = Hold(LIVE)
+        val loading = scope.launch { service.refresh(id) }
+        hold.await()
+
+        // Returns although the server has not answered yet.
+        withTimeout(5_000) { playlists.edit(id, "Demo", login("changed")) }
+
+        assertTrue("Ended before the change was written", loading.isCompleted || withTimeoutOrNull(1_000) { loading.join() } != null)
+        assertEquals(RefreshState.Idle, service.state(id).value)
+        hold.letGo()
+        service.awaitRunning(id)
+        assertEquals(0, count("Item"))
+        assertEquals(0, count("StagedItem"))
+        assertNull(row(id).updatedAt)
+        assertNull(row(id).lastError)
+    }
+
+    @Test fun a_new_login_stops_the_guide_that_is_loading() = runBlocking {
+        val id = add()
+        val hold = Hold(GUIDE)
+        val check = scope.async { auto.check(id) }
+        hold.await()
+
+        withTimeout(5_000) { playlists.edit(id, "Demo", login("changed")) }
+
+        withTimeout(5_000) { check.await() }
+        hold.letGo()
+        assertEquals(0, count("Programme"))
+        assertNull(row(id).guideUpdatedAt)
+        assertEquals(GuideState.IDLE, auto.guide(id).value)
+    }
+
+    @Test fun a_removed_playlist_stops_loading_and_the_others_go_on() = runBlocking {
+        val first = add()
+        val second = add()
+        val hold = Hold(GUIDE)
+        val check = scope.async { auto.checkAll() }
+        hold.await()
+
+        withTimeout(5_000) { playlists.remove(first) }
+        hold.letGo()
+        withTimeout(10_000) { check.await() }
+
+        assertNull(db.catalogDao().playlist(first))
+        assertEquals(START, row(second).guideUpdatedAt)
+        assertEquals("Only of the second one", 1, count("Programme"))
+        assertEquals(0, count("StagedProgramme"))
+    }
+
+    @Test fun a_new_name_or_a_wrong_login_stops_nothing() = runBlocking {
+        val id = add()
+        val hold = Hold(LIVE)
+        val loading = scope.async { service.refresh(id) }
+        hold.await()
+
+        playlists.edit(id, "Other", login())
+        reply(ACCOUNT, "", 512)
+        try {
+            playlists.edit(id, "Other", login("wrong"))
+        } catch (e: LoadException) {
+            assertEquals(LoadError.BAD_LOGIN, e.error)
+        }
+        hold.letGo()
+
+        withTimeout(10_000) { loading.await() }
+        assertEquals(1, count("Item"))
+    }
+
+    @Test fun nothing_begins_to_load_while_a_playlist_is_changed() = runBlocking {
+        val id = add()
+
+        auto.whileStopped(id) {
+            // It is given a chance, and finds that it is not its turn.
+            val check = scope.launch { auto.check(id) }
+            assertNull(withTimeoutOrNull(300) { check.join() })
+            assertEquals(emptyList<String>(), requests)
+        }
+
+        withTimeout(10_000) { while (row(id).guideUpdatedAt == null) kotlinx.coroutines.delay(20) }
+    }
+
+    // What the person sees of the guide
+
+    @Test fun refreshing_now_also_loads_a_guide_that_is_still_fresh() = runBlocking {
+        val id = add()
+        check(id)
+        requests.clear()
+        pass(1.hours)
+
+        auto.loadGuide(id, evenFresh = true)
+
+        assertEquals(listOf(GUIDE), requests)
+        assertEquals(now, row(id).guideUpdatedAt)
+    }
+
+    @Test fun the_guide_says_that_it_is_loading_and_that_it_failed() = runBlocking {
+        val id = add()
+        service.refresh(id)
+        assertEquals(GuideState.IDLE, auto.guide(id).value)
+        val hold = Hold(GUIDE)
+        val loading = scope.launch { auto.loadGuide(id) }
+        hold.await()
+        assertEquals(GuideState.LOADING, auto.guide(id).value)
+        hold.letGo()
+        loading.join()
+        assertEquals(GuideState.IDLE, auto.guide(id).value)
+
+        reply(GUIDE, "", 500)
+        pass(1.minutes)
+        auto.loadGuide(id, evenFresh = true)
+        assertEquals(GuideState.FAILED, auto.guide(id).value)
+
+        replyGuide()
+        cutGuide()
+        pass(1.minutes)
+        auto.loadGuide(id, evenFresh = true)
+        assertEquals("Only a part has arrived", GuideState.FAILED, auto.guide(id).value)
+
+        replyGuide()
+        pass(1.minutes)
+        auto.loadGuide(id, evenFresh = true)
+        assertEquals(GuideState.IDLE, auto.guide(id).value)
     }
 
     private object PlainBox : SecretBox {
