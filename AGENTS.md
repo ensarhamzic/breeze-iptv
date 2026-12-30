@@ -59,12 +59,13 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 | `data/xtream/` | Xtream Codes API |
 | `playback/` | the one player: `PlayerController` decides and reconnects, `ExoStreamPlayer` carries it out; `CatchUp.kt` makes the links of past programs |
 | `ui/theme/` | colors and the Onest font |
-| `ui/shell/` | routes, the menu and where Back leads |
+| `ui/shell/` | routes, the menu and where Back leads; `TwoPane` for two columns from 840 dp |
 | `ui/add/` | the form for adding or editing a playlist |
+| `ui/playlist/` | playlists and settings, expiry, licenses |
 | `ui/live/` | live TV, and the parts its list shares with movies and series: `ShelfViewModel`, `ShelfScreen`, the category sheet, and the list of a channel's programs. `VisibleGuide` is shared with search |
 | `ui/search/` | one search over channels, movies and series, and the results as you type |
 | `ui/vod/` | movies and series: the grid of posters and the page of each one |
-| `ui/player/` | the player: picture, controls, gestures, seeking, next episode, full screen, picture in picture |
+| `ui/player/` | the player: picture, controls, gestures, seeking, next episode, full screen, picture in picture; `MediaButtons.kt` answers headsets and the system |
 | `ui/LoadErrorText.kt` | the text for every loading error, for all screens |
 | `app/src/test/` | unit tests, Robolectric on SDK 35 |
 | `app/src/androidTest/` | device tests and benchmarks; `PlaybackDeviceCheck` needs `server/playback_server.py` running, which also has two whole mock Xtream servers with archives (ports 8092 and 8093) |
@@ -77,6 +78,9 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 - **Past programs only for archives.** `Item.archiveDays` says how far back each channel's programs are kept. Everything that stores or deletes programs must follow it, or the guide grows by days for 28,000 channels.
 - **Times in archive links are a clock's, and it matters whose.** Xtream, and `xc` in an M3U list: the server's (`Playlist.serverZone`), or UTC if that isn't known, never the phone's. Any other M3U link with a date or hour in it: the server's if known, or else the phone's, as other players do. Seconds since 1970, as in `shift`, have no time zone. `playback/CatchUp.kt` builds these links. Test with a server in another zone, and across a change to summer time.
 - **One stream at a time.** Many subscriptions allow a single connection, so the app has exactly one player and stops the old stream before opening the next.
+- **Change a playlist only through `AutoRefresh.whileStopped()`.** It stops the downloads first; otherwise an old one writes into the changed or removed playlist.
+- **The media session is not the player.** It presses the buttons of `PlayerViewModel`, and `PlayerController` alone has the sound focus. It lives only while the player is open and can be seen. Its metadata is the name: no link, no id.
+- **A new library goes into the licenses** in `ui/playlist/Licenses.kt`; `LicensesTest` fails until it is there.
 - **Servers are inconsistent.** The same field can be a number, text, empty or null. A wrong password can come back as HTTP 512.
 - **Logins leak easily.** M3U stream links contain the username and password. So can `catchup-source`, which is why `Item.archiveUrl` is hidden the same way. Keep them out of stored links, displayed names, errors, exception messages and `toString()`.
 - **Some servers can't seek.** They ignore `Range` and send the whole file. `StreamCalls` notices, and the movie then plays from the beginning without a seek bar. The same is done for an mkv whose seek table, at its end, is missing.

@@ -21,6 +21,10 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
 - Several playlists, switched with one tap **[proposed]**
 - Details are checked before saving, with a clear message: wrong password, server not responding, subscription expired **[proposed]**
 - Expiry date and allowed connections, when the Xtream server sends them **[proposed]**
+- One screen for playlists and settings, opened with the playlist button at the top of Live, Movies, Series and Search. The active playlist is marked. Opening it closes the player.
+- Switching stops what plays and changes everything at once.
+- Changing or removing a playlist first stops what is loading for it. A new login keeps favorites and what was watched. Removing asks first, and takes the login, the list and its refreshing with it. Without playlists there is the add screen, and Back leaves the app.
+- From 7 days before the subscription ends, Live says so quietly under its title, and "expired" after it. A missing or impossible date says nothing.
 
 ### 2. Live TV
 - Channels by category, with logo and what's on now and next **[proposed]**
@@ -55,6 +59,7 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
   - up or down on the right half: volume
 - Picture in picture, audio and subtitle choice, aspect ratio, touch lock **[proposed]**
 - Reconnects by itself when a stream drops, and also when the picture freezes without an error, so nobody has to change channels and come back **[agreed]**
+- Headset and system media buttons: play and pause, next and previous channel or episode, also in the small window. Only while the player can be seen: nothing plays in the background, and the buttons then belong to other apps. The system is told the name and nothing else.
 - Built-in decoder for AC-3, E-AC-3 and DTS audio, so a movie isn't left silent **[after check]**
 - Never two streams at once, because many subscriptions allow one connection **[proposed]**
 
@@ -65,14 +70,15 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
 - A guide that is cut off anyway is used as far as it goes: its channels get the new programs, but keep the later ones they already had, and the other channels keep their old guide. Only a complete guide replaces everything. If a list names several guide addresses, a complete one counts more than a cut one, and the guide is complete once complete ones cover every channel. A page that isn't a guide, or one without current programs, changes nothing. **[after check]**
 - Past programs are kept only for channels with an archive, and only for as many days as it has. If an M3U list doesn't say how many, 5 days are assumed. If an Xtream channel has no past programs in the guide, the server is asked for them when its list of programs is opened. **[after check]**
 - With Xtream, the server is also asked about single channels that have no current program: the one that plays, and those on the screen once the list stands still for half a second. When it moves, only requests already sent are finished. At most two requests at a time, one while something plays, and the same channel again only after 30 minutes. After three failures in a row or a refused login it stops until the app is started again. **[after check]**
-- Manual: pull the list down **[agreed that it exists]**
+- Manual: pull the list down **[agreed that it exists]**, or "Refresh now" in the settings, which also loads a guide that is still fresh and shows the progress of both
 - Android picks the exact moment for background work, so the interval isn't to the minute. An outdated list also refreshes when the app opens.
 - The old list keeps working until the new one has loaded completely. If a refresh fails or is cut off, the old one stays.
 - With Xtream, channels, movies and series are replaced separately, each only once it has arrived in full, so channels appear first. **[after check]**
 - If the new list has fewer than half as many items as the old one, the old one stays and the app asks whether to use the new one. **[after check]**
 
 ### 7. General
-- Dark and light theme, following the phone **[proposed]**
+- Dark and light theme, following the phone or chosen in the settings, without a flash of the other one at the start **[proposed]**
+- Licenses of everything in the app, and a link to the source
 - English only **[agreed]**
 - Layouts for phone and tablet **[agreed]**
 - No ads, accounts or tracking **[proposed]**
@@ -101,8 +107,8 @@ Android TV and remotes **[agreed]**, bundled lists or channels, accounts and a c
 - **The title is a button:** tapping "Sports" opens all categories. There's no strip of 200 chips.
 - **No** purple gradients, glass, glow, or cards inside cards.
 - **Motion:** short, only where it explains something. The phone's reduced motion setting is respected.
-- **Accessibility:** touch targets of at least 48 dp, text follows the phone's font size.
-- **Tablet:** menu on the left, list in the middle, player on the right.
+- **Accessibility:** touch targets of at least 48 dp, text follows the phone's font size, and nothing is cut or covered at 200% on a screen 320 dp wide. Everything a gesture does can be done with a screen reader too, and the controls of the player then stay.
+- **Tablet, from 840 dp:** menu on the left, list in the middle, player on the right. A series has its episodes beside it, and the settings are in two columns. Turning, folding and split screen never restart the stream.
 
 ### Empty states and errors
 | When | What the person sees |
