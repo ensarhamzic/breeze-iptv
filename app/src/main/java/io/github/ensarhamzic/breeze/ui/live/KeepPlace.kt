@@ -24,7 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** A lazy list looks for its first row only about this far from where it was. */
 private const val FOUND_BY_LIST = 60
 
-/** The keys of the visible rows, the first one first, and how far that one is scrolled out. */
+/** The keys of the visible items, the first one first, and how far that one is scrolled out. */
 private class Place(val keys: List<String>, val offset: Int)
 
 /** [current] is the place to save, and [returnTo] the one to go back to first. */
@@ -33,13 +33,33 @@ private class SavedPlace(returnTo: Place?) {
     var current: () -> Place? = { null }
 }
 
+/** Where a lazy layout is in its items. What it shows above the first item does not count. */
+internal interface ItemPlaces {
+    /** The first visible item. Below 0 while what is above the items can be seen. */
+    val first: Int
+
+    /** How far that one is scrolled out. */
+    val offset: Int
+    val visible: Int
+
+    fun scrollTo(place: Int, offset: Int = 0)
+}
+
+internal class ListPlaces(private val list: LazyListState) : ItemPlaces {
+    override val first get() = list.firstVisibleItemIndex
+    override val offset get() = list.firstVisibleItemScrollOffset
+    override val visible get() = list.layoutInfo.visibleItemsInfo.size
+
+    override fun scrollTo(place: Int, offset: Int) = list.requestScrollToItem(place, offset)
+}
+
 private val placeSaver = Saver<SavedPlace, ArrayList<String>>(
     save = { saved -> (saved.returnTo ?: saved.current())?.let { ArrayList(listOf("${it.offset}") + it.keys) } },
     restore = { SavedPlace(Place(it.drop(1), it[0].toInt())) },
 )
 
 /**
- * Keeps the first visible channel where it is when [channels] is replaced by a list in which it has
+ * Keeps the first visible item where it is when [items] is replaced by a list in which it has
  * another place, or if it is gone, the next one that is left. That also holds when this happens while
  * the list is not on the screen. With [fromTop] a list that is at its top stays there instead, so that
  * what is new is seen.
@@ -48,24 +68,24 @@ private val placeSaver = Saver<SavedPlace, ArrayList<String>>(
  */
 @Composable
 internal fun keepPlace(
-    list: LazyListState,
-    channels: LazyPagingItems<Item>,
+    list: ItemPlaces,
+    items: LazyPagingItems<Item>,
     fromTop: Boolean,
     find: suspend (keys: List<String>) -> Found?,
 ): Boolean {
     val before = remember(list) { arrayOfNulls<ItemSnapshotList<Item>>(1) }
-    val now = channels.itemSnapshotList
+    val now = items.itemSnapshotList
     val saved = rememberSaveable(saver = placeSaver) { SavedPlace(null) }
     saved.current = {
-        val shown = channels.itemSnapshotList
-        val first = list.firstVisibleItemIndex
-        val isTop = first == 0 && list.firstVisibleItemScrollOffset == 0
+        val shown = items.itemSnapshotList
+        val first = list.first
+        val isTop = first == 0 && list.offset == 0
         // Without the first one there is nothing the offset belongs to.
         if ((fromTop && isTop) || shown.getOrNull(first) == null) {
             null
         } else {
-            val keys = (first until first + list.layoutInfo.visibleItemsInfo.size).mapNotNull { shown.getOrNull(it)?.key }
-            Place(keys, list.firstVisibleItemScrollOffset)
+            val keys = (first until first + list.visible).mapNotNull { shown.getOrNull(it)?.key }
+            Place(keys, list.offset)
         }
     }
 
@@ -74,7 +94,7 @@ internal fun keepPlace(
     val loaded = if (returnTo == null) null else remember(now, returnTo) { now.find(returnTo.keys) }
     if (returnTo != null && loaded == null) {
         LaunchedEffect(returnTo) {
-            find(returnTo.keys)?.let { list.requestScrollToItem(it.firstRow, returnTo.offset) }
+            find(returnTo.keys)?.let { list.scrollTo(it.firstRow, returnTo.offset) }
             saved.returnTo = null
         }
         return false
@@ -84,17 +104,17 @@ internal fun keepPlace(
         val old = before[0]
         before[0] = now
         if (returnTo != null && loaded != null) {
-            list.requestScrollToItem(loaded.firstRow, returnTo.offset)
+            list.scrollTo(loaded.firstRow, returnTo.offset)
             saved.returnTo = null
             return@SideEffect
         }
         if (old == null || old === now) return@SideEffect
         Snapshot.withoutReadObservation {
-            val first = list.firstVisibleItemIndex
-            val offset = list.firstVisibleItemScrollOffset
-            if (fromTop && first == 0 && offset == 0) return@withoutReadObservation list.requestScrollToItem(0)
-            val place = placeAfter(old, now, first, list.layoutInfo.visibleItemsInfo.size) ?: return@withoutReadObservation
-            list.requestScrollToItem(place, offset)
+            val first = list.first
+            val offset = list.offset
+            if (fromTop && first == 0 && offset == 0) return@withoutReadObservation list.scrollTo(0)
+            val place = placeAfter(old, now, first, list.visible) ?: return@withoutReadObservation
+            list.scrollTo(place, offset)
         }
     }
     return true

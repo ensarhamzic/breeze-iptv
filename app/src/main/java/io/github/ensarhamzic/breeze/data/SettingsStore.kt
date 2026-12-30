@@ -8,9 +8,11 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.db.Shelf
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +43,7 @@ private val themeKey = stringPreferencesKey("theme")
 private val aspectKey = stringPreferencesKey("aspect")
 private val activePlaylist = longPreferencesKey("activePlaylist")
 
-private fun shelfKey(playlistId: Long) = stringPreferencesKey("liveShelf.$playlistId")
+private fun shelfKey(playlistId: Long, type: ItemType) = stringPreferencesKey("${type.name.lowercase(Locale.ROOT)}Shelf.$playlistId")
 
 private const val CATEGORY = "category:"
 
@@ -104,12 +106,12 @@ class SettingsStore(private val store: DataStore<Preferences>) {
         }
     }
 
-    /** What the Live tab of a playlist showed last. */
-    fun shelf(playlistId: Long): Flow<Shelf> =
-        store.data.map { readShelf(it[shelfKey(playlistId)]) }.distinctUntilChanged()
+    /** What the tab with that [type] showed last for a playlist. */
+    fun shelf(playlistId: Long, type: ItemType): Flow<Shelf> =
+        store.data.map { readShelf(it[shelfKey(playlistId, type)]) }.distinctUntilChanged()
 
-    suspend fun setShelf(playlistId: Long, shelf: Shelf) {
-        store.edit { it[shelfKey(playlistId)] = writeShelf(shelf) }
+    suspend fun setShelf(playlistId: Long, type: ItemType, shelf: Shelf) {
+        store.edit { it[shelfKey(playlistId, type)] = writeShelf(shelf) }
     }
 
     val aspect: Flow<Aspect> = store.data.map { named(it[aspectKey]) ?: Aspect.FIT }.distinctUntilChanged()
@@ -119,8 +121,8 @@ class SettingsStore(private val store: DataStore<Preferences>) {
     }
 
     /** For a playlist that is removed. */
-    suspend fun forgetShelf(playlistId: Long) {
-        store.edit { it.remove(shelfKey(playlistId)) }
+    suspend fun forgetShelves(playlistId: Long) {
+        store.edit { for (type in ItemType.entries) it.remove(shelfKey(playlistId, type)) }
     }
 
     private fun read(preferences: Preferences): Settings {

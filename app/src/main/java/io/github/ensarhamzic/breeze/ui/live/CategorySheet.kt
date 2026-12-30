@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.db.CategoryCount
+import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.db.Shelf
 import io.github.ensarhamzic.breeze.data.db.Shelves
 import kotlinx.coroutines.launch
@@ -85,6 +86,7 @@ internal fun Sheet(onClosed: () -> Unit, content: @Composable (close: (then: () 
 /** The lists there are. [snackbar] is where the offer to undo appears while this covers the screen. */
 @Composable
 internal fun CategorySheet(
+    type: ItemType,
     shelves: Shelves,
     current: Shelf,
     onOpen: (Shelf) -> Unit,
@@ -116,7 +118,7 @@ internal fun CategorySheet(
                 if (!searching) {
                     item { ShelfRow(stringResource(R.string.favorites), shelves.favorites, current == Shelf.Favorites, { open(Shelf.Favorites) }) }
                     item { ShelfRow(stringResource(R.string.recently_watched), shelves.recent, current == Shelf.Recent, { open(Shelf.Recent) }) }
-                    item { ShelfRow(stringResource(R.string.all_channels), shelves.all, current == Shelf.All, { open(Shelf.All) }) }
+                    item { ShelfRow(stringResource(type.texts.all), shelves.all, current == Shelf.All, { open(Shelf.All) }) }
                 }
                 items(found, key = { it.key }) { category ->
                     val shelf = Shelf.Of(category.key)
@@ -186,7 +188,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
     }
 }
 
-/** Favorites, Recently watched and All channels. */
+/** Favorites, Recently watched and all. */
 private const val FIXED_ROWS = 3
 
 private val panelRowShape = RoundedCornerShape(10.dp)

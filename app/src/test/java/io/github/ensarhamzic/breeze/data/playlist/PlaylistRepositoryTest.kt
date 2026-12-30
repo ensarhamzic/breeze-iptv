@@ -255,13 +255,13 @@ class PlaylistRepositoryTest {
         db.libraryDao().recordWatch(Watch(id, ItemType.LIVE, "1", positionMs = 0, durationMs = 0, watchedAt = 1))
         val owned = listOf("Item", "Category", "Episode", "Programme", "Favorite", "HiddenCategory", "Watch")
         for (table in owned) assertEquals(table, 1, count(table))
-        settings.setShelf(id, Shelf.Of("c"))
+        settings.setShelf(id, ItemType.LIVE, Shelf.Of("c"))
 
         repository.remove(id)
 
         for (table in owned + "Playlist") assertEquals(table, 0, count(table))
         // It names a category, which is nobody's business once the playlist is gone.
-        assertEquals(Shelf.All, settings.shelf(id).first())
+        assertEquals(Shelf.All, settings.shelf(id, ItemType.LIVE).first())
     }
 
     @Test fun renaming_keeps_the_refresh_state_and_asks_no_server() = runBlocking {

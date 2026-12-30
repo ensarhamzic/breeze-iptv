@@ -6,6 +6,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.ensarhamzic.breeze.data.db.ItemType
+import io.github.ensarhamzic.breeze.data.db.ItemType.LIVE
+import io.github.ensarhamzic.breeze.data.db.ItemType.MOVIE
+import io.github.ensarhamzic.breeze.data.db.ItemType.SERIES
 import io.github.ensarhamzic.breeze.data.db.Shelf
 import java.io.File
 import java.io.IOException
@@ -54,11 +58,22 @@ class SettingsStoreTest {
     @Test fun keeps_a_shelf_for_every_playlist() = runBlocking {
         withStore { store, _ ->
             val shelves = listOf(Shelf.Favorites, Shelf.Recent, Shelf.All, Shelf.Of("favorites"), Shelf.Of(""))
-            shelves.forEachIndexed { i, shelf -> store.setShelf(i.toLong(), shelf) }
+            shelves.forEachIndexed { i, shelf -> store.setShelf(i.toLong(), LIVE, shelf) }
             store.update { it.copy(theme = ThemeMode.DARK) }
 
-            assertEquals(shelves, shelves.indices.map { store.shelf(it.toLong()).first() })
-            assertEquals(Shelf.All, store.shelf(99).first())
+            assertEquals(shelves, shelves.indices.map { store.shelf(it.toLong(), LIVE).first() })
+            assertEquals(Shelf.All, store.shelf(99, LIVE).first())
+        }
+    }
+
+    @Test fun every_tab_has_its_own_shelf() = runBlocking {
+        withStore { store, _ ->
+            store.setShelf(1, MOVIE, Shelf.Recent)
+            store.setShelf(1, SERIES, Shelf.Favorites)
+            assertEquals(listOf(Shelf.All, Shelf.Recent, Shelf.Favorites), ItemType.entries.map { store.shelf(1, it).first() })
+
+            store.forgetShelves(1)
+            assertEquals(List(3) { Shelf.All }, ItemType.entries.map { store.shelf(1, it).first() })
         }
     }
 

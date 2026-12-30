@@ -210,7 +210,7 @@ class LiveScreenTest {
         }
     }
 
-    private fun shelf(id: Long, shelf: Shelf) = runBlocking { app.settings.setShelf(id, shelf) }
+    private fun shelf(id: Long, shelf: Shelf) = runBlocking { app.settings.setShelf(id, LIVE, shelf) }
 
     private fun top(name: String): Dp = row(name).getUnclippedBoundsInRoot().top
 

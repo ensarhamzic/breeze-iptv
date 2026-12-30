@@ -68,7 +68,7 @@ class LiveViewModelTest {
         return model()
     }
 
-    private fun LiveViewModel.await(what: String, condition: (LiveState) -> Boolean): LiveState {
+    private fun LiveViewModel.await(what: String, condition: (ShelfState) -> Boolean): ShelfState {
         waitUntil(what) { state.value?.let(condition) == true }
         return state.value!!
     }
@@ -132,7 +132,7 @@ class LiveViewModelTest {
 
         live.awaitShelf(Shelf.All)
         // Written down, or the list would change by itself when the category returns.
-        waitUntil("forgotten") { runBlocking { app.settings.shelf(id).first() } == Shelf.All }
+        waitUntil("forgotten") { runBlocking { app.settings.shelf(id, LIVE).first() } == Shelf.All }
         runBlocking { app.replace(id, threeCategories) }
         assertEquals(Shelf.All, live.await("the category returns") { it.count == 4 }.shelf)
     }
@@ -140,7 +140,7 @@ class LiveViewModelTest {
     @Test fun a_category_that_was_hidden_opens_all() {
         val id = app.playlistWith(threeCategories)
         runBlocking {
-            app.settings.setShelf(id, Shelf.Of("Kids"))
+            app.settings.setShelf(id, LIVE, Shelf.Of("Kids"))
             app.db.libraryDao().setHidden(id, LIVE, "Kids", true)
         }
 
@@ -149,7 +149,7 @@ class LiveViewModelTest {
 
     @Test fun a_category_that_is_gone_opens_all_even_if_that_cannot_be_saved() {
         val id = app.playlistWith(threeCategories)
-        runBlocking { app.settings.setShelf(id, Shelf.Of("Gone")) }
+        runBlocking { app.settings.setShelf(id, LIVE, Shelf.Of("Gone")) }
         app.settingsFull = true
 
         val live = model()
@@ -181,7 +181,7 @@ class LiveViewModelTest {
 
         // Only remembering it for the next start failed.
         live.awaitShelf(Shelf.Favorites)
-        assertEquals(Shelf.All, runBlocking { app.settings.shelf(id).first() })
+        assertEquals(Shelf.All, runBlocking { app.settings.shelf(id, LIVE).first() })
         assertNull(live.undo.value)
         live.removeRecent(item)
         live.await("still works") { it.shelves.recent == 0 }
@@ -211,7 +211,7 @@ class LiveViewModelTest {
         live.awaitShelf(Shelf.All)
         live.open(Shelf.Of("Kids"))
         live.awaitShelf(Shelf.Of("Kids"))
-        waitUntil("saved") { runBlocking { app.settings.shelf(id).first() } == Shelf.Of("Kids") }
+        waitUntil("saved") { runBlocking { app.settings.shelf(id, LIVE).first() } == Shelf.Of("Kids") }
         app.settingsFull = true
 
         runBlocking { app.replace(id, listOf(channel("1", "News"))) }
@@ -223,7 +223,7 @@ class LiveViewModelTest {
 
     @Test fun an_empty_playlist_does_not_forget_the_shelf() {
         val id = app.playlistWith(emptyList(), updatedAt = null)
-        runBlocking { app.settings.setShelf(id, Shelf.Of("Kids")) }
+        runBlocking { app.settings.setShelf(id, LIVE, Shelf.Of("Kids")) }
         val live = model()
         live.awaitShelf(Shelf.All)
 
@@ -251,7 +251,7 @@ class LiveViewModelTest {
 
         live.await("back") { it.shelf == Shelf.Of("Kids") && it.count == 2 && it.shelves.hidden.isEmpty() }
         assertNull(live.undo.value)
-        assertEquals(Shelf.Of("Kids"), runBlocking { app.settings.shelf(id).first() })
+        assertEquals(Shelf.Of("Kids"), runBlocking { app.settings.shelf(id, LIVE).first() })
     }
 
     @Test fun hiding_another_category_stays_here() {
@@ -609,7 +609,7 @@ class LiveViewModelTest {
         }
         val live = model()
         live.awaitShelf(Shelf.All)
-        val states = ArrayList<LiveState>()
+        val states = ArrayList<ShelfState>()
         val counts = LinkedHashSet<Int?>()
         live.viewModelScope.launch { live.state.collect { it?.let(states::add) } }
         live.viewModelScope.launch { live.loaded.collect(counts::add) }

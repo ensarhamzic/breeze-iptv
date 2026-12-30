@@ -37,6 +37,8 @@
     </plurals>
 
     <string name="all_channels">All channels</string>
+    <string name="all_movies">All movies</string>
+    <string name="all_series">All series</string>
     <string name="favorites">Favorites</string>
     <string name="recently_watched">Recently watched</string>
     <string name="open_categories">Open categories</string>
@@ -104,8 +106,12 @@
     <string name="enter_login">Enter login</string>
 
     <string name="no_favorites">No favorites yet. Touch and hold a channel to add one.</string>
+    <string name="no_favorite_movies">No favorites yet. Touch and hold a movie to add one.</string>
+    <string name="no_favorite_series">No favorites yet. Touch and hold a series to add one.</string>
     <string name="no_recent">Nothing watched yet.</string>
     <string name="no_channels">This playlist has no channels.</string>
+    <string name="no_movies">This playlist has no movies.</string>
+    <string name="no_series">This playlist has no series.</string>
     <string name="all_hidden">All categories are hidden. Tap the title to bring them back.</string>
     <string name="nothing_loaded">Nothing has loaded yet.</string>
     <string name="refresh">Refresh</string>
