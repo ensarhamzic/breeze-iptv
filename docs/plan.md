@@ -465,7 +465,7 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, then
 
 **Interfaces:** Produces: `enum class DragAction { BRIGHTNESS, VOLUME, CHANNEL, SEEK, NONE }`, `fun dragAction(startX: Float, width: Float, dx: Float, dy: Float, live: Boolean, locked: Boolean): DragAction`
 
-- [ ] **1.** Write the failing test:
+- [x] **1.** Write the failing test:
 ```kotlin
 @Test fun gestures() {
     assertEquals(BRIGHTNESS, dragAction(100f, 1000f, 5f, 80f, live = true, locked = false))
@@ -475,12 +475,12 @@ fun retryDelayMs(attempt: Int): Long?     // 1000, 2000, 4000, 8000, 15000, then
     assertEquals(NONE, dragAction(500f, 1000f, 120f, 5f, live = true, locked = true))
 }
 ```
-- [ ] **2.** Portrait: picture on top, list of the same shelf below. A tap on the picture shows buttons over it: favorite (filled or empty star), picture in picture and full screen; they disappear after 3 s or on another tap. Full screen switches to landscape even when the phone's rotation is locked; system Back or the same button returns to portrait without interrupting the picture. The same star exists in full screen.
-- [ ] **3.** Full screen: the controls from the mockup, gone after 3 s. Swipes within 24 dp of the edge stay with the system. Swiping left opens the next channel from the same shelf.
-- [ ] **4.** Audio, Subtitles, Aspect ratio (Fit, Fill, Zoom), Picture in picture, Lock. From Android 12, picture in picture starts by itself when leaving the app. The screen stays on while watching. After 10 s of playback, call `recordWatch`.
-- [ ] **5.** Error: "This channel isn't working.", Retry and Next channel.
-- [ ] **6.** Run the tests, then on the device: rotation without interrupting the picture, picture in picture, lock, going back.
-- [ ] **7.** Commit: `Add player screen`. **The owner tries the first version here.**
+- [x] **2.** Portrait: picture on top, list of the same shelf below. A tap on the picture shows buttons over it: favorite (filled or empty star), picture in picture and full screen; they disappear after 3 s or on another tap. Full screen switches to landscape even when the phone's rotation is locked; system Back or the same button returns to portrait without interrupting the picture. The same star exists in full screen.
+- [x] **3.** Full screen: the controls from the mockup, gone after 3 s. Swipes within 24 dp of the edge stay with the system. Swiping left opens the next channel from the same shelf.
+- [x] **4.** Audio, Subtitles, Aspect ratio (Fit, Fill, Zoom), Picture in picture, Lock. From Android 12, picture in picture starts by itself when leaving the app. The screen stays on while watching. After 10 s of playback, call `recordWatch`.
+- [x] **5.** Error: "This channel isn't working.", Retry and Next channel.
+- [x] **6.** Run the tests, then on the device: rotation without interrupting the picture, picture in picture, lock, going back.
+- [x] **7.** Commit: `Add player screen`. **The owner tries the first version here.**
 
 ---
 
