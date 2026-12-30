@@ -113,13 +113,36 @@ class MigrationTest {
             it.execSQL("INSERT INTO Playlist VALUES (5, 'Demo', 'M3U', x'0102', 1, 2, 3, 4, NULL, NULL, 6, 7)")
             it.execSQL("INSERT INTO Item VALUES (5, 'MOVIE', 'm', 'One', 'one', NULL, 'c', 0, NULL, 'mkv', NULL)")
             it.execSQL("INSERT INTO Watch VALUES (5, 'MOVIE', 'm', '', 600000, 6000000, 9, 1)")
+            it.execSQL("INSERT INTO Item VALUES (5, 'SERIES', 's', 'Show', 'show', NULL, 'c', 0, NULL, NULL, NULL)")
+            it.execSQL("INSERT INTO Watch VALUES (5, 'SERIES', 's', 'e', 700000, 6000000, 10, 1)")
             it.execSQL("INSERT INTO Episode VALUES (5, 's', 'e', 1, 2, 'Two', 'mkv', NULL)")
+            // The same number twice, which stay in the order they came in, and not in that of their keys.
+            it.execSQL("INSERT INTO Episode VALUES (5, 's', 'z', 1, 3, 'Three', 'mkv', 'http://example.test/z')")
+            it.execSQL("INSERT INTO Episode VALUES (5, 's', 'a', 1, 3, 'Three again', NULL, 'http://example.test/a')")
+            it.execSQL("INSERT INTO Episode VALUES (5, 't', 'x', 1, 1, 'Other', 'mp4', NULL)")
         }
 
         val db = openBreezeDb(RuntimeEnvironment.getApplication(), file.path)
         try {
-            assertEquals(listOf(Episode(5, "s", "e", 1, 2, "Two", "mkv", null)), db.catalogDao().episodes(5, "s").first())
             assertEquals(listOf("m"), db.libraryDao().lastWatches(5, ItemType.MOVIE).map { it.item.key })
+            val dao = db.catalogDao()
+            assertEquals(
+                listOf(
+                    Episode(5, "s", "e", 1, 2, "Two", "mkv", null),
+                    Episode(5, "s", "z", 1, 3, "Three", "mkv", "http://example.test/z"),
+                    Episode(5, "s", "a", 1, 3, "Three again", null, "http://example.test/a"),
+                ),
+                dao.episodes(5, "s").first(),
+            )
+            assertEquals(listOf(Episode(5, "t", "x", 1, 1, "Other", "mp4", null)), dao.episodes(5, "t").first())
+            assertEquals(700_000L, db.libraryDao().watch(5, ItemType.SERIES, "s", "e")?.positionMs)
+            assertEquals(listOf("e"), db.libraryDao().lastWatches(5, ItemType.SERIES).map { it.episodeKey })
+            // The same episode in another series, which version 5 could not hold.
+            dao.insertEpisodes(listOf(Episode(5, "t", "e", 1, 2, "Two", "mkv", null)))
+            assertEquals(listOf("x", "e"), dao.episodes(5, "t").first().map { it.key })
+            assertEquals(3, dao.episodes(5, "s").first().size)
+            dao.deletePlaylist(5)
+            assertEquals(emptyList<Episode>(), dao.episodes(5, "s").first())
         } finally {
             db.close()
         }

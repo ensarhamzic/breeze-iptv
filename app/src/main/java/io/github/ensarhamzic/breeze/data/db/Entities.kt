@@ -69,8 +69,9 @@ data class Category(
     val position: Int,
 )
 
+/** Some servers give the same episode to two series, and then each of them has its own row. */
 @Entity(
-    primaryKeys = ["playlistId", "key"],
+    primaryKeys = ["playlistId", "seriesKey", "key"],
     foreignKeys = [
         ForeignKey(Playlist::class, ["id"], ["playlistId"], onDelete = ForeignKey.CASCADE),
     ],

@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 6,
-    "identityHash": "aea4da90fc182cc5a703a31670d5e8c8",
+    "identityHash": "4a5a2b2455a8dc76f1dfd662d66ddacb",
     "entities": [
       {
         "tableName": "Playlist",
@@ -267,7 +267,7 @@
       },
       {
         "tableName": "Episode",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`playlistId` INTEGER NOT NULL, `seriesKey` TEXT NOT NULL, `key` TEXT NOT NULL, `season` INTEGER NOT NULL, `number` INTEGER NOT NULL, `name` TEXT NOT NULL, `ext` TEXT, `url` TEXT, `durationSec` INTEGER, `picture` TEXT, PRIMARY KEY(`playlistId`, `key`), FOREIGN KEY(`playlistId`) REFERENCES `Playlist`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`playlistId` INTEGER NOT NULL, `seriesKey` TEXT NOT NULL, `key` TEXT NOT NULL, `season` INTEGER NOT NULL, `number` INTEGER NOT NULL, `name` TEXT NOT NULL, `ext` TEXT, `url` TEXT, `durationSec` INTEGER, `picture` TEXT, PRIMARY KEY(`playlistId`, `seriesKey`, `key`), FOREIGN KEY(`playlistId`) REFERENCES `Playlist`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "playlistId",
@@ -330,6 +330,7 @@
           "autoGenerate": false,
           "columnNames": [
             "playlistId",
+            "seriesKey",
             "key"
           ]
         },
@@ -924,7 +925,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'aea4da90fc182cc5a703a31670d5e8c8')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '4a5a2b2455a8dc76f1dfd662d66ddacb')"
     ]
   }
 }

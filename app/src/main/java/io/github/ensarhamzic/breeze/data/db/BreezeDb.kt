@@ -17,7 +17,7 @@ import androidx.room.RoomDatabase
     // 3: the TV guide.
     // 4: Playlist.triedAt and guideTriedAt.
     // 5: favorites, hidden categories and what was watched; indexes for the lists.
-    // 6: length and picture of episodes, and Watch.inContinue.
+    // 6: length and picture of episodes, the series in their key, and Watch.inContinue.
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),

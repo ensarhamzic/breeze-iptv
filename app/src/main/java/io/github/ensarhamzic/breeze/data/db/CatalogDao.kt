@@ -115,7 +115,7 @@ interface CatalogDao {
     @Query("DELETE FROM Episode WHERE playlistId = :playlistId AND seriesKey = :seriesKey")
     suspend fun deleteEpisodes(playlistId: Long, seriesKey: String)
 
-    /** Some servers give the same episode to two series. */
+    /** Some servers name the same episode twice. */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putEpisodes(episodes: List<Episode>)
 
