@@ -37,12 +37,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.transformations
 import io.github.ensarhamzic.breeze.data.db.Programme
+import io.github.ensarhamzic.breeze.ui.theme.DarkTile
+import io.github.ensarhamzic.breeze.ui.theme.LightTile
 import kotlin.math.ceil
 
 private val logoSize = 46.dp
 private val logoSpace = 4.dp
-private val logoShape = RoundedCornerShape(12.dp)
+private val logoCorner = 12.dp
+private val logoShape = RoundedCornerShape(logoCorner)
 
 /** Around a row, for what is drawn when it is pressed. */
 val rowShape = RoundedCornerShape(14.dp)
@@ -140,15 +144,28 @@ private fun Progress(done: Float) {
     )
 }
 
-/** The logo, or the first letter of the name if there is none or it cannot be loaded. */
+/**
+ * The logo, or the first letter of the name if there is none or it cannot be loaded. The tile behind it is
+ * that of the theme, unless the logo would be hard to see on it.
+ */
 @Composable
 internal fun Logo(name: String, address: String?, pictures: Pictures, size: Dp = logoSize) {
     var failed by remember(address, pictures.chance) { mutableStateOf(address == null || pictures.isDead(address)) }
+    var tone by remember(address) { mutableStateOf(LogoTone.ANY) }
+    val normalTile = MaterialTheme.colorScheme.surfaceVariant
     Box(
         Modifier
             .size(size)
             // Not clipped, because the space around the picture keeps it inside the corners.
-            .background(MaterialTheme.colorScheme.surfaceVariant, logoShape)
+            .drawBehind {
+                // Read here, so that a logo that arrives only draws the tile again, in the same frame.
+                val tile = when (tone) {
+                    LogoTone.LIGHT -> DarkTile
+                    LogoTone.DARK -> LightTile
+                    LogoTone.ANY -> normalTile
+                }
+                drawRoundRect(tile, cornerRadius = CornerRadius(logoCorner.toPx()))
+            }
             // The name is read out already.
             .clearAndSetSemantics {},
         Alignment.Center,
@@ -166,14 +183,16 @@ internal fun Logo(name: String, address: String?, pictures: Pictures, size: Dp =
             val pixels = with(LocalDensity.current) { (size - logoSpace * 2).roundToPx() }
             AsyncImage(
                 model = remember(address, pixels) {
-                    ImageRequest.Builder(context).data(address).size(pixels).build()
+                    ImageRequest.Builder(context).data(address).size(pixels).transformations(pictures.tones).build()
                 },
                 contentDescription = null,
                 imageLoader = pictures.loader,
                 modifier = Modifier.fillMaxSize().padding(logoSpace),
+                onSuccess = { tone = pictures.tones.of(it.result.image) },
                 onError = {
                     pictures.died(address)
                     failed = true
+                    tone = LogoTone.ANY
                 },
                 contentScale = ContentScale.Fit,
             )

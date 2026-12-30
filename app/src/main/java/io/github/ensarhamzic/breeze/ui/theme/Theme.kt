@@ -53,6 +53,10 @@ val LightColors: ColorScheme = breezeColors(
     onErrorContainer = Color(0xFF5C0615),
 )
 
+/** Behind logos that are too light or too dark for the tile of the theme. */
+val DarkTile: Color = DarkColors.surfaceVariant
+val LightTile: Color = LightColors.surfaceVariant
+
 /**
  * [otherAccent] is the accent of the other theme, for text on [ColorScheme.inverseSurface]. The error
  * colors are pink and red rather than orange, so that they are not taken for the accent.

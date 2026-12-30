@@ -90,6 +90,7 @@ Android TV and remotes **[agreed]**, bundled lists or channels, accounts and a c
 | Accent | `#FF7A45` | `#B83F12` |
 
 - **Font:** Onest, free to bundle, covers Latin and Cyrillic for channel names.
+- **Logos stay visible:** a light logo gets the dark tile and a dark one the light tile, whatever the theme. Any other logo, also one with its own background, is on the tile of the theme. **[after check]**
 - **The main controls sit at the bottom**, within thumb reach: Live, Movies, Series, Search.
 - **The title is a button:** tapping "Sports" opens all categories. There's no strip of 200 chips.
 - **No** purple gradients, glass, glow, or cards inside cards.

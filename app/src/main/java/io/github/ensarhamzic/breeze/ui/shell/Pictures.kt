@@ -16,6 +16,9 @@ class Pictures(val loader: ImageLoader, private val clock: () -> Long = System::
     /** When each address failed, the oldest first. They can hold a login, so they are never logged. */
     private val dead = LinkedHashMap<String, Long>()
 
+    /** What each loaded logo needs behind it. */
+    internal val tones = LogoTones()
+
     /** Changes when everything that failed may be tried again. */
     var chance by mutableIntStateOf(0)
         private set
