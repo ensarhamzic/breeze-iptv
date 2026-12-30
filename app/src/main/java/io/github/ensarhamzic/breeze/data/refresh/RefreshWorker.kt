@@ -41,7 +41,8 @@ fun scheduleRefresh(work: WorkManager, every: RefreshEvery) {
     }
     val interval = minOf(hours, MAX_INTERVAL_HOURS).toLong()
     val constraints = Constraints.Builder()
-        .setRequiredNetworkType(NetworkType.CONNECTED)
+        // A list and its guide can have 100 MB. Opening the app refreshes on any network.
+        .setRequiredNetworkType(NetworkType.UNMETERED)
         .setRequiresBatteryNotLow(true)
         .build()
     val request = PeriodicWorkRequestBuilder<RefreshWorker>(interval, TimeUnit.HOURS)

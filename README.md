@@ -25,7 +25,7 @@ The channels, movies and pictures in the screenshots are invented.
 - **Movies and series** that continue where you stopped
 - **Search** over everything as you type, with or without accents
 - **Player** with gestures, picture in picture, audio and subtitle choice, and reconnecting by itself
-- **Several playlists**, refreshed automatically. If a refresh fails, the old list stays.
+- **Several playlists**, refreshed automatically, in the background only on Wi-Fi. If a refresh fails, the old list stays.
 - Dark and light theme, and a layout for tablets
 
 The app is in English only. Casting, recording and M3U files from the phone aren't supported.

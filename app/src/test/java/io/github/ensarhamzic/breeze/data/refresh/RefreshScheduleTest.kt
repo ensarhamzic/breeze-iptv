@@ -8,8 +8,11 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ListenableWorker
 import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -129,9 +132,22 @@ class RefreshScheduleTest {
 
     @Test fun starting_the_app_schedules_one_job() = runBlocking {
         val job = waiting().single()
-        assertEquals(NetworkType.CONNECTED, job.constraints.requiredNetworkType)
+        assertEquals(NetworkType.UNMETERED, job.constraints.requiredNetworkType)
         assertTrue(job.constraints.requiresBatteryNotLow())
         assertEquals(TimeUnit.HOURS.toMillis(12), job.periodicityInfo?.repeatIntervalMillis)
+    }
+
+    @Test fun a_job_from_before_gets_the_new_condition() {
+        val old = PeriodicWorkRequestBuilder<RefreshWorker>(12, TimeUnit.HOURS)
+            .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED)).build()
+        work.enqueueUniquePeriodicWork("refresh", ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE, old).result.get()
+        assertEquals(NetworkType.CONNECTED, waiting().single().constraints.requiredNetworkType)
+
+        scheduleRefresh(work, H24)
+
+        val job = waiting().single()
+        assertEquals(old.id, job.id)
+        assertEquals(NetworkType.UNMETERED, job.constraints.requiredNetworkType)
     }
 
     @Test fun manual_cancels_background_work() {
