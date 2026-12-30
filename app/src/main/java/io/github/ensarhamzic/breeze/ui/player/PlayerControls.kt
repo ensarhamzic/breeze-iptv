@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -102,7 +103,7 @@ internal fun SmallControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FullControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().background(scrim)) {
+internal fun FullControls(actions: PlayerActions, onPanelHeight: (Int) -> Unit) = Box(Modifier.fillMaxSize().background(scrim)) {
     val screen = actions.screen
     Row(
         Modifier
@@ -141,6 +142,7 @@ internal fun FullControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().b
         Modifier
             .align(Alignment.BottomStart)
             .fillMaxWidth()
+            .onSizeChanged { onPanelHeight(it.height) }
             .background(panel)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
             .padding(start = 24.dp, top = 8.dp, end = 12.dp, bottom = 4.dp),
@@ -225,10 +227,14 @@ private fun FavoriteButton(actions: PlayerActions) = IconAction(
     actions.onFavorite,
 )
 
-/** In the middle of the picture. With [onJump] there is a button on each side that goes a little back or forward. */
+/** In the middle of the picture, or higher if a panel of [panelHeight] needs the room. With [onJump] there is a button on each side that goes a little back or forward. */
 @Composable
-internal fun BoxScope.MiddleButtons(isPlaying: Boolean, onClick: () -> Unit, onJump: ((step: Int) -> Unit)?) = Row(
-    Modifier.align(Alignment.Center), Arrangement.spacedBy(28.dp), Alignment.CenterVertically,
+internal fun BoxScope.MiddleButtons(isPlaying: Boolean, panelHeight: Int, onClick: () -> Unit, onJump: ((step: Int) -> Unit)?) = Row(
+    Modifier.align { size, space, direction ->
+        val middle = Alignment.Center.align(size, space, direction)
+        middle.copy(y = middle.y.coerceAtMost(space.height - panelHeight - size.height).coerceAtLeast(0))
+    },
+    Arrangement.spacedBy(28.dp), Alignment.CenterVertically,
 ) {
     if (onJump != null) JumpButton(R.drawable.ic_back_10, R.string.back_10) { onJump(-1) }
     BigPlayButton(isPlaying, onClick)

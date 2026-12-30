@@ -19,6 +19,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
@@ -497,6 +498,20 @@ class PlayerScreenTest : PlayerTest() {
         assertTrue(text.getLineRight(0) <= text.size.width)
         assertFalse("long title" in text.layoutInput.text)
         assertTrue(end.getUnclippedBoundsInRoot().right <= 320.dp)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test @Config(qualifiers = "w568dp-h320dp-land-xhdpi", fontScale = 2f) fun the_pause_button_covers_no_large_text_in_full_screen() {
+        val id = start(channel("1", epgId = "one"), channel("2"))
+        programme(id, 0, "Evening Football: Second Half and More")
+        play()
+        fullScreen()
+        val panelTitle = hasText("Evening Football", substring = true) and !hasClickAction() and !hasText("until", substring = true)
+        await("the panel") { there(panelTitle) }
+        val title = rule.onNode(panelTitle).getUnclippedBoundsInRoot()
+        val pause = rule.onNodeWithContentDescription("Pause").getUnclippedBoundsInRoot()
+        assertTrue("$pause over $title", pause.bottom <= title.top)
+        assertTrue(pause.top >= 0.dp)
     }
 
     // Logins

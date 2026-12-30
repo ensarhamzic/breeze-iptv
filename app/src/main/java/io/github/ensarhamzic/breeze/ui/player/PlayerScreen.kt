@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -370,6 +371,7 @@ private fun Over(
     } else {
         Modifier
     }
+    var panelHeight by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize().then(gestures)) {
         Box(
             Modifier
@@ -412,7 +414,7 @@ private fun Over(
                 onPrograms = { screen.open(PlayerSheet.PROGRAMS) }.takeIf { channel.type == ItemType.LIVE },
                 onLive = player::backToLive.takeIf { past != null },
             )
-            if (isFullScreen) FullControls(actions) else SmallControls(actions)
+            if (isFullScreen) FullControls(actions) { panelHeight = it } else SmallControls(actions)
         }
 
         if (isFailed) {
@@ -435,6 +437,7 @@ private fun Over(
                 Box(Modifier.fillMaxSize()) {
                     MiddleButtons(
                         !isPaused,
+                        if (isFullScreen) panelHeight else 0,
                         onClick = {
                             player.togglePlaying()
                             screen.show()
