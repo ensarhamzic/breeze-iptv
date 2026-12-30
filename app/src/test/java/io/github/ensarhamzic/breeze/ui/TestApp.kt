@@ -2,6 +2,7 @@ package io.github.ensarhamzic.breeze.ui
 
 import android.os.Looper
 import android.os.SystemClock
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -287,9 +288,16 @@ class Held(private val answer: MockResponse) : () -> MockResponse {
 /**
  * Goes around the rule of a screen. Paging hands over its lists on the frame clock of the process, which
  * outlives a test. A frame that is still waited for when the main thread is reset never comes, and then
- * no later test gets a list.
+ * no later test gets a list. What a test without this rule left behind is cleared by the first thing that
+ * runs there while nothing waits for a frame.
  */
 class FinishFrames : ExternalResource() {
+    override fun before() {
+        val cleared = CoroutineScope(AndroidUiDispatcher.Main).launch {}
+        shadowOf(Looper.getMainLooper()).idle()
+        check(cleared.isCompleted) { "An earlier test left the frame clock stuck" }
+    }
+
     override fun after() = shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
 }
 

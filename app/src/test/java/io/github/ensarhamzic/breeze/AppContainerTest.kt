@@ -10,6 +10,7 @@ import io.github.ensarhamzic.breeze.data.refresh.RefreshState.Idle
 import io.github.ensarhamzic.breeze.data.refresh.RefreshState.MuchSmaller
 import io.github.ensarhamzic.breeze.data.refresh.Shrunk
 import io.github.ensarhamzic.breeze.ui.FakeSecretBox
+import io.github.ensarhamzic.breeze.ui.FinishFrames
 import io.github.ensarhamzic.breeze.ui.response
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
@@ -22,6 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -31,6 +33,9 @@ import org.robolectric.shadows.ShadowNetworkCapabilities
 
 @RunWith(RobolectricTestRunner::class)
 class AppContainerTest {
+    /** A refresh changes what screens watch, also when no screen is there. */
+    @get:Rule val frames = FinishFrames()
+
     private val app: Application = RuntimeEnvironment.getApplication()
     private val container = AppContainer(app, FakeSecretBox())
     private val server = MockWebServer()
