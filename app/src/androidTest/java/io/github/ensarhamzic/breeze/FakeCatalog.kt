@@ -35,7 +35,8 @@ object FakeCatalog {
         return Item(
             playlistId = PLAYLIST_ID,
             type = ItemType.LIVE,
-            key = index.toString(),
+            // In mixed order, as in an M3U list. The multiplier is odd, so no two are the same.
+            key = "%016x".format(index * -0x61c8864680b583ebL),
             name = name,
             searchName = searchText(name),
             logo = "http://example.test:8080/logo/$index.png",

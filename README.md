@@ -33,7 +33,8 @@ The app is in English only. Casting, recording and M3U files from the phone aren
 ## Privacy
 
 - No ads, accounts, analytics or tracking.
-- Your login is stored encrypted on your device. It is sent only to the server of your playlist.
+- Your login is stored encrypted on your device. Breeze sends it only to your provider and to the addresses in your playlist.
+- Channel links in an M3U list usually contain the login too. Breeze takes it out before storing them. If it doesn't recognize the login, because the list's address or a link is written in an unusual way, those links are stored unencrypted, in storage that other apps can't read.
 - Many providers use addresses that start with `http://`. The login then travels to them unencrypted, and the app says so when you add the playlist.
 
 ## Install
