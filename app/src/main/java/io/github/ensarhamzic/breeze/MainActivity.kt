@@ -58,7 +58,8 @@ class MainActivity : ComponentActivity() {
         BreezeTheme(dark = dark) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 BreezeShell(
-                    container.playlists, container::liveViewModel, container::playerViewModel, container.pictures,
+                    container.playlists, container::liveViewModel, container::vodViewModel, container::detailViewModel,
+                    container::playerViewModel, container.pictures,
                     { container.loadPlaylist(it) },
                 )
             }

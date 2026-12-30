@@ -127,12 +127,13 @@ private val progressHeight = 8.dp
 
 /** How high one line is. Large text grows less than small text, and a line grows like its text. */
 @Composable
-private fun lineHeight(style: TextStyle): Dp = with(LocalDensity.current) {
+internal fun lineHeight(style: TextStyle): Dp = with(LocalDensity.current) {
     ceil(style.fontSize.toPx() * style.lineHeight.value / style.fontSize.value).toDp()
 }
 
+/** How much of a program is over, or how much of a movie was watched. */
 @Composable
-private fun Progress(done: Float) {
+internal fun Progress(done: Float) {
     val track = MaterialTheme.colorScheme.surfaceVariant
     val color = MaterialTheme.colorScheme.primary
     Box(

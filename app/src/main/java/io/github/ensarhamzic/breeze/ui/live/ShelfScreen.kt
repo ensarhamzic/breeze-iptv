@@ -355,10 +355,10 @@ private fun Message(text: String?, below: @Composable () -> Unit = {}) = BoxWith
 }
 
 @Composable
-internal fun RemoveButton(onClick: () -> Unit) = IconButton(onClick, Modifier.size(48.dp)) {
+internal fun RemoveButton(@StringRes description: Int = R.string.remove_recent, onClick: () -> Unit) = IconButton(onClick, Modifier.size(48.dp)) {
     Icon(
         painterResource(R.drawable.ic_remove),
-        stringResource(R.string.remove_recent),
+        stringResource(description),
         Modifier.size(20.dp),
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )

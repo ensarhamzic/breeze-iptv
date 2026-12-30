@@ -28,8 +28,8 @@ class VodViewModel(
     load: (playlistId: Long, acceptSmaller: Boolean) -> Unit,
     clock: () -> Long = System::currentTimeMillis,
 ) : ShelfViewModel(type, playlists, library, settings, refresh, load, clock) {
-    /** What was started and not finished, the newest first. Stays while the tab is not on the screen. */
-    val started: StateFlow<List<Started>> = playlistId
+    /** What was started and not finished, the newest first. Null until it is read. */
+    val started: StateFlow<List<Started>?> = playlistId
         .flatMapLatest { if (it == null) flowOf(emptyList()) else tracker.continueWatching(it, type) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 }

@@ -67,7 +67,7 @@ abstract class PlayerTest {
         rule.activityRule.scenario.onActivity { activity ->
             activity.setContent {
                 BreezeTheme(dark = true) {
-                    BreezeShell(app.playlists, { app.live() }, { app.player().also { player = it } }, pictures, {})
+                    BreezeShell(app.playlists, { app.live() }, app::vod, app::detail, { app.player().also { player = it } }, pictures, {})
                 }
             }
         }

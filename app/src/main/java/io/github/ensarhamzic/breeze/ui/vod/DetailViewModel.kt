@@ -60,6 +60,12 @@ data class DetailState(
     val main: ToPlay?,
 ) {
     val year: String? get() = facts?.year ?: yearIn(item.name)
+
+    /** The list said all there is. */
+    private val isComplete: Boolean get() = item.url != null || seasons.values.any { it.first().url != null }
+
+    /** There is likely more to come, so it gets its room. */
+    val isWaiting: Boolean get() = asking == Asking.ASKING && facts == null && !isComplete
 }
 
 /** The page of the movie or series with [key] in the active playlist. */

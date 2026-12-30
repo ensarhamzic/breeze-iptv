@@ -5,6 +5,7 @@ import android.text.format.DateFormat
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -48,6 +49,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -71,20 +73,25 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.SubtitleView
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.Aspect
+import io.github.ensarhamzic.breeze.data.db.Episode
 import io.github.ensarhamzic.breeze.data.db.Item
+import io.github.ensarhamzic.breeze.data.db.ItemType
+import io.github.ensarhamzic.breeze.data.episodeTitle
 import io.github.ensarhamzic.breeze.playback.FailReason
 import io.github.ensarhamzic.breeze.playback.PictureSize
 import io.github.ensarhamzic.breeze.playback.PlayState
 import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.playback.TrackKind
+import io.github.ensarhamzic.breeze.ui.clockText
+import io.github.ensarhamzic.breeze.ui.joined
 import io.github.ensarhamzic.breeze.ui.shell.Logo
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.theme.BreezeTheme
 import io.github.ensarhamzic.breeze.ui.theme.DarkColors
 import java.util.Date
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -97,6 +104,14 @@ private val fade = tween<Float>(120)
 
 /** How long sound may play before a missing picture means that there is none. */
 private const val NO_PICTURE_MS = 500L
+
+/** What a failed one is called, by what it is. */
+private val Item.failedText: Int
+    get() = when (type) {
+        ItemType.LIVE -> R.string.channel_failed
+        ItemType.MOVIE -> R.string.movie_failed
+        ItemType.SERIES -> R.string.episode_failed
+    }
 
 /**
  * [channel] with its picture and everything that is shown over it. Fills the place it is given, and
@@ -114,7 +129,9 @@ internal fun PlayerPane(
     val controller = player.controller
     val state by controller.state.collectAsStateWithLifecycle()
     val isLoginLost by player.isLoginLost.collectAsStateWithLifecycle()
-    val cover = coverFor(controller, channel)
+    val episode by player.episode.collectAsStateWithLifecycle()
+    val name = "${channel.playlistId} ${channel.key} ${episode?.key}"
+    val cover = coverFor(controller, name)
     var isTouched by remember { mutableStateOf(false) }
     BackHandler { if (!screen.back()) player.close() }
 
@@ -142,9 +159,9 @@ internal fun PlayerPane(
                 null -> Unit
             }
             if (screen.isPictureInPicture) {
-                OverSmall(controller, channel, state, isFailed = isLoginLost || state is PlayState.Failed)
+                OverSmall(player, channel, name, state, isFailed = isLoginLost || state is PlayState.Failed)
             } else if (!screen.isTurning) {
-                Over(player, channel, state, isLoginLost, isTouched, smallWindow) { onEnterLogin(channel.playlistId) }
+                Over(player, channel, episode, name, state, isLoginLost, isTouched, smallWindow) { onEnterLogin(channel.playlistId) }
             }
         }
     }
@@ -160,11 +177,10 @@ private enum class Cover {
 }
 
 @Composable
-private fun coverFor(controller: PlayerController, channel: Item): Cover? {
+private fun coverFor(controller: PlayerController, name: String): Cover? {
     /** The last channel without a picture, for as long as none has come since. */
     var soundOnly by remember { mutableStateOf<String?>(null) }
-    val name = "${channel.playlistId} ${channel.key}"
-    LaunchedEffect(channel.playlistId, channel.key) {
+    LaunchedEffect(name) {
         combine(controller.state, controller.picture, ::Pair).collectLatest { (state, picture) ->
             if (picture != null) {
                 soundOnly = null
@@ -223,11 +239,17 @@ private fun Modifier.sizedFor(picture: PictureSize?, aspect: Aspect, inside: Boo
 
 /** All that is over the picture in the small window, where nothing can be tapped. */
 @Composable
-private fun OverSmall(controller: PlayerController, channel: Item, state: PlayState, isFailed: Boolean) = Box(Modifier.fillMaxSize()) {
-    if (!isFailed) return@Box Waiting(controller, state, channel, isSmall = true)
+private fun OverSmall(player: PlayerViewModel, channel: Item, name: String, state: PlayState, isFailed: Boolean) = Box(Modifier.fillMaxSize()) {
+    val nextUp by player.nextUp.collectAsStateWithLifecycle()
+    nextUp?.let { next ->
+        return@Box Pill(Modifier.align(Alignment.Center), isSmall = true) {
+            PillText(pluralStringResource(R.plurals.starts_in, next.seconds, next.seconds), isSmall = true)
+        }
+    }
+    if (!isFailed) return@Box Waiting(player.controller, state, name, isSmall = true)
     Box(Modifier.fillMaxSize().background(failedScrim), Alignment.Center) {
         Text(
-            stringResource(R.string.channel_failed),
+            stringResource(channel.failedText),
             Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
             color = Color.White,
             fontWeight = FontWeight.SemiBold,
@@ -270,6 +292,8 @@ private fun NoPicture(player: PlayerViewModel, channel: Item, pictures: Pictures
 private fun Over(
     player: PlayerViewModel,
     channel: Item,
+    episode: Episode?,
+    name: String,
     state: PlayState,
     isLoginLost: Boolean,
     isTouched: Boolean,
@@ -286,9 +310,15 @@ private fun Over(
     val hasPlayed by controller.hasPlayed.collectAsStateWithLifecycle()
     val hasNeighbors by player.hasNeighbors.collectAsStateWithLifecycle()
     val hasScreenReader = hasScreenReader()
+    val nextEpisode by player.nextEpisode.collectAsStateWithLifecycle()
+    val nextUp by player.nextUp.collectAsStateWithLifecycle()
+    val seeking = rememberSeeking(controller)
+    val canSeek by remember(controller) {
+        controller.progress.map { it.canSeek && it.durationMs != null }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(false)
     val isFailed = isLoginLost || state is PlayState.Failed
-    // A sheet has the picture to itself.
-    val isShown = (screen.isShown || hasScreenReader) && screen.sheet == null
+    // A sheet has the picture to itself, and so does what comes next.
+    val isShown = (screen.isShown || hasScreenReader) && screen.sheet == null && (nextUp == null || screen.isLocked)
 
     HideControls(screen, isStill = !isTouched && !hasScreenReader && screen.sheet == null)
     val zap = { step: Int ->
@@ -304,7 +334,18 @@ private fun Over(
     val next = stringResource(R.string.next_channel)
     val previous = stringResource(R.string.previous_channel)
     val gestures = if (screen.sheet == null) {
-        Modifier.playerGestures(isFullScreen, screen.isLocked, screen::tap, levels::start, levels::slide, zap)
+        Modifier.playerGestures(
+            isFullScreen, screen.isLocked, channel.type == ItemType.LIVE, canSeek && nextUp == null, screen::tap,
+            onSlideStart = {
+                levels.start(it)
+                if (it == DragAction.SEEK) seeking.start()
+            },
+            onSlide = levels::slide,
+            onChannel = zap,
+            onJump = { seeking.jump(it * JUMP_MS) },
+            onSeek = seeking::drag,
+            onSeekEnd = seeking::end,
+        )
     } else {
         Modifier
     }
@@ -323,7 +364,7 @@ private fun Over(
                     }
                 },
         )
-        if (isFailed) Box(Modifier.fillMaxSize().background(failedScrim))
+        if (isFailed || nextUp != null) Box(Modifier.fillMaxSize().background(failedScrim))
 
         // Apart, so that one of them is never seen while the other one fades.
         AnimatedVisibility(isShown && screen.isLocked, Modifier.fillMaxSize(), enter = fadeIn(fade), exit = fadeOut(fade)) {
@@ -343,30 +384,49 @@ private fun Over(
                 },
                 canBeSmall = canBeSmall(state, hasPlayed),
                 screen = screen,
+                episode = episode?.let { episodeText(it, channel.name) },
+                onBack = player::close.takeIf { channel.type != ItemType.LIVE },
+                onNextEpisode = nextEpisode?.let { player::playNext },
+                seekBar = if (canSeek) ({ SeekBar(controller, seeking, it) }) else null,
             )
             if (isFullScreen) FullControls(actions) else SmallControls(actions)
         }
 
         if (isFailed) {
-            val onNext = { player.zap(1) }
+            val next = when {
+                hasNeighbors -> R.string.next_channel to { player.zap(1) }
+                nextEpisode != null -> R.string.next_episode to player::playNext
+                else -> null
+            }
             Failure(
-                isLoginLost, (state as? PlayState.Failed)?.reason, screen.isLocked, controller::retry, onNext.takeIf { hasNeighbors },
-                onEnterLogin,
+                channel.failedText, isLoginLost, (state as? PlayState.Failed)?.reason, screen.isLocked, controller::retry, next, onEnterLogin,
             )
         } else {
             val isPaused = state == PlayState.Paused
             val hasButton = !screen.isLocked && (isPaused || (isShown && state == PlayState.Playing))
             AnimatedVisibility(hasButton, Modifier.fillMaxSize(), enter = fadeIn(fade), exit = fadeOut(fade)) {
                 Box(Modifier.fillMaxSize()) {
-                    BigPlayButton(!isPaused) {
-                        player.togglePlaying()
-                        screen.show()
-                    }
+                    MiddleButtons(
+                        !isPaused,
+                        onClick = {
+                            player.togglePlaying()
+                            screen.show()
+                        },
+                        onJump = if (!canSeek || !isShown) {
+                            null
+                        } else {
+                            { step: Int ->
+                                seeking.jump(step * JUMP_MS)
+                                screen.show()
+                            }
+                        },
+                    )
                 }
             }
-            Waiting(controller, state, channel)
+            Waiting(controller, state, name)
         }
-        Pills(player, levels)
+        nextUp?.let { NextUpMessage(it, channel.name, screen.isLocked, player::playNext, player::close) }
+        Pills(player, levels, seeking)
     }
 
     when (screen.sheet) {
@@ -396,14 +456,14 @@ private fun HideControls(screen: PlayerScreenState, isStill: Boolean) {
 
 /** While there is no moving picture yet, or not again. */
 @Composable
-private fun BoxScope.Waiting(controller: PlayerController, state: PlayState, channel: Item, isSmall: Boolean = false) {
+private fun BoxScope.Waiting(controller: PlayerController, state: PlayState, name: String, isSmall: Boolean = false) {
     val buffering by remember(controller) { controller.progress.map { it.buffering }.distinctUntilChanged() }
         .collectAsStateWithLifecycle(false)
     val hasPlayed by controller.hasPlayed.collectAsStateWithLifecycle()
     val isOpening = state == PlayState.Idle || state is PlayState.Opening
     val isBusy = isOpening || (state == PlayState.Playing && buffering)
     var isLong by remember { mutableStateOf(false) }
-    LaunchedEffect(isBusy, channel.playlistId, channel.key) {
+    LaunchedEffect(isBusy, name) {
         isLong = false
         if (!isBusy) return@LaunchedEffect
         delay(SPINNER_AFTER_MS)
@@ -438,15 +498,16 @@ private val FailReason.text: Int
         FailReason.LOST -> R.string.failed_lost
     }
 
-/** Why nothing plays, and what can be done. [onNext] is null if there is no other channel. While the picture is locked it only says why. */
+/** Why nothing plays, and what can be done. [next] is null if there is no other channel or episode. While the picture is locked it only says why. */
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BoxScope.Failure(
+    @StringRes title: Int,
     isLoginLost: Boolean,
     reason: FailReason?,
     isLocked: Boolean,
     onRetry: () -> Unit,
-    onNext: (() -> Unit)?,
+    next: Pair<Int, () -> Unit>?,
     onEnterLogin: () -> Unit,
 ) = Column(
     // It scrolls where large text does not fit.
@@ -459,7 +520,7 @@ private fun BoxScope.Failure(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            stringResource(if (isLoginLost) R.string.enter_login_again else R.string.channel_failed),
+            stringResource(if (isLoginLost) R.string.enter_login_again else title),
             color = Color.White,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
@@ -483,15 +544,60 @@ private fun BoxScope.Failure(
                 MessageButton(stringResource(R.string.enter_login), isMain = true, onEnterLogin)
             } else {
                 MessageButton(stringResource(R.string.retry), isMain = true, onRetry)
-                onNext?.let { MessageButton(stringResource(R.string.next_channel), isMain = false, it) }
+                next?.let { (text, onNext) -> MessageButton(stringResource(text), isMain = false, onNext) }
             }
         }
     }
 }
 
-/** What says something for a moment: how loud or bright it is now, or that a favorite was not saved. */
+/** Such as S1 E3 · The Storm. */
 @Composable
-private fun BoxScope.Pills(player: PlayerViewModel, levels: Levels) {
+private fun episodeText(episode: Episode, series: String): String =
+    joined(listOf(stringResource(R.string.episode_mark, episode.season, episode.number), episodeTitle(episode, series)))
+
+/** After an episode: what comes next, and when. While the picture is locked it only says that. */
+@kotlin.OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BoxScope.NextUpMessage(next: NextUp, series: String, isLocked: Boolean, onPlay: () -> Unit, onCancel: () -> Unit) = Column(
+    Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
+    Arrangement.spacedBy(12.dp),
+    Alignment.CenterHorizontally,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(stringResource(R.string.next_episode), color = Color.White, style = MaterialTheme.typography.bodySmall)
+            Text(
+                episodeText(next.episode, series),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+        // Apart, or it would be read out every second.
+        Text(
+            pluralStringResource(R.plurals.starts_in, next.seconds, next.seconds),
+            color = Color.White,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (!isLocked) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MessageButton(stringResource(R.string.play_now), isMain = true, onPlay)
+            MessageButton(stringResource(R.string.cancel), isMain = false, onCancel)
+        }
+    }
+}
+
+/** What says something for a moment: the place in a movie, how loud or bright it is now, or that a favorite was not saved. */
+@Composable
+private fun BoxScope.Pills(player: PlayerViewModel, levels: Levels, seeking: Seeking) {
     val notSaved by player.notSaved.collectAsStateWithLifecycle()
     LaunchedEffect(notSaved) {
         if (!notSaved) return@LaunchedEffect
@@ -502,8 +608,16 @@ private fun BoxScope.Pills(player: PlayerViewModel, levels: Levels) {
         delay(LEVEL_MS)
         levels.shown = null
     }
+    LaunchedEffect(seeking.shown, seeking.target == null) {
+        // As long as the finger is on the picture.
+        if (seeking.target != null) return@LaunchedEffect
+        delay(LEVEL_MS)
+        seeking.shown = null
+    }
     val level = levels.shown
+    val place = seeking.shown
     val text = when {
+        place != null -> stringResource(R.string.position_short, clockText(place.positionMs), clockText(place.durationMs))
         level != null -> stringResource(
             if (level.action == DragAction.BRIGHTNESS) R.string.brightness_level else R.string.volume_level, level.percent,
         )

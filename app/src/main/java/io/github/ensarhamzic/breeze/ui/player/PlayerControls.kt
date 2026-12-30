@@ -1,6 +1,7 @@
 package io.github.ensarhamzic.breeze.ui.player
 
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -66,6 +67,12 @@ internal class PlayerActions(
     val onPictureInPicture: (() -> Unit)?,
     val canBeSmall: Boolean,
     val screen: PlayerScreenState,
+    /** Which episode, under the name of the series. */
+    val episode: String? = null,
+    /** These three are for movies and episodes. [onBack] leads to their page. */
+    val onBack: (() -> Unit)? = null,
+    val onNextEpisode: (() -> Unit)? = null,
+    val seekBar: (@Composable (Modifier) -> Unit)? = null,
 )
 
 /** Over the picture above or next to the list. */
@@ -93,20 +100,32 @@ internal fun FullControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().b
             .align(Alignment.TopStart)
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-            .padding(start = 24.dp, top = 8.dp, end = 12.dp),
+            .padding(start = if (actions.onBack == null) 24.dp else 12.dp, top = 8.dp, end = 12.dp),
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
-        Text(
-            actions.name,
-            Modifier.weight(1f).semantics { heading() },
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
-        )
-        LiveBadge()
+        actions.onBack?.let { IconAction(R.drawable.ic_back, stringResource(R.string.back), it) }
+        Column(Modifier.weight(1f)) {
+            Text(
+                actions.name,
+                Modifier.semantics { heading() },
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+            )
+            actions.episode?.let {
+                Text(
+                    it,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        if (actions.onBack == null) LiveBadge()
         FavoriteButton(actions)
     }
     Column(
@@ -138,6 +157,7 @@ internal fun FullControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().b
                 },
             )
         }
+        actions.seekBar?.invoke(Modifier.padding(end = 12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             // On another line where large text does not fit.
             FlowRow(Modifier.weight(1f), Arrangement.SpaceBetween) {
@@ -146,11 +166,15 @@ internal fun FullControls(actions: PlayerActions) = Box(Modifier.fillMaxSize().b
                 TextAction(stringResource(R.string.aspect_ratio), { screen.open(PlayerSheet.ASPECT) })
                 actions.onPictureInPicture?.let { TextAction(stringResource(R.string.picture_in_picture), it, actions.canBeSmall) }
                 TextAction(stringResource(R.string.lock), screen::lock)
+                actions.onNextEpisode?.let { TextAction(stringResource(R.string.next_episode), it) }
             }
-            IconAction(
-                R.drawable.ic_exit_full_screen, stringResource(R.string.exit_full_screen), screen::leaveFullScreen,
-                Modifier.padding(start = 8.dp),
-            )
+            // A movie has nowhere else to be shown.
+            if (actions.onBack == null) {
+                IconAction(
+                    R.drawable.ic_exit_full_screen, stringResource(R.string.exit_full_screen), screen::leaveFullScreen,
+                    Modifier.padding(start = 8.dp),
+                )
+            }
         }
     }
 }
@@ -186,11 +210,23 @@ private fun FavoriteButton(actions: PlayerActions) = IconAction(
     actions.onFavorite,
 )
 
-/** In the middle of the picture. */
+/** In the middle of the picture. With [onJump] there is a button on each side that goes a little back or forward. */
 @Composable
-internal fun BoxScope.BigPlayButton(isPlaying: Boolean, onClick: () -> Unit) = Box(
+internal fun BoxScope.MiddleButtons(isPlaying: Boolean, onClick: () -> Unit, onJump: ((step: Int) -> Unit)?) = Row(
+    Modifier.align(Alignment.Center), Arrangement.spacedBy(28.dp), Alignment.CenterVertically,
+) {
+    if (onJump != null) JumpButton(R.drawable.ic_back_10, R.string.back_10) { onJump(-1) }
+    BigPlayButton(isPlaying, onClick)
+    if (onJump != null) JumpButton(R.drawable.ic_forward_10, R.string.forward_10) { onJump(1) }
+}
+
+@Composable
+private fun JumpButton(@DrawableRes icon: Int, @StringRes description: Int, onClick: () -> Unit) =
+    IconAction(icon, stringResource(description), onClick, Modifier.background(panel, CircleShape))
+
+@Composable
+private fun BigPlayButton(isPlaying: Boolean, onClick: () -> Unit) = Box(
     Modifier
-        .align(Alignment.Center)
         .size(64.dp)
         .clip(CircleShape)
         .background(panel)

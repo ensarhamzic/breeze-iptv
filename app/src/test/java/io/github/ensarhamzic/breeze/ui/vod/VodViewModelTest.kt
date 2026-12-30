@@ -220,10 +220,10 @@ class VodViewModelTest {
         CoroutineScope(Dispatchers.Main + watcher).launch { movies.started.collect {} }
         watch(id, movie("m"), 600)
         watch(id, movie("n"), 900)
-        fun keys() = movies.started.value.map { it.item.key }
+        fun keys() = movies.started.value.orEmpty().map { it.item.key }
         waitUntil("both") { keys() == listOf("n", "m") }
 
-        movies.removeFromContinue(movies.started.value.first().item)
+        movies.removeFromContinue(movies.started.value!!.first().item)
         waitUntil("one") { keys() == listOf("m") }
         movies.undo(movies.undo.value!!)
         waitUntil("both again") { keys() == listOf("n", "m") }

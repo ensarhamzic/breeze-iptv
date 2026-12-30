@@ -1,9 +1,11 @@
 package io.github.ensarhamzic.breeze.ui.shell
 
 import coil3.ImageLoader
+import io.github.ensarhamzic.breeze.ui.FinishFrames
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -11,6 +13,9 @@ import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class PicturesTest {
+    /** A changed state is told to Compose on the main thread, and that must not be lost at the end of a test. */
+    @get:Rule val frames = FinishFrames()
+
     private var now = 0L
     private val pictures = Pictures(ImageLoader(RuntimeEnvironment.getApplication())) { now }
 

@@ -6,6 +6,7 @@ import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.Source
+import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 
 /** How many movies and series are remembered, so that opening one of them again shows everything at once. */
@@ -41,11 +42,14 @@ class VodDetails(
      */
     suspend fun ask(item: Item): Facts? {
         val playlist = catalog.playlist(item.playlistId) ?: return null
-        val login = (playlists.source(playlist) as? Source.Xtream)?.login ?: return null
+        val source = playlists.source(playlist) as? Source.Xtream ?: return null
+        val login = source.login
         val facts = if (item.type == ItemType.SERIES) {
             val info = xtream.series(login, item.key)
+            // Some servers put the login in the addresses of pictures too.
+            val urls = StreamUrls(source)
             val episodes = info.episodes.map {
-                Episode(item.playlistId, item.key, it.key, it.season, it.number, it.name, it.ext, null, it.durationSec, it.picture)
+                Episode(item.playlistId, item.key, it.key, it.season, it.number, it.name, it.ext, null, it.durationSec, it.picture?.let(urls::hide))
             }
             // An answer without any is more likely a fault than the end of the series.
             if (episodes.isNotEmpty()) catalog.replaceEpisodes(item.playlistId, playlist.secret, item.key, episodes)

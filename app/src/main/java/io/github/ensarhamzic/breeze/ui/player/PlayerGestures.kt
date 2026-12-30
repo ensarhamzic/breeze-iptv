@@ -4,6 +4,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -11,6 +13,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 enum class DragAction { BRIGHTNESS, VOLUME, CHANNEL, SEEK, NONE }
 
@@ -22,6 +27,23 @@ private val channelSwipe = 56.dp
 
 /** The part of the height that covers all of the volume or brightness, so that one swipe is enough. */
 private const val FULL_SWIPE = 0.7f
+
+/** Tells a second tap from a first one. */
+private class Taps {
+    private var last = 0
+    private var at = 0L
+
+    /** What the last tap does if no other one follows. */
+    var waiting: Job? = null
+
+    fun isNext(step: Int, now: Long, within: Long): Boolean {
+        val isNext = step == last && now - at <= within
+        if (isNext) waiting?.cancel()
+        last = step
+        at = now
+        return isNext
+    }
+}
 
 /** What a drag that began at [startX] and has moved by [dx] and [dy] is for. */
 fun dragAction(startX: Float, width: Float, dx: Float, dy: Float, live: Boolean, locked: Boolean): DragAction = when {
@@ -40,23 +62,37 @@ internal fun levelAfter(level: Float, up: Float, height: Float): Float =
 
 /**
  * For what is around the buttons and not beside them. Calls [onSlide] with BRIGHTNESS or VOLUME and how
- * far up the finger went since the last time.
+ * far up the finger went since the last time. Where one [canSeek], two taps on one half call [onJump] with
+ * -1 or 1, and so does every quick one after them. A swipe to the side calls [onSeek] with how far it is from
+ * where it began, and [onSeekEnd] when it is over.
  */
 @Composable
 internal fun Modifier.playerGestures(
     isFullScreen: Boolean,
     isLocked: Boolean,
+    isLive: Boolean,
+    canSeek: Boolean,
     onTap: () -> Unit,
     onSlideStart: (DragAction) -> Unit,
     onSlide: (action: DragAction, up: Float, height: Float) -> Unit,
     onChannel: (step: Int) -> Unit,
+    onJump: (step: Int) -> Unit,
+    onSeek: (dx: Float, width: Float) -> Unit,
+    onSeekEnd: (cancelled: Boolean) -> Unit,
 ): Modifier {
+    val live by rememberUpdatedState(isLive)
+    val seekable by rememberUpdatedState(canSeek)
     val fullScreen by rememberUpdatedState(isFullScreen)
     val locked by rememberUpdatedState(isLocked)
     val tap by rememberUpdatedState(onTap)
     val slideStart by rememberUpdatedState(onSlideStart)
     val slide by rememberUpdatedState(onSlide)
     val changeChannel by rememberUpdatedState(onChannel)
+    val jump by rememberUpdatedState(onJump)
+    val seek by rememberUpdatedState(onSeek)
+    val seekEnd by rememberUpdatedState(onSeekEnd)
+    val scope = rememberCoroutineScope()
+    val taps = remember { Taps() }
     return pointerInput(Unit) {
         awaitEachGesture {
             // A tap on a button is for the button, but a swipe can begin on one.
@@ -66,35 +102,61 @@ internal fun Modifier.playerGestures(
             // Decided once, when it is clear that it is a drag, and then it stays that.
             var action: DragAction? = null
             var last = start
-            while (true) {
-                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                if (change.isConsumed) break
-                val moved = change.position - start
-                if (!change.pressed) {
-                    when {
-                        action == null -> if (!isOnButton) tap()
-                        // To the left is on to the next one, like turning a page.
-                        action == DragAction.CHANNEL && abs(moved.x) >= channelSwipe.toPx() ->
-                            changeChannel(if (moved.x < 0) 1 else -1)
+            var isSeeking = false
+            try {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    val moved = change.position - start
+                    if (!change.pressed) {
+                        when {
+                            action == null -> if (!isOnButton) {
+                                val step = if (start.x < size.width / 2) -1 else 1
+                                if (!seekable || locked) {
+                                    tap()
+                                } else if (taps.isNext(step, change.uptimeMillis, viewConfiguration.doubleTapTimeoutMillis)) {
+                                    jump(step)
+                                } else {
+                                    // Another one may follow, and then this was not meant for the controls.
+                                    taps.waiting = scope.launch {
+                                        delay(viewConfiguration.doubleTapTimeoutMillis)
+                                        tap()
+                                    }
+                                }
+                            }
+                            action == DragAction.SEEK -> {
+                                isSeeking = false
+                                seekEnd(false)
+                            }
+                            // To the left is on to the next one, like turning a page.
+                            action == DragAction.CHANNEL && abs(moved.x) >= channelSwipe.toPx() ->
+                                changeChannel(if (moved.x < 0) 1 else -1)
+                        }
+                        break
                     }
-                    break
-                }
-                // Taken from the button too, which then knows that it was not pressed.
-                if (action == null && moved.getDistance() > viewConfiguration.touchSlop) {
-                    action = if (fullScreen && !isAtEdge(start, size, systemEdge.toPx())) {
-                        // Only live channels are played so far.
-                        dragAction(start.x, size.width.toFloat(), moved.x, moved.y, live = true, locked = locked)
-                    } else {
-                        DragAction.NONE
+                    // Taken from the button too, which then knows that it was not pressed.
+                    if (action == null && moved.getDistance() > viewConfiguration.touchSlop) {
+                        action = if (fullScreen && !isAtEdge(start, size, systemEdge.toPx())) {
+                            dragAction(start.x, size.width.toFloat(), moved.x, moved.y, live, locked)
+                                .takeIf { it != DragAction.SEEK || seekable } ?: DragAction.NONE
+                        } else {
+                            DragAction.NONE
+                        }
+                        slideStart(action)
+                        last = change.position
                     }
-                    slideStart(action)
-                    last = change.position
+                    if (action == DragAction.BRIGHTNESS || action == DragAction.VOLUME) {
+                        slide(action, last.y - change.position.y, size.height.toFloat())
+                        last = change.position
+                    }
+                    if (action == DragAction.SEEK) {
+                        isSeeking = true
+                        seek(change.position.x - start.x, size.width.toFloat())
+                    }
+                    if (action != null) change.consume()
                 }
-                if (action == DragAction.BRIGHTNESS || action == DragAction.VOLUME) {
-                    slide(action, last.y - change.position.y, size.height.toFloat())
-                    last = change.position
-                }
-                if (action != null) change.consume()
+            } finally {
+                if (isSeeking) seekEnd(true)
             }
         }
     }

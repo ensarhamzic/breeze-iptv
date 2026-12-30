@@ -69,7 +69,7 @@ internal class SmallWindow(private val activity: ComponentActivity) {
 
     internal fun params(): PictureInPictureParams {
         val (text, image) = when (state) {
-            PlayState.Paused -> R.string.play to R.drawable.ic_play
+            PlayState.Paused, PlayState.Ended -> R.string.play to R.drawable.ic_play
             is PlayState.Failed -> R.string.retry to R.drawable.ic_retry
             else -> R.string.pause to R.drawable.ic_pause
         }

@@ -7,6 +7,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -37,13 +38,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -54,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -62,6 +65,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import io.github.ensarhamzic.breeze.R
+import io.github.ensarhamzic.breeze.data.db.Episode
+import io.github.ensarhamzic.breeze.data.db.Item
+import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.ui.add.AddPlaylistScreen
 import io.github.ensarhamzic.breeze.ui.add.AddPlaylistViewModel
@@ -73,6 +79,12 @@ import io.github.ensarhamzic.breeze.ui.player.PlayerPane
 import io.github.ensarhamzic.breeze.ui.player.PlayerViewModel
 import io.github.ensarhamzic.breeze.ui.player.PlayerWindow
 import io.github.ensarhamzic.breeze.ui.player.rememberSmallWindow
+import io.github.ensarhamzic.breeze.ui.vod.DetailViewModel
+import io.github.ensarhamzic.breeze.ui.vod.MovieDetailScreen
+import io.github.ensarhamzic.breeze.ui.vod.PosterGridScreen
+import io.github.ensarhamzic.breeze.ui.vod.SeriesDetailScreen
+import io.github.ensarhamzic.breeze.ui.vod.VodViewModel
+import kotlin.reflect.KClass
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 
@@ -95,25 +107,40 @@ import kotlinx.serialization.Serializable
 
 @Serializable data class SeriesDetail(val key: String)
 
-private enum class Tab(val route: Any, @StringRes val label: Int, @DrawableRes val icon: Int) {
+/** [page] is what is opened from there, and belongs to it. */
+private enum class Tab(val route: Any, @StringRes val label: Int, @DrawableRes val icon: Int, val page: KClass<*>? = null) {
     LIVE(Live, R.string.tab_live, R.drawable.ic_live),
-    MOVIES(Movies, R.string.tab_movies, R.drawable.ic_movies),
-    SERIES(Series, R.string.tab_series, R.drawable.ic_series),
+    MOVIES(Movies, R.string.tab_movies, R.drawable.ic_movies, MovieDetail::class),
+    SERIES(Series, R.string.tab_series, R.drawable.ic_series, SeriesDetail::class),
     SEARCH(Search, R.string.tab_search, R.drawable.ic_search),
 }
+
+private fun NavDestination.isPageOf(tab: Tab) = tab.page?.let { hasRoute(it) } == true
+
+/** What can be watched on this destination. */
+private val NavDestination.watchable: ItemType?
+    get() = when {
+        hasRoute<Live>() -> ItemType.LIVE
+        hasRoute<MovieDetail>() -> ItemType.MOVIE
+        hasRoute<SeriesDetail>() -> ItemType.SERIES
+        else -> null
+    }
 
 /** From this window width on the menu is on the left. */
 private val railFrom = 840.dp
 
 /**
  * The menu and the screens. Every screen keeps clear of the system bars and the keyboard by itself;
- * what the menu already covers is taken off for it. [live] makes what is behind the Live tab, [watch]
- * what is behind the player, and [load] starts loading a playlist in the background.
+ * what the menu already covers is taken off for it. [live] makes what is behind the Live tab, [vod] what is
+ * behind Movies and Series, [detail] what is behind the page of one of them, [watch] what is behind the
+ * player, and [load] starts loading a playlist in the background.
  */
 @Composable
 fun BreezeShell(
     playlists: PlaylistRepository,
     live: () -> LiveViewModel,
+    vod: (ItemType) -> VodViewModel,
+    detail: (type: ItemType, key: String) -> DetailViewModel,
     watch: () -> PlayerViewModel,
     pictures: Pictures,
     load: (playlistId: Long) -> Unit,
@@ -131,15 +158,19 @@ fun BreezeShell(
     val smallWindow = rememberSmallWindow(player)
 
     val destination = navController.currentBackStackEntryAsState().value?.destination
-    val selected = Tab.entries.firstOrNull { destination?.hasRoute(it.route::class) == true }
+    val selected = Tab.entries.firstOrNull { destination != null && (destination.hasRoute(it.route::class) || destination.isPageOf(it)) }
     // The first frame does not have a destination yet.
     val menu = selected != null || (destination == null && start == Live)
     val open = { tab: Tab -> navController.open(tab) }
 
-    // Nothing is watched, and nothing is heard, anywhere but in Live.
-    val channel = player.channel.collectAsStateWithLifecycle().value.takeIf { destination == null || selected == Tab.LIVE }
-    LaunchedEffect(destination) { if (destination != null && selected != Tab.LIVE) player.close() }
-    val isCovered = channel != null && with(player.screen) { fullScreen != null || isTurning || isPictureInPicture }
+    // Nothing is watched, and nothing is heard, anywhere but in Live and on the page of what is watched.
+    val channel = player.channel.collectAsStateWithLifecycle().value.takeIf { destination == null || it?.type == destination.watchable }
+    LaunchedEffect(destination) {
+        if (destination != null && player.channel.value?.type != destination.watchable) player.close()
+    }
+    // A movie that was closed leaves the screen dark until the phone has turned back.
+    val isLeaving = channel == null && player.screen.isTurning
+    val isCovered = isLeaving || (channel != null && with(player.screen) { fullScreen != null || isTurning || isPictureInPicture })
     val window = LocalWindowInfo.current.containerDpSize
     // What the picture covers stays as it was, so that the list is in its place when it is seen again.
     val seen = remember { arrayOf(window) }
@@ -147,7 +178,7 @@ fun BreezeShell(
     val size = seen[0]
     val rail = size.width >= railFrom
     val uncovered = when {
-        channel == null -> PicturePlace.NONE
+        channel?.type != ItemType.LIVE -> PicturePlace.NONE
         rail || size.width > size.height -> PicturePlace.SIDE
         else -> PicturePlace.TOP
     }
@@ -165,7 +196,7 @@ fun BreezeShell(
                 else -> WindowInsets()
             }
             Screens(
-                navController, start, playlists, live, load,
+                navController, start, playlists, live, vod, detail, load, pictures, player::watch,
                 Modifier.fillMaxSize().consumeWindowInsets(bar.union(left).union(picture)),
             ) { model ->
                 LiveScreen(
@@ -177,10 +208,12 @@ fun BreezeShell(
                 )
             }
         },
-        details = { if (channel != null) ChannelDetails(player, channel, isBeside = uncovered == PicturePlace.SIDE) },
+        details = { if (channel?.type == ItemType.LIVE) ChannelDetails(player, channel, isBeside = uncovered == PicturePlace.SIDE) },
         picture = {
             if (channel != null) {
                 PlayerPane(player, channel, pictures, smallWindow) { navController.navigate(AddPlaylist(it)) }
+            } else if (isLeaving) {
+                Box(Modifier.fillMaxSize().background(Color.Black))
             }
         },
     )
@@ -192,7 +225,11 @@ private fun Screens(
     start: Any,
     playlists: PlaylistRepository,
     live: () -> LiveViewModel,
+    vod: (ItemType) -> VodViewModel,
+    detail: (type: ItemType, key: String) -> DetailViewModel,
     load: (playlistId: Long) -> Unit,
+    pictures: Pictures,
+    onWatch: (item: Item, episode: Episode?, fromStart: Boolean) -> Unit,
     modifier: Modifier,
     liveScreen: @Composable (LiveViewModel) -> Unit,
 ) {
@@ -206,8 +243,29 @@ private fun Screens(
         exitTransition = { ExitTransition.None },
     ) {
         composable<Live> { showLive(viewModel { live() }) }
-        composable<Movies> { NotReady(Tab.MOVIES, navController) }
-        composable<Series> { NotReady(Tab.SERIES, navController) }
+        composable<Movies> {
+            BackToLive(navController)
+            PosterGridScreen(viewModel { vod(ItemType.MOVIE) }, pictures) { navController.openPage(Tab.MOVIES, MovieDetail(it.key)) }
+        }
+        composable<Series> {
+            BackToLive(navController)
+            PosterGridScreen(viewModel { vod(ItemType.SERIES) }, pictures) { navController.openPage(Tab.SERIES, SeriesDetail(it.key)) }
+        }
+        composable<MovieDetail> { entry ->
+            val key = entry.toRoute<MovieDetail>().key
+            MovieDetailScreen(
+                viewModel { detail(ItemType.MOVIE, key) }, pictures,
+                onPlay = { movie, fromStart -> onWatch(movie, null, fromStart) },
+                onBack = { navController.leavePage(Tab.MOVIES) },
+            )
+        }
+        composable<SeriesDetail> { entry ->
+            val key = entry.toRoute<SeriesDetail>().key
+            SeriesDetailScreen(
+                viewModel { detail(ItemType.SERIES, key) }, pictures, onWatch,
+                onBack = { navController.leavePage(Tab.SERIES) },
+            )
+        }
         composable<Search> { NotReady(Tab.SEARCH, navController) }
         composable<AddPlaylist> { entry ->
             val editId = entry.toRoute<AddPlaylist>().editId
@@ -223,11 +281,24 @@ private fun Screens(
     }
 }
 
-/** Live always stays at the bottom of the stack, and every tab keeps its state. */
-private fun NavHostController.open(tab: Tab) = navigate(tab.route) {
-    popUpTo<Live> { saveState = true }
-    launchSingleTop = true
-    restoreState = true
+/** Live always stays at the bottom of the stack, and every tab keeps its state. The tab of a page leads back to all of them. */
+private fun NavHostController.open(tab: Tab) {
+    if (currentDestination?.isPageOf(tab) == true) return leavePage(tab)
+    navigate(tab.route) {
+        popUpTo<Live> { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+/** Only from the tab itself, because two of them can be tapped at once. */
+private fun NavHostController.openPage(tab: Tab, page: Any) {
+    if (currentDestination?.hasRoute(tab.route::class) == true) navigate(page)
+}
+
+/** Does nothing if the page was already left. */
+private fun NavHostController.leavePage(tab: Tab) {
+    if (currentDestination?.isPageOf(tab) == true) popBackStack()
 }
 
 @Composable
