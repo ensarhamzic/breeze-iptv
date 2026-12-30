@@ -65,7 +65,7 @@ class CatchUpScreenTest : PlayerTest() {
         row(name).performSemanticsAction(SemanticsActions.OnLongClick)
         awaitText("Programs")
         button("Programs").performClick()
-        awaitText("Show 0")
+        await("the programs") { there(listed("Show 0")) }
     }
 
     private val programs = hasScrollToIndexAction() and hasAnyDescendant(isHeading())
@@ -176,13 +176,13 @@ class CatchUpScreenTest : PlayerTest() {
         play()
         fullScreen()
         button("Programs").performClick()
-        awaitText("Show 0")
+        await("the programs") { there(listed("Show 0")) }
         playPast("Show 0")
         assertEquals(NOW - HOUR / 2, app.stream.opens.last().item.past!!.start)
         // The one that plays is marked.
         showControls()
         button("Programs").performClick()
-        awaitText("Show 0")
+        await("the programs") { there(listed("Show 0")) }
         rule.onNode(program("Show 0")).assertIsSelected()
         back()
         assertEquals("Only the panel closed", PlayState.Playing, state())
