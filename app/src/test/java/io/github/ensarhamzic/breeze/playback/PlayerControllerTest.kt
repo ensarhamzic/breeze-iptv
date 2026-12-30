@@ -784,6 +784,62 @@ class PlayerControllerTest {
         assertEquals(1, player.opens.size)
     }
 
+    /** Media3 doesn't tell: it lets the time run on over the last picture, up to the length. */
+    @Test fun a_movie_whose_data_is_over_too_early_was_cut_off() = test {
+        player.durationMs = 6_000_000
+        run { play(movie, startMs = 600_000) }
+        pass(20_000)
+        player.isOver = true
+        pass(1_000)
+        assertEquals(Opening(1), state)
+        pass(1_000)
+        assertEquals(Playing, state)
+        assertTrue("${player.opens.last().startMs}", player.opens.last().startMs in 620_000L..622_000L)
+
+        // It is over there every time.
+        player.onOpen = { player.ready(); player.isOver = true }
+        player.isOver = true
+        pass(120_000)
+        assertEquals(Failed(LOST), state)
+        assertFalse("It is not over", Ended in seen)
+    }
+
+    @Test fun one_that_cannot_seek_is_not_started_over_then() = test {
+        player.durationMs = 6_000_000
+        player.canSeek = false
+        run { play(movie) }
+        pass(600_000)
+        player.isOver = true
+        pass(1_000)
+        assertEquals(Failed(LOST), state)
+        pass(60_000)
+        assertEquals(1, player.opens.size)
+    }
+
+    @Test fun data_that_is_over_in_the_credits_or_without_a_length_is_left_alone() = test {
+        player.durationMs = 6_000_000
+        run { play(movie, startMs = 5_700_000) }
+        player.isOver = true
+        pass(5_000)
+        assertEquals(Playing, state)
+        player.durationMs = null
+        run { play(movie.copy(key = "n")) }
+        player.isOver = true
+        pass(5_000)
+        assertEquals(Playing, state)
+    }
+
+    /** The player asks for the rest, and gets everything from the start again. */
+    @Test fun a_movie_that_cannot_seek_is_not_started_over_when_the_rest_is_missing() = test {
+        player.canSeek = false
+        run { play(movie) }
+        pass(600_000)
+        player.send(StreamEvent.Failed(Problem(UNSUPPORTED, onlyFromStart = true)))
+        assertEquals(Failed(LOST), state)
+        pass(60_000)
+        assertEquals(1, player.opens.size)
+    }
+
     // Network
 
     @Test fun network_return_retries_at_once() = test {

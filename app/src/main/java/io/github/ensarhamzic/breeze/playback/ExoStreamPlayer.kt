@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.LoadEventInfo
@@ -107,7 +108,13 @@ class ExoStreamPlayer(
     override val tracks = MutableStateFlow(emptyList<Track>())
     override val cues = MutableStateFlow(emptyList<Cue>())
 
-    private class Opened(val address: String, val calls: StreamCalls, val container: Container, val events: (StreamEvent) -> Unit) {
+    private class Opened(
+        val address: String,
+        val isLive: Boolean,
+        val calls: StreamCalls,
+        val container: Container,
+        val events: (StreamEvent) -> Unit,
+    ) {
         /** Read on the loading thread. */
         @Volatile var wasReady = false
     }
@@ -125,6 +132,11 @@ class ExoStreamPlayer(
     private var lastTracks = Tracks.EMPTY
     private val chosen = HashMap<TrackKind, Track>()
     private val period = Timeline.Period()
+
+    /** Counts up with every jump and opening, and [overIn] is the one in which all data was played. */
+    private var stretch = 0
+    @Volatile private var overIn = -1
+    private val renderers by lazy { List(exo.rendererCount, exo::getRenderer) }
 
     internal val exo: ExoPlayer by lazy {
         installQuietMediaLog()
@@ -159,8 +171,9 @@ class ExoStreamPlayer(
         val packedAs = container ?: if (type == C.CONTENT_TYPE_HLS) Container.HLS else Container.PROGRESSIVE
         val inParts = !item.isLive && packedAs == Container.PROGRESSIVE
         val calls = StreamCalls(http, item.url, inParts, hidesLength = inParts && item.url == onlyFromStart)
-        val stream = Opened(item.url, calls, packedAs, events)
+        val stream = Opened(item.url, item.isLive, calls, packedAs, events)
         opened = stream
+        stretch++
         loadControl.part = 0
 
         val scheme = address.scheme?.lowercase()
@@ -224,9 +237,28 @@ class ExoStreamPlayer(
         exo.playWhenReady = playing
     }
 
-    override fun seekTo(positionMs: Long) = exo.seekTo(positionMs)
+    override fun seekTo(positionMs: Long) {
+        stretch++
+        exo.seekTo(positionMs)
+    }
+
+    /**
+     * Finds out whether a movie has anything left to play, for the next time someone asks. If its data stops
+     * before the length it says it has, the player tells nobody and lets the time run on.
+     */
+    private fun lookForEnd() {
+        if (opened?.isLive != false || exo.playbackState != Player.STATE_READY || overIn == stretch) return
+        val asked = stretch
+        val renderers = renderers
+        // Runs on the thread of the player, after any jump that was ordered before.
+        exo.createMessage { _, _ ->
+            val used = renderers.filter { it.state != Renderer.STATE_DISABLED }
+            if (used.isNotEmpty() && used.all { it.isEnded }) overIn = asked
+        }.send()
+    }
 
     override fun now(): Snapshot {
+        lookForEnd()
         val timeline = exo.currentTimeline
         val position = exo.currentPosition
         // From the start of the content and not of the window, which slides in a live playlist.
@@ -240,6 +272,7 @@ class ExoStreamPlayer(
             frames = counters?.renderedOutputBufferCount ?: 0,
             drawsVideo = exo.surfaceSize != Size.ZERO && exo.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO),
             canSeek = exo.isCurrentMediaItemSeekable && opened?.calls?.ignoresRange != true,
+            isOver = overIn == stretch,
         )
     }
 

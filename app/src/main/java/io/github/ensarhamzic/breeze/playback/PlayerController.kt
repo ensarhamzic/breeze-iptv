@@ -361,8 +361,7 @@ class PlayerController(
                 if (_current.value?.isLive == true) {
                     failed(Problem(FailReason.LOST))
                 } else if (isCutOff(_progress.value)) {
-                    // Opened again it goes on there, or starts over if it can't seek, for which nobody asked.
-                    failed(Problem(FailReason.LOST, forGood = !_progress.value.canSeek))
+                    cutOff()
                 } else {
                     close()
                     releaseSound()
@@ -379,13 +378,18 @@ class PlayerController(
         measure()
     }
 
-    /** It ended, but not where a movie of that length ends. */
+    /** Whether a movie that is over now has more, going by its length. */
     private fun isCutOff(progress: Progress): Boolean {
         val length = progress.durationMs ?: return false
         return length > 0 && !isFinished(progress.positionMs, length)
     }
 
+    /** Opened again it goes on there, or starts over if it can't seek, for which nobody asked. */
+    private fun cutOff() = failed(Problem(FailReason.LOST, forGood = !_progress.value.canSeek))
+
     private fun failed(problem: Problem) {
+        // It would start over, as above.
+        if (problem.onlyFromStart && ready && !_progress.value.canSeek) return cutOff()
         measure()
         keepPosition()
         val onNewNetwork = networkChanged
@@ -674,6 +678,7 @@ class PlayerController(
         val stillMoves = movedAt == now && !snapshot.buffering
         when {
             stuck -> failed(Problem(FailReason.UNREACHABLE))
+            ready && snapshot.isOver && isCutOff(_progress.value) -> cutOff()
             live && stillMoves && !pictureIgnored && now - frameAt >= LIVE_STALL_MS -> pictureFroze()
         }
     }

@@ -43,6 +43,9 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
     var durationMs: Long? = null
     var canSeek = true
 
+    /** Everything that arrived was played, but the length said that there is more. */
+    var isOver = false
+
     /** False stops the position or the pictures while everything else goes on. */
     var positionMoves = true
         set(value) { settle(); field = value }
@@ -82,6 +85,7 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
         this.events = events
         this.playing = playing
         isReady = false
+        isOver = false
         position = startMs
         played = 0
         frames = 0
@@ -116,7 +120,7 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
 
     override fun now(): Snapshot {
         settle()
-        return Snapshot(position, durationMs, played, !isReady, frames.toInt(), hasVideo && hasSurface, canSeek)
+        return Snapshot(position, durationMs, played, !isReady, frames.toInt(), hasVideo && hasSurface, canSeek, isOver)
     }
 
     override fun choose(kind: TrackKind, id: String?) {

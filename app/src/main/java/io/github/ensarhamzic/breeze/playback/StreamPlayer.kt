@@ -41,6 +41,8 @@ data class Snapshot(
     val drawsVideo: Boolean,
     /** It can go on at another place. */
     val canSeek: Boolean = false,
+    /** All of a movie that arrived was played. The time can still run on, up to the length the movie says it has. */
+    val isOver: Boolean = false,
 )
 
 /**
