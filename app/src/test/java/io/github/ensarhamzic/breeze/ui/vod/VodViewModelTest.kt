@@ -1,14 +1,24 @@
 package io.github.ensarhamzic.breeze.ui.vod
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.lifecycle.viewModelScope
+import io.github.ensarhamzic.breeze.data.SettingsStore
+import io.github.ensarhamzic.breeze.data.db.CatalogDao
 import io.github.ensarhamzic.breeze.data.db.Episode
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType.MOVIE
 import io.github.ensarhamzic.breeze.data.db.ItemType.SERIES
 import io.github.ensarhamzic.breeze.data.db.Shelf
+import io.github.ensarhamzic.breeze.data.m3u.M3uClient
+import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.Source
+import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import io.github.ensarhamzic.breeze.playback.Playable
 import io.github.ensarhamzic.breeze.ui.Held
+import io.github.ensarhamzic.breeze.ui.NOW
 import io.github.ensarhamzic.breeze.ui.TestApp
 import io.github.ensarhamzic.breeze.ui.account
 import io.github.ensarhamzic.breeze.ui.channel
@@ -20,9 +30,12 @@ import io.github.ensarhamzic.breeze.ui.waitUntil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,6 +81,31 @@ class VodViewModelTest {
     private fun watch(id: Long, item: Item, seconds: Long, episode: String = "") = app.tracker.record(
         Playable(id, item.type, item.key, episode, item.name, "http://example.test:8080/x"), seconds * 1_000, 3_000_000, canSeek = true,
     )
+
+    /** The database usually answers later, but it can also be there before the ViewModel is complete. */
+    @Test fun a_tab_opens_when_everything_is_read_at_once() {
+        app.playlistWith(listOf(movie("m")))
+        val saved = app.saved()
+        val dao = object : CatalogDao by app.db.catalogDao() {
+            override fun playlists() = flowOf(saved)
+        }
+        val settings = SettingsStore(
+            object : DataStore<Preferences> {
+                override val data = flowOf(emptyPreferences())
+                override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences) = emptyPreferences()
+            },
+        )
+        val http = OkHttpClient()
+        val playlists = PlaylistRepository(dao, app.box, settings, XtreamClient(http), M3uClient(http))
+
+        val movies = VodViewModel(MOVIE, playlists, app.db.libraryDao(), settings, app.refresh, app.tracker, { _, _ -> }) { NOW }
+
+        try {
+            waitUntil("the state") { movies.state.value != null }
+        } finally {
+            movies.viewModelScope.cancel()
+        }
+    }
 
     @Test fun m3u_and_xtream_episodes_look_same() {
         val show = series("s")

@@ -150,6 +150,12 @@ abstract class ShelfViewModel(
 
     protected val playlistId: Flow<Long?> = active.map { it?.id }.distinctUntilChanged()
 
+    /**
+     * What was opened since the start, by playlist. It counts even if it could not be saved. Must stay above
+     * [state], which can need it at once.
+     */
+    private val opened = MutableStateFlow(emptyMap<Long, Shelf>())
+
     /** Null until everything it takes is read. It stays while the app is in the background. */
     val state: StateFlow<ShelfState?> = playlistId
         .flatMapLatest { if (it == null) flowOf(null) else shelf(it) }
@@ -181,9 +187,6 @@ abstract class ShelfViewModel(
     fun notSavedShown(shown: NotSaved) {
         mutableNotSaved.compareAndSet(shown, null)
     }
-
-    /** What was opened since the start, by playlist. It counts even if it could not be saved. */
-    private val opened = MutableStateFlow(emptyMap<Long, Shelf>())
 
     private val mutableReordering = MutableStateFlow<List<Item>?>(null)
 
