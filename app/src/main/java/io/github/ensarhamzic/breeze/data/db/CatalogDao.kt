@@ -146,7 +146,9 @@ suspend fun CatalogDao.search(
 
     // instr, not LIKE, so that % and _ in a query are ordinary characters.
     val matches = words.joinToString("") { " AND instr(searchName, ?) > 0" }
-    val sql = "SELECT * FROM Item WHERE playlistId = ? AND type = ? AND $NOT_HIDDEN$matches " +
+    // In the order the rows are stored in. By itself SQLite goes by key, which jumps all over an M3U list.
+    val sql = "SELECT * FROM Item INDEXED BY index_Item_playlistId_type_position_categoryKey " +
+        "WHERE playlistId = ? AND type = ? AND $NOT_HIDDEN$matches " +
         "ORDER BY instr(searchName, ?) = 1 DESC, length(searchName), position LIMIT ?"
 
     return items(
