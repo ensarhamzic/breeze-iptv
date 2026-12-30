@@ -703,6 +703,14 @@ class PlayerControllerTest {
         assertEquals(2, player.opens.size)
     }
 
+    @Test fun one_that_looks_at_its_end_is_tried_again_from_the_start() = test {
+        player.onOpen = { if (player.opens.size == 1) player.send(StreamEvent.Failed(Problem(UNSUPPORTED, onlyFromStart = true))) else player.ready() }
+        run { play(movie) }
+        pass(1_000)
+        assertEquals(Playing, state)
+        assertEquals(2, player.opens.size)
+    }
+
     @Test fun a_movie_that_cannot_seek_stays_where_it_is() = test {
         player.canSeek = false
         run { play(movie) }

@@ -111,6 +111,9 @@ class PlayerController(
     private var trying: Container? = null
     private var hasTriedOther = false
 
+    /** The player was told that this stream can only be read from its beginning. */
+    private var knowsStart = false
+
     // About the stream that is open.
     private var isOpen = false
     private var ready = false
@@ -286,6 +289,7 @@ class PlayerController(
         container = null
         trying = null
         hasTriedOther = false
+        knowsStart = false
         openIn(waitMs)
     }
 
@@ -385,8 +389,10 @@ class PlayerController(
         }
         trying = null
         hasTriedOther = false
-        if (problem.onlyFromStart && startMs > 0) {
+        // Also from the beginning it is worth a second try, now without a look at the end of the file.
+        if (problem.onlyFromStart && (startMs > 0 || !knowsStart)) {
             startMs = 0
+            knowsStart = true
             openIn(0)
             return
         }

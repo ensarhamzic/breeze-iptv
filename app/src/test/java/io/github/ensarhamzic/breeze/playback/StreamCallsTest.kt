@@ -79,6 +79,14 @@ class StreamCallsTest {
         }
     }
 
+    @Test fun the_length_can_be_kept_back() {
+        server.enqueue(body("abc"))
+        StreamCalls(http, address("/m.mkv"), inParts = true, hidesLength = true).get(null).use {
+            assertEquals(-1, it.body.contentLength())
+            assertEquals("abc", it.body.string())
+        }
+    }
+
     @Test fun live_streams_are_not_asked_for_in_parts() {
         server.enqueue(body("x"))
         val calls = StreamCalls(http, address("/1.ts"))

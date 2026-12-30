@@ -50,6 +50,8 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 | `AppContainer.kt` | creates and connects the parts by hand, no DI library |
 | `data/db/` | Room database |
 | `data/SearchText.kt` | turns names and queries into plain searchable text |
+| `data/WatchTracker.kt` | how far movies and episodes were watched, and what to continue |
+| `data/VodDetails.kt`, `data/Episodes.kt` | what the server says about one movie or series, and the order of episodes |
 | `data/playlist/` | saved playlists, sealed logins and stream links |
 | `data/refresh/` | list import, automatic refresh and its background job |
 | `data/guide/` | TV guide import, and asking about single channels that it has nothing about |
@@ -59,8 +61,9 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 | `ui/theme/` | colors and the Onest font |
 | `ui/shell/` | routes, the menu and where Back leads |
 | `ui/add/` | the form for adding or editing a playlist |
-| `ui/live/` | live TV: channels, categories, favorites and recently watched |
-| `ui/player/` | the player over and next to the list: picture, controls, gestures, full screen, picture in picture |
+| `ui/live/` | live TV, and the parts its list shares with movies and series: `ShelfViewModel`, `ShelfScreen`, the category sheet |
+| `ui/vod/` | movies and series: the grid of posters and the page of each one |
+| `ui/player/` | the player: picture, controls, gestures, seeking, next episode, full screen, picture in picture |
 | `ui/LoadErrorText.kt` | the text for every loading error, for all screens |
 | `app/src/test/` | unit tests, Robolectric on SDK 35 |
 | `app/src/androidTest/` | device tests and benchmarks; `PlaybackDeviceCheck` needs `server/playback_server.py` running |
@@ -73,6 +76,8 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 - **One stream at a time.** Many subscriptions allow a single connection, so the app has exactly one player and stops the old stream before opening the next.
 - **Servers are inconsistent.** The same field can be a number, text, empty or null. A wrong password can come back as HTTP 512.
 - **Logins leak easily.** M3U stream links contain the username and password. Keep them out of stored links, displayed names, errors, exception messages and `toString()`.
+- **Some servers can't seek.** They ignore `Range` and send the whole file. `StreamCalls` notices, and the movie then plays from the beginning without a seek bar.
+- **Posters are software bitmaps.** With hardware bitmaps, flinging the grid stuttered on the emulator.
 - **Search is a plain scan** with `instr` over `searchName`, not a text index. On an emulator the slowest query on 100,000 items took about 19 ms. Changing `searchText()` means recomputing stored names.
 - **Every table owned by a playlist** has a foreign key to `Playlist` with cascade delete.
 - **Database changes** need the exported schema in `app/schemas` committed.

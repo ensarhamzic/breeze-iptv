@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 
 internal val pictureShape = RoundedCornerShape(10.dp)
@@ -70,7 +71,8 @@ internal fun Poster(name: String, address: String?, pictures: Pictures, size: Dp
             val density = LocalDensity.current
             val request = remember(address, size, density) {
                 val (width, height) = with(density) { size.width.roundToPx() to size.height.roundToPx() }
-                ImageRequest.Builder(context).data(address).size(width, height).build()
+                // Hardware bitmaps are sent to the graphics chip while it draws. On the emulator a fling stuttered because of it.
+                ImageRequest.Builder(context).data(address).size(width, height).allowHardware(false).build()
             }
             AsyncImage(
                 model = request,

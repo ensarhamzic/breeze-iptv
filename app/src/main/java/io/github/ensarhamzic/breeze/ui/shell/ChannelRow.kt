@@ -123,7 +123,7 @@ internal fun progressOf(programme: Programme, at: Long): Float {
 }
 
 /** With the space above it. With normal text, the lines and this are not higher than the logo. */
-private val progressHeight = 8.dp
+internal val progressHeight = 8.dp
 
 /** How high one line is. Large text grows less than small text, and a line grows like its text. */
 @Composable

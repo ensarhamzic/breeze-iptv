@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -66,6 +67,7 @@ import io.github.ensarhamzic.breeze.ui.shell.Logo
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.shell.Progress
 import io.github.ensarhamzic.breeze.ui.shell.lineHeight
+import io.github.ensarhamzic.breeze.ui.shell.progressHeight
 import io.github.ensarhamzic.breeze.ui.shell.rowShape
 
 private val narrowest = 104.dp
@@ -264,7 +266,8 @@ private fun StartedCard(started: Started, logo: String?, pictures: Pictures, mod
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall,
         )
-        Progress(started.progress ?: 0f)
+        // Its room stays, so that all of them are equally high.
+        if (started.progress != null) Progress(started.progress) else Spacer(Modifier.height(progressHeight))
     }
     RemoveButton(R.string.remove_from_continue, onRemove)
 }

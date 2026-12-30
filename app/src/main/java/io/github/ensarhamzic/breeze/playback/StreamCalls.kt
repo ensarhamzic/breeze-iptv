@@ -12,6 +12,7 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
 
 private const val SNIFFED = 64L
 private const val PLAYLIST_START = "#EXTM3U"
@@ -41,8 +42,16 @@ internal class RangeIgnoredException : IOException("Range ignored")
  * With [inParts] every request asks for a part, the first one for all of it. That shows at once whether
  * the server can begin anywhere else than at the start. One that can't would send a whole movie again for
  * every jump, so then the request fails with [RangeIgnoredException].
+ *
+ * With [hidesLength] the answers do not say how long they are. Then nobody looks for the length of a movie
+ * at the end of its file.
  */
-internal class StreamCalls(http: OkHttpClient, address: String, private val inParts: Boolean = false) : Call.Factory {
+internal class StreamCalls(
+    http: OkHttpClient,
+    address: String,
+    private val inParts: Boolean = false,
+    private val hidesLength: Boolean = false,
+) : Call.Factory {
     private val server: HttpUrl? = address.toHttpUrlOrNull()
     private val login: String? = server?.takeIf { it.username.isNotEmpty() || it.password.isNotEmpty() }
         ?.let { Credentials.basic(it.username, it.password, Charsets.UTF_8) }
@@ -121,6 +130,7 @@ internal class StreamCalls(http: OkHttpClient, address: String, private val inPa
             val start = response.peekBody(SNIFFED).string()
             sawPlaylist = start.trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith(PLAYLIST_START)
         }
-        return response
+        if (!hidesLength) return response
+        return response.newBuilder().body(response.body.source().asResponseBody(response.body.contentType())).build()
     }
 }

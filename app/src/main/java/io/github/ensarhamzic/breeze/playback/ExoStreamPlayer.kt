@@ -34,6 +34,7 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS
 import java.util.Locale
@@ -106,7 +107,7 @@ class ExoStreamPlayer(
     override val tracks = MutableStateFlow(emptyList<Track>())
     override val cues = MutableStateFlow(emptyList<Cue>())
 
-    private class Opened(val calls: StreamCalls, val container: Container, val events: (StreamEvent) -> Unit) {
+    private class Opened(val address: String, val calls: StreamCalls, val container: Container, val events: (StreamEvent) -> Unit) {
         /** Read on the loading thread. */
         @Volatile var wasReady = false
     }
@@ -116,6 +117,9 @@ class ExoStreamPlayer(
     private val loadControl = BoundedLoadControl(memory, Runtime.getRuntime().maxMemory())
 
     private var opened: Opened? = null
+
+    /** The address of the last stream whose server can't begin anywhere but at the start. Holds the login. */
+    private var onlyFromStart: String? = null
 
     /** Stays when the stream closes, so that a track can be chosen before it is back. */
     private var lastTracks = Tracks.EMPTY
@@ -153,7 +157,9 @@ class ExoStreamPlayer(
         val address = Uri.parse(item.url)
         val type = Util.inferContentType(address)
         val packedAs = container ?: if (type == C.CONTENT_TYPE_HLS) Container.HLS else Container.PROGRESSIVE
-        val stream = Opened(StreamCalls(http, item.url, inParts = !item.isLive && packedAs == Container.PROGRESSIVE), packedAs, events)
+        val inParts = !item.isLive && packedAs == Container.PROGRESSIVE
+        val calls = StreamCalls(http, item.url, inParts, hidesLength = inParts && item.url == onlyFromStart)
+        val stream = Opened(item.url, calls, packedAs, events)
         opened = stream
         loadControl.part = 0
 
@@ -171,20 +177,22 @@ class ExoStreamPlayer(
             return
         }
 
-        val source = source(MediaItem.fromUri(address), stream, item.isLive)
+        val source = source(MediaItem.fromUri(address), stream, item)
         if (item.isLive) exo.setMediaSource(source) else exo.setMediaSource(source, startMs)
         exo.playWhenReady = playing
         exo.prepare()
     }
 
-    private fun source(media: MediaItem, stream: Opened, live: Boolean): MediaSource {
+    private fun source(media: MediaItem, stream: Opened, item: Playable): MediaSource {
         val data = OkHttpDataSource.Factory(stream.calls).setUserAgent(userAgent)
-        val policy = Resuming { stream.wasReady && !(live && stream.container == Container.PROGRESSIVE) }
+        val policy = Resuming { stream.wasReady && !(item.isLive && stream.container == Container.PROGRESSIVE) }
         return when (stream.container) {
             Container.HLS -> HlsMediaSource.Factory(data).setLoadErrorHandlingPolicy(policy).createMediaSource(media)
             Container.PROGRESSIVE -> {
                 // Broadcasts can go on for long without a full key frame, and ffmpeg marks DTS this way.
                 val extractors = DefaultExtractorsFactory()
+                    // Its table of places is often at the end of the file.
+                    .setMatroskaExtractorFlags(if (item.url == onlyFromStart) FLAG_DISABLE_SEEK_FOR_CUES else 0)
                     .setTsExtractorFlags(FLAG_ALLOW_NON_IDR_KEYFRAMES or FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS)
                 ProgressiveMediaSource.Factory(data, extractors).setLoadErrorHandlingPolicy(policy).createMediaSource(media)
             }
@@ -309,7 +317,9 @@ class ExoStreamPlayer(
 
         override fun onPlayerError(error: PlaybackException) {
             val stream = opened ?: return
-            send(StreamEvent.Failed(problemOf(error, stream.container, stream.calls.sawPlaylist)))
+            val problem = problemOf(error, stream.container, stream.calls.sawPlaylist)
+            if (problem.onlyFromStart) onlyFromStart = stream.address
+            send(StreamEvent.Failed(problem))
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
