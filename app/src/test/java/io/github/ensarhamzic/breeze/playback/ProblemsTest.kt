@@ -89,6 +89,13 @@ class ProblemsTest {
         assertEquals(Problem(UNSUPPORTED), problem(malformed, code, Container.HLS, playlist = true))
     }
 
+    @Test fun a_server_that_ignores_the_place_is_asked_from_the_start() {
+        assertEquals(
+            Problem(UNSUPPORTED, onlyFromStart = true),
+            problem(loading(RangeIgnoredException()), PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED),
+        )
+    }
+
     @Test fun nothing_of_the_address_is_logged() {
         ShadowLog.clear()
         installQuietMediaLog()

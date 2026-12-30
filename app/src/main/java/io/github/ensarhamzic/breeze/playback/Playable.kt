@@ -56,6 +56,8 @@ data class Progress(
     val durationMs: Long? = null,
     val playedMs: Long = 0,
     val buffering: Boolean = false,
+    /** False for live, and until it is known. */
+    val canSeek: Boolean = false,
 )
 
 /** In pixels. [pixelRatio] is the width of one pixel divided by its height. */

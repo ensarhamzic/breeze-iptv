@@ -41,6 +41,7 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
     var hasVideo = true
     var hasSurface = true
     var durationMs: Long? = null
+    var canSeek = true
 
     /** False stops the position or the pictures while everything else goes on. */
     var positionMoves = true
@@ -115,7 +116,7 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
 
     override fun now(): Snapshot {
         settle()
-        return Snapshot(position, durationMs, played, !isReady, frames.toInt(), hasVideo && hasSurface)
+        return Snapshot(position, durationMs, played, !isReady, frames.toInt(), hasVideo && hasSurface, canSeek)
     }
 
     override fun choose(kind: TrackKind, id: String?) {

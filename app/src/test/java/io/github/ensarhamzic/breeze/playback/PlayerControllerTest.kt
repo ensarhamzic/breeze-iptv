@@ -663,6 +663,55 @@ class PlayerControllerTest {
         assertEquals(listOf(0L, 30_000L), player.opens.map { it.startMs })
     }
 
+    @Test fun length_and_seeking_stay_known_while_a_movie_is_opened_again() = test {
+        player.durationMs = 90_000
+        run { play(movie) }
+        pass(2_000)
+        assertEquals(90_000L to true, controller.progress.value.let { it.durationMs to it.canSeek })
+
+        player.onOpen = {
+            player.durationMs = null
+            player.canSeek = false
+        }
+        player.fail(UNREACHABLE)
+        pass(3_000)
+        assertTrue("$state", state is Opening)
+        assertEquals(90_000L to true, controller.progress.value.let { it.durationMs to it.canSeek })
+
+        run { play(channel()) }
+        assertEquals(Progress(), controller.progress.value)
+        player.onOpen = { player.ready() }
+        player.canSeek = true
+        pass(5_000)
+        assertFalse("Live has no place to go to", controller.progress.value.canSeek)
+    }
+
+    @Test fun a_movie_that_can_only_be_read_from_the_start_begins_there() = test {
+        player.onOpen = { if (it.startMs > 0) player.send(StreamEvent.Failed(Problem(UNSUPPORTED, onlyFromStart = true))) else player.ready() }
+        run { play(movie, startMs = 60_000) }
+        pass(1_000)
+        assertEquals(Playing, state)
+        assertEquals(listOf(60_000L, 0L), player.opens.map { it.startMs })
+        assertEquals(1, player.mostOpen)
+    }
+
+    @Test fun one_that_needs_its_end_first_fails_at_once() = test {
+        player.onOpen = { player.send(StreamEvent.Failed(Problem(UNSUPPORTED, onlyFromStart = true))) }
+        run { play(movie, startMs = 60_000) }
+        pass(1_000)
+        assertEquals(Failed(UNSUPPORTED), state)
+        assertEquals(2, player.opens.size)
+    }
+
+    @Test fun a_movie_that_cannot_seek_stays_where_it_is() = test {
+        player.canSeek = false
+        run { play(movie) }
+        pass(5_000)
+        run { seekTo(60_000) }
+        pass(1_000)
+        assertEquals(6_000L, controller.progress.value.positionMs)
+    }
+
     @Test fun a_movie_with_a_still_picture_goes_on() = test {
         run { play(movie) }
         pass(5_000)

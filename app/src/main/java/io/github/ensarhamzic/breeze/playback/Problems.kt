@@ -9,7 +9,7 @@ import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException
 import java.net.UnknownServiceException
 
-private fun Throwable.causes(): Sequence<Throwable> = generateSequence(this) { it.cause }.take(10)
+internal fun Throwable.causes(): Sequence<Throwable> = generateSequence(this) { it.cause }.take(10)
 
 /**
  * What an error of the player means. The error itself holds the address, so it goes no further than
@@ -22,6 +22,7 @@ internal fun problemOf(error: PlaybackException, container: Container, sawPlayli
     if (causes.any { it is UnknownServiceException && it.message.orEmpty().startsWith("CLEARTEXT") }) {
         return Problem(FailReason.UNREACHABLE, forGood = true)
     }
+    if (causes.any { it is RangeIgnoredException }) return Problem(FailReason.UNSUPPORTED, onlyFromStart = true)
     if (causes.any { it is InvalidResponseCodeException }) return Problem(FailReason.REFUSED)
 
     return when (error.errorCode) {

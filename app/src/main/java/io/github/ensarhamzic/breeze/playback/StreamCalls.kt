@@ -29,13 +29,20 @@ internal fun OkHttpClient.forStreams(): OkHttpClient = newBuilder()
     .connectionPool(ConnectionPool(1, 30, TimeUnit.SECONDS))
     .build()
 
+/** The server sent the whole stream when it was asked for a later part. */
+internal class RangeIgnoredException : IOException("Range ignored")
+
 /**
  * All requests of one opening of a stream, so that they can be ended together. Media3 alone would wait
  * for a silent server before it closes the connection.
  *
  * The login in front of the host in [address] is sent only to that server, over http or https.
+ *
+ * With [inParts] every request asks for a part, the first one for all of it. That shows at once whether
+ * the server can begin anywhere else than at the start. One that can't would send a whole movie again for
+ * every jump, so then the request fails with [RangeIgnoredException].
  */
-internal class StreamCalls(http: OkHttpClient, address: String) : Call.Factory {
+internal class StreamCalls(http: OkHttpClient, address: String, private val inParts: Boolean = false) : Call.Factory {
     private val server: HttpUrl? = address.toHttpUrlOrNull()
     private val login: String? = server?.takeIf { it.username.isNotEmpty() || it.password.isNotEmpty() }
         ?.let { Credentials.basic(it.username, it.password, Charsets.UTF_8) }
@@ -46,6 +53,10 @@ internal class StreamCalls(http: OkHttpClient, address: String) : Call.Factory {
 
     /** Whether the first answer began like a playlist. */
     @Volatile var sawPlaylist = false
+        private set
+
+    /** The server sends everything, whatever part it is asked for. */
+    @Volatile var ignoresRange = false
         private set
 
     val active: Int get() = synchronized(calls) { calls.size }
@@ -94,7 +105,17 @@ internal class StreamCalls(http: OkHttpClient, address: String) : Call.Factory {
     }
 
     private fun answer(chain: Interceptor.Chain): Response {
-        val response = chain.proceed(chain.request())
+        val asked = chain.request()
+        val from = asked.header("Range")
+        val request = if (inParts && from == null) asked.newBuilder().header("Range", "bytes=0-").build() else asked
+        val response = chain.proceed(request)
+        if (inParts && response.code == 200) {
+            ignoresRange = true
+            if (from != null && !from.startsWith("bytes=0-")) {
+                response.close()
+                throw RangeIgnoredException()
+            }
+        }
         if (response.isSuccessful && !sniffed) {
             sniffed = true
             val start = response.peekBody(SNIFFED).string()

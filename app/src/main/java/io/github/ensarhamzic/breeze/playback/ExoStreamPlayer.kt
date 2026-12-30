@@ -153,7 +153,7 @@ class ExoStreamPlayer(
         val address = Uri.parse(item.url)
         val type = Util.inferContentType(address)
         val packedAs = container ?: if (type == C.CONTENT_TYPE_HLS) Container.HLS else Container.PROGRESSIVE
-        val stream = Opened(StreamCalls(http, item.url), packedAs, events)
+        val stream = Opened(StreamCalls(http, item.url, inParts = !item.isLive && packedAs == Container.PROGRESSIVE), packedAs, events)
         opened = stream
         loadControl.part = 0
 
@@ -231,6 +231,7 @@ class ExoStreamPlayer(
             buffering = exo.playbackState == Player.STATE_BUFFERING,
             frames = counters?.renderedOutputBufferCount ?: 0,
             drawsVideo = exo.surfaceSize != Size.ZERO && exo.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO),
+            canSeek = exo.isCurrentMediaItemSeekable && opened?.calls?.ignoresRange != true,
         )
     }
 
@@ -271,8 +272,11 @@ class ExoStreamPlayer(
      * for again. The old request has ended by then. Everything else goes to [PlayerController] at once.
      */
     private class Resuming(private val allowed: () -> Boolean) : DefaultLoadErrorHandlingPolicy(RESUMES) {
-        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo): Long =
-            if (!allowed() || super.getRetryDelayMsFor(loadErrorInfo) == C.TIME_UNSET) C.TIME_UNSET else RESUME_DELAY_MS
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo): Long {
+            val isUseless = loadErrorInfo.exception.causes().any { it is RangeIgnoredException }
+            val gaveUp = !allowed() || isUseless || super.getRetryDelayMsFor(loadErrorInfo) == C.TIME_UNSET
+            return if (gaveUp) C.TIME_UNSET else RESUME_DELAY_MS
+        }
     }
 
     /** Notes how large the parts of a playlist are. */

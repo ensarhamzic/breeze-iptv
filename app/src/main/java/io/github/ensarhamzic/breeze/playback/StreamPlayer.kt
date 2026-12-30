@@ -14,6 +14,8 @@ data class Problem(
     val forGood: Boolean = false,
     /** The content turned out to be packed like this instead. */
     val tryAs: Container? = null,
+    /** The stream can only be read from its beginning. */
+    val onlyFromStart: Boolean = false,
 )
 
 sealed interface StreamEvent {
@@ -37,6 +39,8 @@ data class Snapshot(
     val frames: Int,
     /** There is a video track and a surface to draw it on. */
     val drawsVideo: Boolean,
+    /** It can go on at another place. */
+    val canSeek: Boolean = false,
 )
 
 /**

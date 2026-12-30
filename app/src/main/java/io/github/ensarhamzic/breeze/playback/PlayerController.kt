@@ -167,6 +167,7 @@ class PlayerController(
             hasMoved = false
             playedMs = 0
             _hasPlayed.value = false
+            _progress.value = Progress()
             restart(startMs ?: 0, wait)
         }
     }
@@ -196,9 +197,9 @@ class PlayerController(
         _progress.value = Progress()
     }
 
-    /** Does nothing for live. */
+    /** Does nothing for live, and for a stream that is known to have only one place to begin. */
     fun seekTo(positionMs: Long) = onThread {
-        if (_current.value?.isLive != false) return@onThread
+        if (_current.value?.isLive != false || (ready && !player.now().canSeek)) return@onThread
         startMs = positionMs.coerceAtLeast(0)
         if (isOpen) {
             measure()
@@ -271,7 +272,7 @@ class PlayerController(
 
     private fun restart(startMs: Long, waitMs: Long = 0) {
         this.startMs = startMs
-        _progress.value = Progress(positionMs = startMs, playedMs = playedMs)
+        _progress.value = _progress.value.copy(positionMs = startMs, playedMs = playedMs, buffering = false)
         // A movie that is asked for while nobody looks waits for them.
         wanted = !away || _current.value?.isLive == true
         dropOldRequest()
@@ -384,8 +385,13 @@ class PlayerController(
         }
         trying = null
         hasTriedOther = false
+        if (problem.onlyFromStart && startMs > 0) {
+            startMs = 0
+            openIn(0)
+            return
+        }
         when {
-            problem.forGood -> {
+            problem.forGood || problem.onlyFromStart -> {
                 failedForGood = true
                 wanted = false
                 fail(problem.reason)
@@ -584,6 +590,8 @@ class PlayerController(
         val snapshot = player.now()
         val now = clock()
         val seesNewPicture = watchPicture(snapshot, now)
+        val before = _progress.value
+        val live = _current.value?.isLive != false
         if (snapshot.clockMs != lastClockMs) {
             lastClockMs?.let { unsureMs += (snapshot.clockMs - it).coerceIn(0, now - measuredAt) }
             lastClockMs = snapshot.clockMs
@@ -601,10 +609,11 @@ class PlayerController(
         }
         _progress.value = Progress(
             // Not known yet, or not reached yet.
-            positionMs = if (ready) snapshot.positionMs else _progress.value.positionMs,
-            durationMs = snapshot.durationMs?.takeIf { _current.value?.isLive == false },
+            positionMs = if (ready) snapshot.positionMs else before.positionMs,
+            durationMs = if (live) null else snapshot.durationMs ?: before.durationMs,
             playedMs = playedMs,
             buffering = snapshot.buffering,
+            canSeek = !live && if (ready) snapshot.canSeek else before.canSeek,
         )
         return snapshot
     }

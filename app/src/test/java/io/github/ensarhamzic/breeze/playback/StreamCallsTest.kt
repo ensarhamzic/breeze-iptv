@@ -51,6 +51,42 @@ class StreamCallsTest {
         assertEquals(Credentials.basic("d\u00e9mo", "se@cret", Charsets.UTF_8), sent)
     }
 
+    private fun StreamCalls.get(from: Long?) = newCall(
+        Request.Builder().url(address("/m.mkv")).apply { if (from != null) header("Range", "bytes=$from-") }.build(),
+    ).execute()
+
+    @Test fun the_first_request_for_a_movie_shows_whether_it_can_begin_anywhere() {
+        server.enqueue(MockResponse.Builder().code(206).body("x").build())
+        server.enqueue(MockResponse.Builder().code(206).body("x").build())
+        val calls = StreamCalls(http, address("/m.mkv"), inParts = true)
+        calls.get(null).close()
+        assertEquals("bytes=0-", server.takeRequest().headers["Range"])
+        calls.get(500).close()
+        assertEquals("bytes=500-", server.takeRequest().headers["Range"])
+        assertFalse(calls.ignoresRange)
+    }
+
+    @Test fun a_server_that_starts_over_is_not_read() {
+        repeat(2) { server.enqueue(body("x")) }
+        val calls = StreamCalls(http, address("/m.mkv"), inParts = true)
+        calls.get(null).use { assertEquals("From the start is fine", "x", it.body.string()) }
+        assertTrue(calls.ignoresRange)
+        try {
+            calls.get(500).close()
+            fail()
+        } catch (e: RangeIgnoredException) {
+            assertEquals(0, calls.active)
+        }
+    }
+
+    @Test fun live_streams_are_not_asked_for_in_parts() {
+        server.enqueue(body("x"))
+        val calls = StreamCalls(http, address("/1.ts"))
+        calls.get(null).close()
+        assertNull(server.takeRequest().headers["Range"])
+        assertFalse(calls.ignoresRange)
+    }
+
     @Test fun nothing_is_sent_without_a_login() {
         server.enqueue(body("x"))
         val url = address("/1.ts")
