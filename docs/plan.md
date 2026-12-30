@@ -557,10 +557,10 @@ Asked for by the owner. Built after they have tried live TV.
 
 **Files:** Create: `README.md`, `.github/workflows/build.yml`, `androidTest/RealListTest.kt`
 
-- [ ] **1.** `RealListTest` gets the server, username and password only as run arguments and is skipped without them. It checks Xtream and M3U: more than 20,000 channels, movies and series exist, search under 30 ms. It prints neither the address nor the login.
+- [x] **1.** `RealListTest` gets the server, username and password only as run arguments and is skipped without them. It checks Xtream and M3U: more than 20,000 channels, movies and series exist, search under 30 ms. It prints neither the address nor the login.
 - [ ] **2.** Measure a `release` build with the real list: opening under 400 ms, scrolling with at most 1% late frames (`dumpsys gfxinfo`), an hour of TV without an interruption caused by the app.
 - [ ] **3.** Go over the design with Mobile Design Skills, if it's enabled by then.
-- [ ] **4.** README in English: the repo description, screenshots with a generated list, "For phones and tablets. Android TV isn't supported.", "Breeze doesn't include or provide any channels.", installing, building from source, license.
-- [ ] **5.** GitHub Actions: tests and a debug APK on every push. The release APK is signed locally with the key in `signing/`, which never leaves that folder.
-- [ ] **6.** Before release: `git log -p` and the APK contain no real address, username or password.
+- [x] **4.** README in English: the repo description, screenshots with a generated list, "For phones and tablets. Android TV isn't supported.", "Breeze doesn't include or provide any channels.", installing, building from source, license.
+- [x] **5.** GitHub Actions: tests and a debug APK on every push. The release APK is signed locally with the key in `signing/`, which never leaves that folder.
+- [x] **6.** Before release: `git log -p` and the APK contain no real address, username or password.
 - [ ] **7.** Commit: `Add README and CI`. Merging to `main` and publishing v1 on GitHub Releases, with notes and the APK, only after the owner has tested the app and approved it.
