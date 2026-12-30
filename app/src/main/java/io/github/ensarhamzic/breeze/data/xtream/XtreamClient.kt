@@ -302,9 +302,11 @@ class XtreamClient(
         return MovieInfo(
             plot = info["plot"] ?: info["description"],
             genre = info["genre"],
-            year = info["releasedate"]?.let { year.find(it)?.value },
-            durationSec = info["duration_secs"]?.toIntOrNull()?.takeIf { it > 0 },
+            year = yearOf(info),
+            durationSec = lengthOf(info),
             backdrop = backdrop ?: pictureAddress(info["backdrop_path"]),
+            cast = info["cast"] ?: info["actors"],
+            rating = ratingOf(info),
         )
     }
 
@@ -314,31 +316,71 @@ class XtreamClient(
         json.forEachField { name ->
             when {
                 name == "info" -> json.scalarFields()?.let { info = it }
-                name == "episodes" && json.peek() != JsonReader.Token.NULL ->
+                name == "episodes" && json.peek() in containers ->
                     // Seasons come as {"1": [...]} or as [[...]].
                     json.forEachElement { season ->
-                        json.forEachElement { _ -> readEpisode(json, season)?.let(episodes::add) }
+                        if (json.peek() in containers) {
+                            json.forEachElement { _ -> readEpisode(json, season)?.let(episodes::add) }
+                        } else {
+                            json.skipValue()
+                        }
                     }
                 else -> json.skipValue()
             }
         }
-        return SeriesInfo(info["plot"] ?: info["description"], info["genre"], episodes)
+        return SeriesInfo(
+            info["plot"] ?: info["description"], info["genre"], episodes,
+            year = yearOf(info),
+            cast = info["cast"] ?: info["actors"],
+            rating = ratingOf(info),
+        )
     }
 
     /** [season] stands in for episodes that do not say which season they are in. */
     private suspend fun readEpisode(json: JsonReader, season: Int): XtreamEpisode? {
-        val fields = json.scalarFields() ?: return null
+        if (json.peek() != JsonReader.Token.BEGIN_OBJECT) {
+            json.skipValue()
+            return null
+        }
+        val fields = HashMap<String, String?>()
+        var info = emptyMap<String, String?>()
+        json.forEachField { name ->
+            if (name == "info") json.scalarFields()?.let { info = it } else fields[name] = json.scalar()
+        }
         return XtreamEpisode(
             key = fields["id"] ?: return null,
             season = fields["season"]?.toIntOrNull() ?: season,
             number = fields["episode_num"]?.toIntOrNull() ?: 0,
             name = fields["title"].orEmpty(),
             ext = fields["container_extension"],
+            durationSec = lengthOf(info),
+            picture = pictureAddress(info["movie_image"]) ?: pictureAddress(info["cover_big"]),
         )
     }
 }
 
+private val containers = setOf(JsonReader.Token.BEGIN_ARRAY, JsonReader.Token.BEGIN_OBJECT)
+
 private val year = Regex("""(?<!\d)(19|20)\d{2}(?!\d)""")
+
+/** Where servers put the date, the most usual one first. */
+private val dateFields = listOf("releasedate", "release_date", "releaseDate", "year", "air_date", "first_air_date")
+
+private fun yearOf(info: Map<String, String?>): String? =
+    dateFields.firstNotNullOfOrNull { field -> info[field]?.let { year.find(it)?.value } }
+
+private val clockTime = Regex("""(?:(\d{1,2}):)?(\d{1,3}):(\d{2})""")
+
+/** In seconds. Also from a text such as 01:45:00. */
+private fun lengthOf(info: Map<String, String?>): Int? {
+    info["duration_secs"]?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+    val (hours, minutes, seconds) = info["duration"]?.let { clockTime.matchEntire(it.trim()) }?.destructured ?: return null
+    return ((hours.toIntOrNull() ?: 0) * 3_600 + minutes.toInt() * 60 + seconds.toInt()).takeIf { it > 0 }
+}
+
+/** Servers send 0 where there is none. */
+private fun ratingOf(info: Map<String, String?>): String? =
+    info["rating"]?.toDoubleOrNull()?.takeIf { it >= 0.1 && it <= 10 }?.let { String.format(Locale.ROOT, "%.1f", it) }
 
 private const val MAX_TITLE = 1_000
 

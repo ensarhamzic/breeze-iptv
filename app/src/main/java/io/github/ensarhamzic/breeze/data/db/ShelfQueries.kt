@@ -26,6 +26,11 @@ internal const val IN_RECENT = "w.inRecent = 1 AND NOT EXISTS (SELECT 1 FROM Wat
     "WHERE n.playlistId = w.playlistId AND n.type = w.type AND n.`key` = w.`key` AND n.inRecent = 1 AND " +
     "(n.watchedAt > w.watchedAt OR (n.watchedAt = w.watchedAt AND n.episodeKey > w.episodeKey)))"
 
+/** The last watch of each item, unless it was taken off what can be continued. */
+internal const val TO_CONTINUE = "w.inContinue = 1 AND NOT EXISTS (SELECT 1 FROM Watch AS n " +
+    "WHERE n.playlistId = w.playlistId AND n.type = w.type AND n.`key` = w.`key` AND " +
+    "(n.watchedAt > w.watchedAt OR (n.watchedAt = w.watchedAt AND n.episodeKey > w.episodeKey)))"
+
 /** A query with what goes in the place of each `?`: numbers and texts. */
 internal class ShelfQuery(val sql: String, val arguments: List<Any>) {
     fun toRoom() = RoomRawQuery(sql) { statement ->

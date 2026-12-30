@@ -414,6 +414,65 @@ class XtreamClientTest {
         assertEquals("5", url.queryParameter("series_id"))
     }
 
+    @Test fun the_year_comes_from_any_date_there_is() {
+        val dates = listOf(
+            """"releasedate":"2019-05-01","year":"1990"""" to "2019",
+            """"releasedate":"0000-00-00","release_date":"2020-01-01"""" to "2020",
+            """"releasedate":"","releaseDate":"3 May 2021"""" to "2021",
+            """"year":2022""" to "2022",
+            """"air_date":"2023-10-10"""" to "2023",
+            """"plot":"In 1984"""" to null,
+        )
+        for ((fields, _) in dates) reply("""{"info":{$fields}}""")
+        for ((fields, _) in dates) reply("""{"info":{$fields},"episodes":[]}""")
+
+        runBlocking {
+            assertEquals(dates.map { it.second }, dates.map { client.movie(login, "1").year })
+            assertEquals(dates.map { it.second }, dates.map { client.series(login, "1").year })
+        }
+    }
+
+    @Test fun more_movie_details() {
+        reply("""{"info":{"cast":"A, B","rating":"7.84","duration":"01:45:30"}}""")
+        reply("""{"info":{"actors":"C","rating":6,"duration":"45:10","duration_secs":0}}""")
+        reply("""{"info":{"rating":"N/A","duration":"long"}}""")
+        reply("""{"info":{"rating":"0","duration":"00:00:00"}}""")
+
+        runBlocking {
+            val movies = List(4) { client.movie(login, "1") }
+            assertEquals(listOf("A, B", "C", null, null), movies.map { it.cast })
+            assertEquals(listOf("7.8", "6.0", null, null), movies.map { it.rating })
+            assertEquals(listOf(6330, 2710, null, null), movies.map { it.durationSec })
+        }
+    }
+
+    @Test fun a_season_is_that_of_the_episode_or_else_of_its_place() {
+        reply(
+            """{"episodes":{"3":[{"id":1},{"id":2,"season":2},{"id":3,"season":""}],"0":[{"id":4}]}}""",
+        )
+
+        assertEquals(listOf(3, 2, 3, 0), runBlocking { client.series(login, "5") }.episodes.map { it.season })
+    }
+
+    @Test fun an_episode_has_its_length_and_picture() {
+        reply(
+            """{"info":{"cast":"A","rating":"8"},"episodes":{"1":[
+            {"id":1,"info":{"duration_secs":2530,"movie_image":"http://example.test/1.jpg","video":{"width":1}}},
+            {"id":2,"info":{"duration":"00:42:10","movie_image":""}},{"id":3,"info":[]}]}}""",
+        )
+
+        val series = runBlocking { client.series(login, "5") }
+        assertEquals(listOf(2530, 2530, null), series.episodes.map { it.durationSec })
+        assertEquals(listOf("http://example.test/1.jpg", null, null), series.episodes.map { it.picture })
+        assertEquals("A" to "8.0", series.cast to series.rating)
+    }
+
+    @Test fun odd_episode_lists_are_empty() {
+        for (odd in listOf("\"\"", "false", "null", """{"1":null,"2":"x","3":[null,5]}""")) reply("""{"info":{"plot":"P"},"episodes":$odd}""")
+
+        repeat(4) { assertEquals(SeriesInfo("P", null, emptyList()), runBlocking { client.series(login, "5") }) }
+    }
+
     @Test fun error_text_has_no_login() {
         // The drop comes first: on a reused connection OkHttp would silently try again.
         server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.ShutdownConnection).build())

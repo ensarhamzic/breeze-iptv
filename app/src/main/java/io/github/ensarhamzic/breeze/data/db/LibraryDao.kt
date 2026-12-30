@@ -1,7 +1,9 @@
 package io.github.ensarhamzic.breeze.data.db
 
 import androidx.paging.PagingSource
+import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -53,7 +55,12 @@ data class Watch(
     val watchedAt: Long,
     /** False after it was taken off that list. The progress stays. */
     val inRecent: Boolean = true,
+    /** The same for what is offered to be continued. */
+    @ColumnInfo(defaultValue = "1") val inContinue: Boolean = true,
 )
+
+/** A movie, or a series with the episode that was watched last, and how far. */
+data class LastWatch(@Embedded val item: Item, val episodeKey: String, val positionMs: Long, val durationMs: Long)
 
 /** One of the lists of a tab. */
 sealed interface Shelf {
@@ -88,6 +95,9 @@ data class Shelves(
         is Shelf.Of -> category(shelf.categoryKey)?.count ?: 0
     }
 }
+
+/** How many movies or series are looked at to find those that are not finished. */
+private const val LOOKED_AT = 200
 
 /** How many channels are remembered, so that ten are left when some are missing. */
 private const val REMEMBERED_CHANNELS = 50
@@ -169,6 +179,42 @@ abstract class LibraryDao(internal val db: BreezeDb) {
         for (watch in removed) showWatch(watch.playlistId, watch.type, watch.key, watch.episodeKey)
     }
 
+    @Query("SELECT * FROM Watch WHERE playlistId = :playlistId AND type = :type AND `key` = :key AND episodeKey = :episodeKey")
+    abstract suspend fun watch(playlistId: Long, type: ItemType, key: String, episodeKey: String): Watch?
+
+    /** Of a movie at most one, of a series one for each episode that was watched. */
+    @Query("SELECT * FROM Watch WHERE playlistId = :playlistId AND type = :type AND `key` = :key")
+    abstract fun watches(playlistId: Long, type: ItemType, key: String): Flow<List<Watch>>
+
+    /** The newest first. Without those that were taken off with [removeFromContinue]. */
+    @Query(
+        "SELECT i.*, w.episodeKey, w.positionMs, w.durationMs FROM $RECENT " +
+            "WHERE w.playlistId = :playlistId AND w.type = :type AND $TO_CONTINUE ORDER BY w.watchedAt DESC LIMIT $LOOKED_AT",
+    )
+    abstract suspend fun lastWatches(playlistId: Long, type: ItemType): List<LastWatch>
+
+    /** Until it is watched again. Returns what was removed, for [restoreContinue]. */
+    @Transaction
+    open suspend fun removeFromContinue(playlistId: Long, type: ItemType, key: String): List<Watch> {
+        val removed = watchesNow(playlistId, type, key).filter { it.inContinue }
+        for (watch in removed) setInContinue(playlistId, type, key, watch.episodeKey, false)
+        return removed
+    }
+
+    @Transaction
+    open suspend fun restoreContinue(removed: List<Watch>) {
+        for (watch in removed) setInContinue(watch.playlistId, watch.type, watch.key, watch.episodeKey, true)
+    }
+
+    @Query("SELECT * FROM Watch WHERE playlistId = :playlistId AND type = :type AND `key` = :key")
+    protected abstract suspend fun watchesNow(playlistId: Long, type: ItemType, key: String): List<Watch>
+
+    @Query(
+        "UPDATE Watch SET inContinue = :on WHERE playlistId = :playlistId AND type = :type AND `key` = :key " +
+            "AND episodeKey = :episodeKey",
+    )
+    protected abstract suspend fun setInContinue(playlistId: Long, type: ItemType, key: String, episodeKey: String, on: Boolean)
+
     @Query("UPDATE Watch SET inRecent = 0 WHERE playlistId = :playlistId AND type = :type AND `key` = :key")
     protected abstract suspend fun hideWatches(playlistId: Long, type: ItemType, key: String)
 
@@ -240,6 +286,10 @@ abstract class LibraryDao(internal val db: BreezeDb) {
     protected abstract fun recentCount(playlistId: Long, type: ItemType): Flow<Int>
 
     // Lists
+
+    /** Null while the playlist does not have it. */
+    @Query("SELECT * FROM Item WHERE playlistId = :playlistId AND type = :type AND `key` = :key")
+    abstract fun item(playlistId: Long, type: ItemType, key: String): Flow<Item?>
 
     /** All favorites that the playlist has right now, in their order. */
     @Query("SELECT i.* FROM $FAVORITES WHERE f.playlistId = :playlistId AND f.type = :type ORDER BY f.position")

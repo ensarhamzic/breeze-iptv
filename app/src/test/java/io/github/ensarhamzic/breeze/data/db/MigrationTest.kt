@@ -107,6 +107,24 @@ class MigrationTest {
         }
     }
 
+    @Test fun from_5_keeps_what_was_watched_and_the_episodes() = runBlocking {
+        val file = File(folder.root, "test.db")
+        create(file, version = 5).use {
+            it.execSQL("INSERT INTO Playlist VALUES (5, 'Demo', 'M3U', x'0102', 1, 2, 3, 4, NULL, NULL, 6, 7)")
+            it.execSQL("INSERT INTO Item VALUES (5, 'MOVIE', 'm', 'One', 'one', NULL, 'c', 0, NULL, 'mkv', NULL)")
+            it.execSQL("INSERT INTO Watch VALUES (5, 'MOVIE', 'm', '', 600000, 6000000, 9, 1)")
+            it.execSQL("INSERT INTO Episode VALUES (5, 's', 'e', 1, 2, 'Two', 'mkv', NULL)")
+        }
+
+        val db = openBreezeDb(RuntimeEnvironment.getApplication(), file.path)
+        try {
+            assertEquals(listOf(Episode(5, "s", "e", 1, 2, "Two", "mkv", null)), db.catalogDao().episodes(5, "s").first())
+            assertEquals(listOf("m"), db.libraryDao().lastWatches(5, ItemType.MOVIE).map { it.item.key })
+        } finally {
+            db.close()
+        }
+    }
+
     /** The database as an app with that [version] left it, made from the exported schema. */
     private fun create(file: File, version: Int): SQLiteDatabase {
         val schema = File("schemas/${BreezeDb::class.java.name}/$version.json").readText()

@@ -86,6 +86,9 @@ data class Episode(
     val ext: String?,
     /** Set only for M3U playlists. */
     val url: String?,
+    /** These two are known only from an Xtream server. */
+    val durationSec: Int? = null,
+    val picture: String? = null,
 )
 
 /** A program in the TV guide, on every channel of the playlist with this [epgId]. */

@@ -2,6 +2,7 @@ package io.github.ensarhamzic.breeze.data.db
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.RoomRawQuery
@@ -67,16 +68,21 @@ interface CatalogDao {
     @Query("UPDATE Playlist SET guideTriedAt = :triedAt WHERE id = :id AND secret = :secret")
     suspend fun setGuideTried(id: Long, secret: ByteArray, triedAt: Long): Int
 
-    /** Gives [playlist] a new source, and forgets what the old one said about single channels. */
+    /** Gives [playlist] a new source, and forgets what the old one said about single channels and series. */
     @Transaction
     suspend fun replaceSource(playlist: Playlist) {
         deleteAskedProgrammes(playlist.id)
+        deleteAskedEpisodes(playlist.id)
         updatePlaylist(playlist)
     }
 
     /** What was asked for one channel. Another server can have another channel under the same key. */
     @Query("DELETE FROM Programme WHERE playlistId = :id AND $IS_OF_STREAM")
     suspend fun deleteAskedProgrammes(id: Long)
+
+    /** Those of an Xtream server. The episodes of an M3U list came with the list, and stay until the next one. */
+    @Query("DELETE FROM Episode WHERE playlistId = :id AND url IS NULL")
+    suspend fun deleteAskedEpisodes(id: Long)
 
     /** Also removes the playlist's items, categories, episodes and guide. */
     @Query("DELETE FROM Playlist WHERE id = :id")
@@ -90,6 +96,24 @@ interface CatalogDao {
 
     @Insert
     suspend fun insertEpisodes(episodes: List<Episode>)
+
+    /** In the order of seasons and episodes, and those with the same number in the order of the server. */
+    @Query("SELECT * FROM Episode WHERE playlistId = :playlistId AND seriesKey = :seriesKey ORDER BY season, number, rowid")
+    fun episodes(playlistId: Long, seriesKey: String): Flow<List<Episode>>
+
+    /** Puts [episodes], which must all be of that series, in the place of those it had. */
+    @Transaction
+    suspend fun replaceEpisodes(playlistId: Long, seriesKey: String, episodes: List<Episode>) {
+        deleteEpisodes(playlistId, seriesKey)
+        putEpisodes(episodes)
+    }
+
+    @Query("DELETE FROM Episode WHERE playlistId = :playlistId AND seriesKey = :seriesKey")
+    suspend fun deleteEpisodes(playlistId: Long, seriesKey: String)
+
+    /** Some servers give the same episode to two series. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putEpisodes(episodes: List<Episode>)
 
     @RawQuery
     suspend fun items(query: RoomRawQuery): List<Item>

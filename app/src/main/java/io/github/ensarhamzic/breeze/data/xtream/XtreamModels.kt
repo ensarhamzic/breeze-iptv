@@ -31,9 +31,19 @@ data class MovieInfo(
     val year: String?,
     val durationSec: Int?,
     val backdrop: String?,
+    val cast: String? = null,
+    /** From 0.1 to 10.0, with one decimal. */
+    val rating: String? = null,
 )
 
-data class SeriesInfo(val plot: String?, val genre: String?, val episodes: List<XtreamEpisode>)
+data class SeriesInfo(
+    val plot: String?,
+    val genre: String?,
+    val episodes: List<XtreamEpisode>,
+    val year: String? = null,
+    val cast: String? = null,
+    val rating: String? = null,
+)
 
 data class XtreamEpisode(
     val key: String,
@@ -41,6 +51,8 @@ data class XtreamEpisode(
     val number: Int,
     val name: String,
     val ext: String?,
+    val durationSec: Int? = null,
+    val picture: String? = null,
 )
 
 enum class LoadError {
