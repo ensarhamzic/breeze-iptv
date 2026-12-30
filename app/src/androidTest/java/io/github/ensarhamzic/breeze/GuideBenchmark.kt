@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.db.NowNext
@@ -134,7 +135,7 @@ class GuideBenchmark {
             db.catalogDao(), KeystoreSecretBox(KEY_ALIAS), settingsStore(scope) { settingsFile },
             XtreamClient(http), M3uClient(http),
         )
-        val importer = GuideImporter(db, playlists, http, File(context.cacheDir, "guide-benchmark"), clock = { now })
+        val importer = GuideImporter(db, playlists, http, Downloads(File(context.cacheDir, "guide-benchmark")), clock = { now })
         val id = playlists.add("Demo", Source.M3u(server.url("/get.php?username=demo&password=secret").toString()))
         db.catalogDao().insertItems(
             List(listed) {

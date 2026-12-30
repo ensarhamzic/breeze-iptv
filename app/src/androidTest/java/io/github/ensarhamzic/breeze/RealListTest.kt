@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.db.openBreezeDb
@@ -97,7 +98,7 @@ class RealListTest {
             val xtream = XtreamClient(http)
             val m3u = M3uClient(http)
             val playlists = PlaylistRepository(db.catalogDao(), KeystoreSecretBox(KEY_ALIAS), settingsStore(scope) { settingsFile }, xtream, m3u)
-            val refresh = RefreshService(CatalogImporter(db, playlists, xtream, m3u, CatalogLabels("Other", "Untitled")), scope)
+            val refresh = RefreshService(CatalogImporter(db, playlists, xtream, m3u, CatalogLabels("Other", "Untitled"), Downloads(File(context.cacheDir, "lists-real"))), scope)
             val id = playlists.add("Real", source)
             val loading = measureTime { assertEquals(RefreshState.Idle, refresh.refresh(id)) }
             val counts = ItemType.entries.associateWith { count(db, it) }

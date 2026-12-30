@@ -1,17 +1,19 @@
 package io.github.ensarhamzic.breeze.data.m3u
 
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.forLoading
 import io.github.ensarhamzic.breeze.data.load
 import io.github.ensarhamzic.breeze.data.loadingRequest
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
 import io.github.ensarhamzic.breeze.data.xtream.LoadException
+import java.io.IOException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import okhttp3.OkHttpClient
 import okio.Buffer
-import okio.BufferedSource
+import okio.ByteString.Companion.encodeUtf8
 import okio.ForwardingSource
 import okio.Source
 import okio.buffer
@@ -38,7 +40,12 @@ class M3uClient(http: OkHttpClient, readTimeout: Duration = 60.seconds) {
      * [CHECK_LIMIT] bytes.
      */
     suspend fun check(url: String) {
-        download(url, thrownByCaller = { null }) { source ->
+        http.load(
+            loadingRequest(url),
+            badLoginCodes,
+            thrownByCaller = { null },
+            formatError = { e, _ -> LoadError.NOT_A_PLAYLIST.takeIf { e is NotAPlaylistException || e is CutOffException } },
+        ) { source ->
             if (parseM3u(AtMost(CHECK_LIMIT, source).buffer()).none { it is M3uEntry.Media }) {
                 throw LoadException(LoadError.NOT_A_PLAYLIST)
             }
@@ -46,37 +53,42 @@ class M3uClient(http: OkHttpClient, readTimeout: Duration = 60.seconds) {
     }
 
     /**
-     * Hands over the entries while the response is still arriving, so the whole list is never in
-     * memory. [onEntry] runs on an IO thread, and what it throws is passed on.
+     * Hands over the entries one at a time once all of the list is in a file called [name], so it is never in
+     * memory. [onArriving] gets about how many entries each piece of the download has. [onEntry] runs on
+     * an IO thread, and what it throws is passed on.
      */
-    suspend fun read(url: String, onEntry: suspend (M3uEntry) -> Unit) {
-        // Kept apart so that a failure of the caller is not taken for one of the download.
-        var fromCaller: Throwable? = null
-        download(url, thrownByCaller = { fromCaller }) { source ->
-            for (entry in parseM3u(source)) {
-                currentCoroutineContext().ensureActive()
-                try {
-                    onEntry(entry)
-                } catch (e: Throwable) {
-                    fromCaller = e
-                    throw e
-                }
-            }
+    suspend fun read(
+        url: String,
+        downloads: Downloads,
+        name: String,
+        onArriving: (Int) -> Unit = {},
+        onEntry: suspend (M3uEntry) -> Unit,
+    ) = downloads.load(
+        http, loadingRequest(url), name, badLoginCodes,
+        checkBeginning = ::skipToContent,
+        onPiece = { onArriving(countEntries(it)) },
+    ) { source ->
+        val entries = parseM3u(source).iterator()
+        while (hasNext(entries)) {
+            currentCoroutineContext().ensureActive()
+            onEntry(entries.next())
         }
     }
 
-    private suspend fun download(
-        url: String,
-        thrownByCaller: () -> Throwable?,
-        parse: suspend (BufferedSource) -> Unit,
-    ) {
-        http.load(
-            loadingRequest(url),
-            // Some servers answer a wrong password with 512.
-            badLoginCodes = setOf(401, 403, 512),
-            thrownByCaller = thrownByCaller,
-            formatError = { e, _ -> LoadError.NOT_A_PLAYLIST.takeIf { e is NotAPlaylistException } },
-            parse = parse,
-        )
+    private fun hasNext(entries: Iterator<M3uEntry>): Boolean = try {
+        entries.hasNext()
+    } catch (e: NotAPlaylistException) {
+        throw LoadException(LoadError.NOT_A_PLAYLIST)
+    } catch (e: IOException) {
+        throw LoadException(LoadError.INTERRUPTED)
     }
 }
+
+/** Some servers answer a wrong password with 512. */
+private val badLoginCodes = setOf(401, 403, 512)
+
+private val infoStart = INFO.encodeUtf8()
+
+/** Without those that go across the border of two pieces, which is good enough to show that it moves. */
+private fun countEntries(piece: Buffer): Int =
+    generateSequence(piece.indexOf(infoStart)) { piece.indexOf(infoStart, it + 1) }.takeWhile { it >= 0 }.count()

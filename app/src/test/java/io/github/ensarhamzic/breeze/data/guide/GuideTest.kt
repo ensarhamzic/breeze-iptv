@@ -1,6 +1,7 @@
 package io.github.ensarhamzic.breeze.data.guide
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.Item
@@ -107,7 +108,7 @@ class GuideTest {
     }
 
     private fun importer(maxSize: Long = 512_000_000, freeSpace: () -> Long = { 10_000_000_000 }) =
-        GuideImporter(db, playlists, OkHttpClient(), downloads, clock = { NOW }, freeSpace, maxSize)
+        GuideImporter(db, playlists, OkHttpClient(), Downloads(downloads, freeSpace, maxSize), clock = { NOW })
 
     @After fun close() {
         runBlocking { scope.coroutineContext.job.cancelAndJoin() }

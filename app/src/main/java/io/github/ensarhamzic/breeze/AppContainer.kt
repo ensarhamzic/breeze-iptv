@@ -12,6 +12,7 @@ import coil3.disk.directory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import coil3.serviceLoaderEnabled
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.VodDetails
 import io.github.ensarhamzic.breeze.data.WatchTracker
@@ -87,10 +88,10 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
             other = appContext.getString(R.string.category_other),
             untitled = appContext.getString(R.string.untitled),
         )
-        RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels), scope, onStart = { pictures.forgetDead() })
+        RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels, Downloads(appContext.cacheDir.resolve("lists"))), scope, onStart = { pictures.forgetDead() })
     }
 
-    val guide: GuideImporter by lazy { GuideImporter(db, playlists, http, appContext.cacheDir.resolve("guide")) }
+    val guide: GuideImporter by lazy { GuideImporter(db, playlists, http, Downloads(appContext.cacheDir.resolve("guide"))) }
 
     private val guideGaps: GuideGaps by lazy { GuideGaps(db, playlists, xtream, online = { isOnline(appContext) }) }
 

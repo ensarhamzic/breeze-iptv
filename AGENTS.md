@@ -53,6 +53,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`.
 | `data/db/` | Room database |
 | `data/SearchText.kt` | turns names and queries into plain searchable text |
 | `data/WatchTracker.kt` | how far movies and episodes were watched, and what to continue |
+| `data/Downloads.kt` | downloads a guide or an M3U list to a file in the cache first, and deletes it after use |
 | `data/VodDetails.kt`, `data/Episodes.kt` | what the server says about one movie or series, and the order of episodes |
 | `data/playlist/` | saved playlists, sealed logins and stream links |
 | `data/refresh/` | list import, automatic refresh and its background job |
@@ -77,7 +78,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`.
 
 - **Lists are huge.** A real one has 28,000 channels, or 150,000 M3U entries in 40 MB. Read responses as a stream and never hold a whole one in memory.
 - **The old list must survive.** A download can be cut in half, or a server can answer 200 with an empty list. Fill staging tables and swap in one transaction only when that part is complete. Writing straight into the main tables also makes the visible list reload constantly.
-- **A cut guide is used, a cut list is not.** The guide is downloaded to a file in the cache first, at full speed, because servers cut slow readers off. What arrived of a cut one replaces the old programs channel by channel, and only a complete one sets `guideUpdatedAt`. With several addresses, a complete one goes before a cut one, and it is complete once complete ones cover every channel. Programs asked for one channel are stored under `streamGuideId()`, which no import may delete.
+- **A cut guide is used, a cut list is not.** The guide and an M3U list are downloaded to a file in the cache first, at full speed, because servers cut slow readers off (`Downloads`). The file holds the login and is always deleted. An M3U list has no end mark: one that ends with an `#EXTINF` without its address was cut off. What arrived of a cut one replaces the old programs channel by channel, and only a complete one sets `guideUpdatedAt`. With several addresses, a complete one goes before a cut one, and it is complete once complete ones cover every channel. Programs asked for one channel are stored under `streamGuideId()`, which no import may delete.
 - **Past programs only for archives.** `Item.archiveDays` says how far back each channel's programs are kept. Everything that stores or deletes programs must follow it, or the guide grows by days for 28,000 channels.
 - **Times in archive links are a clock's, and it matters whose.** Xtream, and `xc` in an M3U list: the server's (`Playlist.serverZone`), or UTC if that isn't known, never the phone's. Any other M3U link with a date or hour in it: the server's if known, or else the phone's, as other players do. Seconds since 1970, as in `shift`, have no time zone. `playback/CatchUp.kt` builds these links. Test with a server in another zone, and across a change to summer time.
 - **One stream at a time.** Many subscriptions allow a single connection, so the app has exactly one player and stops the old stream before opening the next.

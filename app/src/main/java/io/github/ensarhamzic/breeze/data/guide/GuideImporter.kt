@@ -1,11 +1,11 @@
 package io.github.ensarhamzic.breeze.data.guide
 
 import androidx.room.withTransaction
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.Playlist
 import io.github.ensarhamzic.breeze.data.db.StagedProgramme
 import io.github.ensarhamzic.breeze.data.forLoading
-import io.github.ensarhamzic.breeze.data.load
 import io.github.ensarhamzic.breeze.data.loadingRequest
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
@@ -15,16 +15,12 @@ import io.github.ensarhamzic.breeze.data.refresh.SourceChangedException
 import io.github.ensarhamzic.breeze.data.refresh.checkSource
 import io.github.ensarhamzic.breeze.data.refresh.clearIfPossible
 import io.github.ensarhamzic.breeze.data.refresh.writeWhileLoading
-import io.github.ensarhamzic.breeze.data.xtream.LoadError
-import io.github.ensarhamzic.breeze.data.xtream.LoadException
-import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -32,48 +28,27 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okio.Buffer
 import okio.BufferedSource
-import okio.Sink
-import okio.buffer
-import okio.sink
-import okio.source
 
 /** How long programs are kept after their end, and how far ahead. */
 internal val keptBefore = 3.hours.inWholeMilliseconds
 internal val keptAfter = 48.hours.inWholeMilliseconds
 internal val dayMs = 24.hours.inWholeMilliseconds
 
-/** How much of a guide is loaded. The largest one seen has 74 MB. */
-private const val MAX_SIZE = 512L * 1024 * 1024
-
-/** What stays free on the device, because the rest of it needs room too. */
-private const val MIN_FREE = 200L * 1024 * 1024
-
-/** How much is read at once, and after how much the free space is looked at again. */
-private const val PIECE = 64L * 1024
-private const val CHECK_EVERY = 1024L * 1024
-
-/** Enough to tell whether something is a guide. */
-private const val BEGINNING = 8L * 1024
-
 /**
  * Loads the TV guide of a playlist: the programs of its channels, from three hours ago until two
  * days ahead. On a channel with an archive they go back as far as that, so that they can be watched. The old
  * guide stays until a new one has something for them.
  *
- * Some servers end the answer after a few seconds, whatever has arrived. So the guide goes to a file in
- * [folder] first, as fast as it comes, and into the database from there. If it is cut all the same, the
- * channels that are in it get their new programs, and the others keep what they have.
- *
- * Nothing else may be in [folder]. [maxSize] is how much of one guide is loaded.
+ * Some servers end the answer after a few seconds, whatever has arrived. So the guide goes to a file
+ * first, and into the database from there. If it is cut all the same, the channels that are in it get their
+ * new programs, and the others keep what they have.
  */
 class GuideImporter(
     private val db: BreezeDb,
     private val playlists: PlaylistRepository,
     http: OkHttpClient,
-    private val folder: File,
+    private val downloads: Downloads,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val freeSpace: () -> Long = folder::getUsableSpace,
-    private val maxSize: Long = MAX_SIZE,
 ) {
     /** [secret] is that of the source the guide was for, or null if the playlist was gone. */
     private class Outcome(val succeeded: Boolean, val secret: ByteArray?)
@@ -82,7 +57,7 @@ class GuideImporter(
     private val catalog = db.catalogDao()
     private val staging = db.stagingDao()
     private val leftovers = Leftovers {
-        folder.listFiles()?.forEach { it.delete() }
+        downloads.clear()
         staging.clearAllProgrammes()
     }
 
@@ -206,63 +181,13 @@ class GuideImporter(
          * is all of it.
          */
         private suspend fun load(source: Int, address: String, hasOthers: Boolean): Boolean {
-            // Named only by the number of the playlist, because the address can hold a login.
-            val file = File(folder, "$id")
             try {
-                download(address, file)
-                return withContext(Dispatchers.IO) {
-                    file.source().buffer().use { stage(source, it, hasOthers) }
+                // Whether it is a cut one shows in the content.
+                return downloads.load(http, loadingRequest(address), "$id", takesCut = true, checkBeginning = ::checkBeginning) {
+                    stage(source, it, hasOthers)
                 }
             } catch (e: IOException) {
-                // It did not load, or the system has cleared the cache.
                 return false
-            } finally {
-                file.delete()
-            }
-        }
-
-        /**
-         * Throws [LoadException] if nothing arrives. A download that breaks off or gets too large ends
-         * like a complete one: whether it is one shows in the content.
-         */
-        private suspend fun download(address: String, file: File) {
-            folder.mkdirs()
-            if (freeSpace() < MIN_FREE) throw LoadException(LoadError.STORAGE)
-            http.load(
-                loadingRequest(address),
-                badLoginCodes = emptySet(),
-                thrownByCaller = { null },
-                formatError = { e, _ -> LoadError.NOT_A_PLAYLIST.takeIf { e is NotAGuideException } },
-            ) { body ->
-                try {
-                    file.sink().use { save(body, it) }
-                } catch (e: IOException) {
-                    // Cancelling ends the reading like this too.
-                    currentCoroutineContext().ensureActive()
-                }
-            }
-        }
-
-        private suspend fun save(body: BufferedSource, file: Sink) {
-            val piece = Buffer()
-            val beginning = Buffer()
-            var size = 0L
-            var unchecked = 0L
-            while (size < maxSize) {
-                currentCoroutineContext().ensureActive()
-                val count = body.read(piece, PIECE)
-                if (count < 0) return
-                if (beginning.size < BEGINNING) {
-                    piece.copyTo(beginning)
-                    if (beginning.size >= BEGINNING) checkBeginning(beginning.copy())
-                }
-                file.write(piece, count)
-                size += count
-                unchecked += count
-                if (unchecked >= CHECK_EVERY) {
-                    unchecked = 0
-                    if (freeSpace() < MIN_FREE) return
-                }
             }
         }
 

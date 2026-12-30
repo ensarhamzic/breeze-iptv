@@ -1,6 +1,7 @@
 package io.github.ensarhamzic.breeze.data.refresh
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.Category
@@ -83,6 +84,7 @@ class RefreshServiceTest {
     /** What was asked of the server: the `action`, or the path when there is none. */
     private val requests = CopyOnWriteArrayList<String>()
     private val replies = HashMap<String, () -> MockResponse>()
+    private val lists by lazy { File(folder.root, "lists") }
 
     /** Runs when a finished refresh is about to be recorded. */
     @Volatile private var atTheEnd: () -> Unit = {}
@@ -111,7 +113,7 @@ class RefreshServiceTest {
         val m3u = M3uClient(http)
         playlists = PlaylistRepository(db.catalogDao(), box, settings, xtream, m3u)
         service = RefreshService(
-            CatalogImporter(db, playlists, xtream, m3u, labels, clock = { atTheEnd(); NOW }), scope,
+            CatalogImporter(db, playlists, xtream, m3u, labels, Downloads(lists), clock = { atTheEnd(); NOW }), scope,
         )
     }
 
@@ -257,6 +259,83 @@ class RefreshServiceTest {
         assertEquals("INTERRUPTED", row(id).lastError)
         assertNull(row(id).updatedAt)
         assertEquals(Failed(LoadError.INTERRUPTED), service.state(id).value)
+    }
+
+    /** Without a length, a server that stops too early ends like a complete list. */
+    @Test fun an_m3u_that_ends_within_an_entry_keeps_the_old_list() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 100)
+        reply("/list", channels(99) + channel(100).substringBefore("http"))
+
+        assertEquals(Failed(LoadError.INTERRUPTED), service.refresh(id))
+
+        assertOldKept(100)
+        assertNothingStaged()
+        assertEquals("INTERRUPTED", row(id).lastError)
+    }
+
+    private fun files(): List<File> = lists.walk().filter { it.isFile }.toList()
+
+    @Test fun the_file_of_an_m3u_is_gone_whatever_happens() = runBlocking {
+        lists.mkdirs()
+        File(lists, "99").writeText("left by a killed import")
+        val id = addM3u()
+        val replies = listOf<() -> Unit>(
+            { replyCut("/list", channels(10)) }, { reply("/list", channels(1) + "#EXTINF:-1,Cut") },
+            { reply("/list", "<html>") }, { reply("/list", "", 500) }, { reply("/list", channels(10)) },
+        )
+        for (reply in replies) {
+            reply()
+            service.refresh(id)
+            assertEquals(emptyList<File>(), files())
+        }
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail BEFORE INSERT ON StagedItem BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+        assertEquals(Failed(LoadError.STORAGE), service.refresh(id))
+        assertEquals(emptyList<File>(), files())
+    }
+
+    @Test fun the_count_moves_while_an_m3u_arrives_and_stopping_deletes_its_file() = runBlocking {
+        val id = addM3u()
+        val release = CountDownLatch(1)
+        reply("/list", object : MockResponseBody {
+            override val contentLength = -1L
+
+            override fun writeTo(sink: BufferedSink) {
+                sink.writeUtf8(channels(5_000)).flush()
+                // Later than the shortest time between two counts.
+                Thread.sleep(500)
+                sink.writeUtf8(channels(5_000)).flush()
+                release.await(10, TimeUnit.SECONDS)
+            }
+        })
+        val running = launch(Dispatchers.Default) { service.refresh(id) }
+
+        withTimeout(5_000) { service.state(id).first { it is Loading && it.count > 4_000 } }
+        assertEquals("Nothing is read before all is there", 0, count("StagedItem"))
+        val path = files().single().relativeTo(folder.root).path
+        assertFalse(path, "demo" in path || "secret" in path)
+
+        service.stop(id)
+        running.join()
+        release.countDown()
+        assertEquals(emptyList<File>(), files())
+    }
+
+    @Test fun an_m3u_that_is_too_large_or_has_no_room_keeps_the_old_list() = runBlocking {
+        val id = addM3u()
+        oldItems(id, 2)
+        reply("/list", channels(5_000))
+        val m3u = M3uClient(OkHttpClient())
+        for ((downloads, error) in listOf(
+            Downloads(lists, maxSize = 100_000) to LoadError.INTERRUPTED,
+            Downloads(lists, freeSpace = { 199L * 1024 * 1024 }) to LoadError.STORAGE,
+        )) {
+            val importer = CatalogImporter(db, playlists, XtreamClient(OkHttpClient()), m3u, labels, downloads)
+            assertEquals(Failed(error), importer.refresh(id, null, {}, {}, {}).state)
+            assertOldKept(2)
+        }
     }
 
     @Test fun less_than_half_asks_first() = runBlocking {
@@ -1178,7 +1257,6 @@ class RefreshServiceTest {
         reply("/list", body)
         val running = async(Dispatchers.Default) { service.refresh(id) }
         body.started.await(5, TimeUnit.SECONDS)
-        withTimeout(5_000) { while (count("StagedItem") == 0) delay(10) }
 
         playlists.remove(id)
         body.release.countDown()

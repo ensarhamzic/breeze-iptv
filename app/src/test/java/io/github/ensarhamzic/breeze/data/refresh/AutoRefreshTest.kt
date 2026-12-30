@@ -1,5 +1,6 @@
 package io.github.ensarhamzic.breeze.data.refresh
 
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.RefreshEvery
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.Playlist
@@ -107,8 +108,8 @@ class AutoRefreshTest {
             }
         }
         val labels = CatalogLabels(other = "Other", untitled = "Untitled")
-        service = RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels, clock = { now }), scope)
-        val guide = GuideImporter(db, playlists, http, File(folder.root, "guide"), clock = { now })
+        service = RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels, Downloads(File(folder.root, "lists")), clock = { now }), scope)
+        val guide = GuideImporter(db, playlists, http, Downloads(File(folder.root, "guide")), clock = { now })
         auto = AutoRefresh(db.catalogDao(), playlists, settings, service, guide, online = { online }, clock = { now })
     }
 

@@ -2,6 +2,7 @@ package io.github.ensarhamzic.breeze.data.refresh
 
 import android.database.SQLException
 import androidx.room.withTransaction
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.Category
 import io.github.ensarhamzic.breeze.data.db.Episode
@@ -63,12 +64,14 @@ class CatalogImporter(
     private val xtream: XtreamClient,
     private val m3u: M3uClient,
     private val labels: CatalogLabels,
+    private val downloads: Downloads,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val catalog = db.catalogDao()
     private val staging = db.stagingDao()
 
     private val leftovers = Leftovers {
+        downloads.clear()
         db.withTransaction {
             staging.clearAllItems()
             staging.clearAllCategories()
@@ -222,7 +225,8 @@ class CatalogImporter(
             val types = ItemType.entries
             types.forEach(::addOther)
             stage {
-                m3u.read(source.url) { entry ->
+                // Named only by the number of the playlist, because the address can hold a login.
+                m3u.read(source.url, downloads, "$id", counter::arrive) { entry ->
                     when (entry) {
                         is M3uEntry.Header -> guideUrl = guideUrl ?: entry.guideUrl
                         is M3uEntry.Media -> {
@@ -502,11 +506,15 @@ private class Batch {
 /** What an insert returns for a row whose key was already there. */
 private const val ALREADY_THERE = -1L
 
-/** Counts entries, and passes the count on often enough to be watched but no more. */
+/**
+ * Counts entries, and passes the count on often enough to be watched but no more. While a list arrives, it
+ * passes on how many have arrived, and that stays until more than those are read.
+ */
 private class Counter(private val onCount: (Int) -> Unit) {
     var count = 0
         private set
 
+    private var arrived = 0
     private var published = TimeSource.Monotonic.markNow()
 
     init {
@@ -515,13 +523,22 @@ private class Counter(private val onCount: (Int) -> Unit) {
 
     fun add() {
         count++
-        if (published.elapsedNow() >= countInterval) publish()
+        publishIfDue()
     }
 
-    fun publish() {
-        published = TimeSource.Monotonic.markNow()
-        onCount(count)
+    fun arrive(entries: Int) {
+        arrived += entries
+        publishIfDue()
     }
+
+    private fun publishIfDue() {
+        if (published.elapsedNow() < countInterval) return
+        published = TimeSource.Monotonic.markNow()
+        onCount(maxOf(count, arrived))
+    }
+
+    /** The true count, at the end. */
+    fun publish() = onCount(count)
 }
 
 /** Favorites hold on to it, so it must not change with the password. */

@@ -2,6 +2,7 @@ package io.github.ensarhamzic.breeze.data.m3u
 
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.pictureAddress
+import java.io.IOException
 import okio.BufferedSource
 import okio.ByteString.Companion.decodeHex
 
@@ -36,10 +37,14 @@ data class SeriesPart(val title: String, val season: Int, val number: Int)
 /** The message never quotes the content, which can hold logins. */
 class NotAPlaylistException : Exception("Not a playlist")
 
+/** The list ends with an entry whose address never came. */
+class CutOffException : IOException("Cut off")
+
 /**
  * Reads the entries one at a time as the sequence is consumed, which works only once. The caller
  * closes [source]. Throws [NotAPlaylistException] if the content is not a playlist, and passes on
- * what [source] throws.
+ * what [source] throws. A list has no mark at its end, so one that was cut off shows only if it happened
+ * before the address of an entry: that is a [CutOffException].
  *
  * No more than [MAX_LINE] of a line is held in memory. A longer one loses its middle, and with it the
  * value that was there; an entry whose address is that long is left out.
@@ -69,6 +74,7 @@ fun parseM3u(source: BufferedSource): Sequence<M3uEntry> = sequence {
             }
         }
     }
+    if (info != null) throw CutOffException()
 }.constrainOnce()
 
 /** In bytes. Honest lines are far shorter, except for some with an image in them. */
@@ -78,7 +84,7 @@ private const val MAX_LINE = 64L * 1024
 private const val LINE_END = 4L * 1024
 
 private const val HEADER = "#EXTM3U"
-private const val INFO = "#EXTINF:"
+internal const val INFO = "#EXTINF:"
 private const val GROUP = "#EXTGRP:"
 
 private val byteOrderMark = "efbbbf".decodeHex()
@@ -95,7 +101,7 @@ private val fileOrId = Regex("""\d+|[^@]+\.[A-Za-z0-9]{2,4}""")
  * Checks the first character before any line is read, so that a large response of another kind is
  * never held in memory.
  */
-private fun skipToContent(source: BufferedSource) {
+internal fun skipToContent(source: BufferedSource) {
     if (source.rangeEquals(0, byteOrderMark)) source.skip(byteOrderMark.size.toLong())
     while (source.request(1)) {
         val next = source.buffer[0].toInt().toChar()

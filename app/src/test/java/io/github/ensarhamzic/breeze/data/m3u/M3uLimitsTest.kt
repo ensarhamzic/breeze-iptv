@@ -126,9 +126,15 @@ class M3uLimitsTest {
             for ((end, names) in endings) {
                 val source = LongLine(start, 40L * MB, end)
 
-                val entries = parseM3u(source.buffer()).filterIsInstance<M3uEntry.Media>().toList()
+                val found = ArrayList<String>()
+                val read = runCatching {
+                    parseM3u(source.buffer()).filterIsInstance<M3uEntry.Media>().forEach { found += it.name }
+                }
 
-                assertEquals(start, names, entries.map { it.name })
+                assertEquals(start, names, found)
+                val isCut = end.isEmpty() && start.endsWith("#EXTINF:-1,")
+                assertEquals(start, isCut, read.exceptionOrNull() is CutOffException)
+                assertEquals(start, isCut, read.isFailure)
                 assertTrue("held ${source.mostHeld}", source.mostHeld <= 128 * KB)
             }
         }

@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.room.withTransaction
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.VodDetails
 import io.github.ensarhamzic.breeze.data.WatchTracker
@@ -137,7 +138,7 @@ class TestApp(folder: File) : AutoCloseable {
         }
         playlists = PlaylistRepository(dao, box, settings, xtream, m3u)
         refresh = RefreshService(
-            CatalogImporter(db, playlists, xtream, m3u, CatalogLabels("Other", "Untitled")), scope,
+            CatalogImporter(db, playlists, xtream, m3u, CatalogLabels("Other", "Untitled"), Downloads(File(folder, "lists"))), scope,
         )
     }
 

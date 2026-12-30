@@ -1,5 +1,6 @@
 package io.github.ensarhamzic.breeze.data.m3u
 
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
 import io.github.ensarhamzic.breeze.data.xtream.LoadException
 import java.io.IOException
@@ -8,9 +9,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -28,9 +29,13 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class M3uClientTest {
+    @get:Rule val folder = TemporaryFolder()
+
     private val server = MockWebServer()
     private val http = OkHttpClient()
     private val client = M3uClient(http)
@@ -46,7 +51,10 @@ class M3uClientTest {
     private fun reply(body: String, code: Int = 200) =
         server.enqueue(MockResponse.Builder().code(code).body(body).build())
 
-    private fun entries(): List<M3uEntry> = runBlocking { buildList { client.read(url) { add(it) } } }
+    private suspend fun M3uClient.load(url: String, onEntry: suspend (M3uEntry) -> Unit) =
+        read(url, Downloads(folder.root), "1", onEntry = onEntry)
+
+    private fun entries(): List<M3uEntry> = runBlocking { buildList { client.load(url) { add(it) } } }
 
     private fun assertError(expected: LoadError, block: suspend () -> Unit) {
         try {
@@ -89,7 +97,7 @@ class M3uClientTest {
         reply("#EXTM3U\n")
         assertEquals(listOf(M3uEntry.Header(null)), entries())
         reply("<html></html>")
-        assertError(LoadError.NOT_A_PLAYLIST) { client.read(url) {} }
+        assertError(LoadError.NOT_A_PLAYLIST) { client.load(url) {} }
     }
 
     @Test fun sends_the_login_from_the_address() {
@@ -100,7 +108,7 @@ class M3uClientTest {
 
         runBlocking {
             client.check(address)
-            client.read(address) {}
+            client.load(address) {}
         }
 
         val expected = "Basic " + Base64.getEncoder().encodeToString("d\u00e9mo:p@ss word".toByteArray())
@@ -153,14 +161,14 @@ class M3uClientTest {
                 .onResponseEnd(SocketEffect.ShutdownConnection).build(),
         )
 
-        assertError(LoadError.INTERRUPTED) { client.read(url) {} }
+        assertError(LoadError.INTERRUPTED) { client.load(url) {} }
     }
 
     @Test fun read_timeout_in_the_body() {
         val body = Stalling(FIRST, SECOND)
         server.enqueue(MockResponse.Builder().body(body).build())
 
-        assertError(LoadError.INTERRUPTED) { M3uClient(http, 200.milliseconds).read(url) {} }
+        assertError(LoadError.INTERRUPTED) { M3uClient(http, 200.milliseconds).load(url) {} }
         body.release.countDown()
     }
 
@@ -168,7 +176,7 @@ class M3uClientTest {
         for (thrown in listOf(IllegalStateException("boom"), IOException("disk"), CancellationException("stop"))) {
             reply(FIRST)
             try {
-                runBlocking { client.read(url) { throw thrown } }
+                runBlocking { client.load(url) { throw thrown } }
                 fail("Expected $thrown")
             } catch (e: Exception) {
                 assertSame(thrown, e)
@@ -179,22 +187,22 @@ class M3uClientTest {
     @Test fun cancelling_stops_the_transfer() = runBlocking {
         val body = Stalling(FIRST, SECOND)
         server.enqueue(MockResponse.Builder().body(body).build())
-        val arrived = CompletableDeferred<Unit>()
         var outcome: Throwable? = null
 
         val job = launch(Dispatchers.Default) {
             try {
-                client.read(url) { if (it is M3uEntry.Media) arrived.complete(Unit) }
+                client.load(url) {}
             } catch (e: Throwable) {
                 outcome = e
                 throw e
             }
         }
-        withTimeout(5_000) { arrived.await() }
+        withTimeout(5_000) { while (folder.root.list()!!.isEmpty()) delay(10) }
         withTimeout(2_000) { job.cancelAndJoin() }
 
         assertTrue(outcome is CancellationException)
         assertEquals(0, http.dispatcher.runningCallsCount())
+        assertEquals(0, folder.root.list()!!.size)
         body.release.countDown()
     }
 

@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.room.RoomRawQuery
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ensarhamzic.breeze.data.Downloads
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType
@@ -115,7 +116,7 @@ class ImportBenchmark {
         val settings = settingsStore(scope) { settingsFile }
         val playlists = PlaylistRepository(db.catalogDao(), KeystoreSecretBox(KEY_ALIAS), settings, xtream, m3u)
         val service = RefreshService(
-            CatalogImporter(db, playlists, xtream, m3u, CatalogLabels("Other", "Untitled")),
+            CatalogImporter(db, playlists, xtream, m3u, CatalogLabels("Other", "Untitled"), Downloads(File(context.cacheDir, "lists-benchmark"))),
             scope,
         )
         list = GeneratedList(version)
