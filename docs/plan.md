@@ -539,15 +539,15 @@ Asked for by the owner. Built after they have tried live TV.
 
 **Files:** Create: `ui/playlist/PlaylistScreen.kt`, `PlaylistViewModel.kt`, `ui/shell/TwoPane.kt`. Modify: `BreezeShell.kt`, `LiveScreen.kt`. Test: `ui/playlist/PlaylistViewModelTest.kt`
 
-- [ ] **1.** Write the failing tests:
+- [x] **1.** Write the failing tests:
 ```kotlin
 @Test fun warns_seven_days_before_expiry()  // 7 days → warning, 8 days → none
 @Test fun removing_active_selects_another() // without another, opens the add screen
 ```
-- [ ] **2.** Build the screen from the mockup: switching, adding, editing and removing a playlist, refresh, hidden categories, theme, licenses. Removing asks for confirmation.
-- [ ] **3.** From 840 dp wide: menu, list and player side by side. Check split screen by hand too.
-- [ ] **4.** Check both themes, the phone's font at 200% and TalkBack on every screen.
-- [ ] **5.** Commit: `Add playlist settings and tablet layout`
+- [x] **2.** Build the screen from the mockup: switching, adding, editing and removing a playlist, refresh, hidden categories, theme, licenses. Removing asks for confirmation.
+- [x] **3.** From 840 dp wide: menu, list and player side by side. Check split screen by hand too.
+- [x] **4.** Check both themes, the phone's font at 200% and TalkBack on every screen.
+- [x] **5.** Commit: `Add playlist settings and tablet layout`
 
 ---
 
