@@ -31,17 +31,21 @@ private const val FULL_SWIPE = 0.7f
 /** Tells a second tap from a first one. */
 private class Taps {
     private var last = 0
-    private var at = 0L
+    private var liftedAt = 0L
 
     /** What the last tap does if no other one follows. */
     var waiting: Job? = null
 
+    /** For a finger that comes down [now], which is what counts, and not when it is lifted. */
     fun isNext(step: Int, now: Long, within: Long): Boolean {
-        val isNext = step == last && now - at <= within
+        val isNext = step == last && now - liftedAt <= within
         if (isNext) waiting?.cancel()
-        last = step
-        at = now
         return isNext
+    }
+
+    fun lifted(step: Int, now: Long) {
+        last = step
+        liftedAt = now
     }
 }
 
@@ -99,6 +103,9 @@ internal fun Modifier.playerGestures(
             val down = awaitFirstDown(requireUnconsumed = false)
             val isOnButton = down.isConsumed
             val start = down.position
+            val step = if (start.x < size.width / 2) -1 else 1
+            val isNextTap = !isOnButton && seekable && !locked &&
+                taps.isNext(step, down.uptimeMillis, viewConfiguration.doubleTapTimeoutMillis)
             // Decided once, when it is clear that it is a drag, and then it stays that.
             var action: DragAction? = null
             var last = start
@@ -111,10 +118,10 @@ internal fun Modifier.playerGestures(
                     if (!change.pressed) {
                         when {
                             action == null -> if (!isOnButton) {
-                                val step = if (start.x < size.width / 2) -1 else 1
+                                taps.lifted(step, change.uptimeMillis)
                                 if (!seekable || locked) {
                                     tap()
-                                } else if (taps.isNext(step, change.uptimeMillis, viewConfiguration.doubleTapTimeoutMillis)) {
+                                } else if (isNextTap) {
                                     jump(step)
                                 } else {
                                     // Another one may follow, and then this was not meant for the controls.

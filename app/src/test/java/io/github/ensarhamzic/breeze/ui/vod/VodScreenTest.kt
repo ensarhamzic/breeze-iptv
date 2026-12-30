@@ -20,13 +20,13 @@ import io.github.ensarhamzic.breeze.data.db.ItemType.MOVIE
 import io.github.ensarhamzic.breeze.data.db.ItemType.SERIES
 import io.github.ensarhamzic.breeze.playback.PlayState
 import io.github.ensarhamzic.breeze.playback.Playable
-import io.github.ensarhamzic.breeze.playback.StreamEvent
 import io.github.ensarhamzic.breeze.ui.channel
 import io.github.ensarhamzic.breeze.ui.movie
 import io.github.ensarhamzic.breeze.ui.player.PlayerTest
 import io.github.ensarhamzic.breeze.ui.response
 import io.github.ensarhamzic.breeze.ui.series
 import io.github.ensarhamzic.breeze.ui.seriesInfo
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -103,6 +103,84 @@ class VodScreenTest : PlayerTest() {
 
         tab("Movies")
         awaitText("Movie n")
+    }
+
+    /** What a refresh does with a list that has only [items] left. */
+    private fun refreshed(id: Long, vararg items: io.github.ensarhamzic.breeze.data.db.Item) {
+        runBlocking {
+            app.replace(id, listOf(channel("1")) + items)
+            app.db.stagingDao().deleteLeftEpisodes(id)
+        }
+        pass(1_000)
+    }
+
+    @Test fun a_refresh_without_the_movie_waits_until_it_is_closed() {
+        val id = startVod()
+        openMovie()
+        button("Play").performClick()
+        awaitStream(1)
+        refreshed(id, movie("n"))
+        assertTrue("It goes on", app.stream.isOpen)
+        assertEquals("m", player.channel.value?.key)
+        assertEquals(1, app.stream.opens.size)
+
+        back()
+        awaitText("Movie n")
+        assertFalse(app.stream.isOpen)
+        assertFalse("Its page is gone too", hasButton("Play"))
+    }
+
+    @Test fun a_refresh_without_the_series_waits_in_the_small_window_too() {
+        val id = startVod()
+        openSeries()
+        button("Play S1 E1").performClick()
+        awaitStream(1)
+        rule.runOnUiThread { player.screen.isPictureInPicture = true }
+        refreshed(id, movie("n"), series("t"))
+        assertTrue("It goes on", app.stream.isOpen)
+        assertEquals("s", player.channel.value?.key)
+
+        rule.runOnUiThread { player.close() }
+        awaitText("Series t")
+        assertFalse(app.stream.isOpen)
+    }
+
+    @Test fun a_page_that_nobody_watches_from_leaves_with_its_movie() {
+        val id = startVod()
+        openMovie()
+        refreshed(id, movie("n"))
+        awaitText("Movie n")
+        assertFalse(hasButton("Play"))
+    }
+
+    @Test fun a_second_tap_counts_from_when_it_begins() {
+        startVod()
+        openMovie()
+        button("Play").performClick()
+        awaitStream(1)
+        rule.runOnUiThread { app.controller.seekTo(600_000) }
+        pass(4_000)
+        val before = position()
+        picture().performTouchInput {
+            click(Offset(width * 0.8f, height * 0.4f))
+            advanceEventTime(200)
+            down(Offset(width * 0.8f, height * 0.4f))
+            advanceEventTime(250)
+            up()
+        }
+        rule.waitForIdle()
+        assertTrue("${position() - before}", position() - before in 10_000L..11_500L)
+        pass(1_000)
+        assertFalse("It was not meant for the controls", hasButton("Pause"))
+
+        val now = position()
+        picture().performTouchInput {
+            click(Offset(width * 0.8f, height * 0.4f))
+            advanceEventTime(350)
+            click(Offset(width * 0.8f, height * 0.4f))
+        }
+        rule.waitForIdle()
+        assertTrue("Too late for a second one", position() - now < 5_000)
     }
 
     @Test fun a_movie_without_an_answer_still_plays() {
@@ -222,7 +300,7 @@ class VodScreenTest : PlayerTest() {
         button("Play S1 E1").performClick()
         awaitStream(1)
         pass(2_000)
-        app.stream.send(StreamEvent.Ended)
+        app.stream.end()
         awaitText("S1 E2 · Part 1.2")
         awaitText("Starts in")
         assertFalse(hasButton("Pause"))
@@ -234,7 +312,7 @@ class VodScreenTest : PlayerTest() {
         button("Play S1 E2").performClick()
         awaitStream(2)
         pass(2_000)
-        app.stream.send(StreamEvent.Ended)
+        app.stream.end()
         awaitText("S2 E1 · Part 2.1")
         button("Play now").performClick()
         await("the next one") { app.stream.opens.size == 3 && app.stream.isOpen }

@@ -196,7 +196,7 @@ fun BreezeShell(
                 else -> WindowInsets()
             }
             Screens(
-                navController, start, playlists, live, vod, detail, load, pictures, player::watch,
+                navController, start, playlists, live, vod, detail, load, pictures, watched = channel, player::watch,
                 Modifier.fillMaxSize().consumeWindowInsets(bar.union(left).union(picture)),
             ) { model ->
                 LiveScreen(
@@ -229,12 +229,15 @@ private fun Screens(
     detail: (type: ItemType, key: String) -> DetailViewModel,
     load: (playlistId: Long) -> Unit,
     pictures: Pictures,
+    watched: Item?,
     onWatch: (item: Item, episode: Episode?, fromStart: Boolean) -> Unit,
     modifier: Modifier,
     liveScreen: @Composable (LiveViewModel) -> Unit,
 ) {
     // The graph is made once, so it must not hold on to the first one of these.
     val showLive by rememberUpdatedState(liveScreen)
+    val inPlayer by rememberUpdatedState(watched)
+    // The player belongs to the page of the same type, so that need not be compared.
     NavHost(
         navController,
         startDestination = start,
@@ -255,6 +258,7 @@ private fun Screens(
             val key = entry.toRoute<MovieDetail>().key
             MovieDetailScreen(
                 viewModel { detail(ItemType.MOVIE, key) }, pictures,
+                isWatched = inPlayer?.key == key,
                 onPlay = { movie, fromStart -> onWatch(movie, null, fromStart) },
                 onBack = { navController.leavePage(Tab.MOVIES) },
             )
@@ -262,7 +266,9 @@ private fun Screens(
         composable<SeriesDetail> { entry ->
             val key = entry.toRoute<SeriesDetail>().key
             SeriesDetailScreen(
-                viewModel { detail(ItemType.SERIES, key) }, pictures, onWatch,
+                viewModel { detail(ItemType.SERIES, key) }, pictures,
+                isWatched = inPlayer?.key == key,
+                onWatch,
                 onBack = { navController.leavePage(Tab.SERIES) },
             )
         }

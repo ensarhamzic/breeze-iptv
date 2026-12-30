@@ -52,9 +52,10 @@ private val stillSize = DpSize(112.dp, 63.dp)
 fun SeriesDetailScreen(
     model: DetailViewModel,
     pictures: Pictures,
+    isWatched: Boolean,
     onPlay: (series: Item, episode: Episode, fromStart: Boolean) -> Unit,
     onBack: () -> Unit,
-) = DetailPage(model, pictures, onBack) { state ->
+) = DetailPage(model, pictures, isWatched, onBack) { state ->
     val main = state.main
     val episode = main?.episode
     if (episode != null || state.asking == Asking.ASKING) {

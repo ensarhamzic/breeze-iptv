@@ -12,9 +12,10 @@ import io.github.ensarhamzic.breeze.ui.shell.Pictures
 fun MovieDetailScreen(
     model: DetailViewModel,
     pictures: Pictures,
+    isWatched: Boolean,
     onPlay: (movie: Item, fromStart: Boolean) -> Unit,
     onBack: () -> Unit,
-) = DetailPage(model, pictures, onBack) { state ->
+) = DetailPage(model, pictures, isWatched, onBack) { state ->
     item("play") {
         val resumeMs = state.main?.resumeMs ?: 0
         MainButton(if (resumeMs > 0) stringResource(R.string.resume_from, clockText(resumeMs)) else stringResource(R.string.play)) {

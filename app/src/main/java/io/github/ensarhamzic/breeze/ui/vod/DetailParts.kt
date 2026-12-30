@@ -62,16 +62,20 @@ private val posterSize = DpSize(110.dp, 165.dp)
 /** How much of a description shows above episodes. */
 private const val SHORT_PLOT = 3
 
-/** The page of a movie or series: a bar with Back and the star, and below it what [content] adds, which scrolls. */
+/**
+ * The page of a movie or series: a bar with Back and the star, and below it what [content] adds, which scrolls.
+ * It leaves when the playlist does not have it any more, but not while [isWatched]: that would stop the player.
+ */
 @Composable
 internal fun DetailPage(
     model: DetailViewModel,
     pictures: Pictures,
+    isWatched: Boolean,
     onBack: () -> Unit,
     content: LazyListScope.(DetailState) -> Unit,
 ) {
     val isGone by model.isGone.collectAsStateWithLifecycle()
-    LaunchedEffect(isGone) { if (isGone) onBack() }
+    LaunchedEffect(isGone, isWatched) { if (isGone && !isWatched) onBack() }
     val state = model.state.collectAsStateWithLifecycle().value
     val urls by model.urls.collectAsStateWithLifecycle()
     val notSaved by model.notSaved.collectAsStateWithLifecycle()
