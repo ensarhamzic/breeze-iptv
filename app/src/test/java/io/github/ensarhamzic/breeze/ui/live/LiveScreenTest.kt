@@ -3,10 +3,14 @@ package io.github.ensarhamzic.breeze.ui.live
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
@@ -137,6 +141,9 @@ class LiveScreenTest {
 
     private var playing by mutableStateOf<Item?>(null)
 
+    /** What the player above the list takes. */
+    private var above by mutableStateOf(0.dp)
+
     private fun start() {
         live = app.live()
         rule.activityRule.scenario.onActivity { activity ->
@@ -145,7 +152,12 @@ class LiveScreenTest {
                 val tabs = rememberSaveableStateHolder()
                 BreezeTheme(dark = true) {
                     if (onTab) {
-                        tabs.SaveableStateProvider("live") { LiveScreen(live, pictures, onPlay = { channel, _ -> played += channel.key }, playing = playing) }
+                        tabs.SaveableStateProvider("live") {
+                            Column {
+                                Spacer(Modifier.height(above))
+                                LiveScreen(live, pictures, onPlay = { channel, _ -> played += channel.key }, playing = playing)
+                            }
+                        }
                     }
                 }
             }
@@ -683,6 +695,42 @@ class LiveScreenTest {
         list().performScrollToIndex(20)
         playing = channel("180").copy(playlistId = id)
         awaitText("Channel 180")
+    }
+
+    /** Plays channel 150 of 200 and waits long enough for the list to be done with it. */
+    private fun playFarDown() {
+        val id = startWith(*many(1..200).toTypedArray())
+        above = 200.dp
+        playing = channel("150").copy(playlistId = id)
+        awaitText("Channel 150")
+        rule.mainClock.advanceTimeBy(5_000)
+        rule.waitForIdle()
+    }
+
+    private fun bottomOfList() = list().getUnclippedBoundsInRoot().bottom
+
+    @Test fun the_channel_that_plays_stays_in_full_view_when_the_player_grows_late() {
+        playFarDown()
+        above = 224.dp
+        rule.waitForIdle()
+        val row = row("Channel 150").getUnclippedBoundsInRoot()
+        assertTrue("$row in ${bottomOfList()}", row.bottom <= bottomOfList())
+        // Any number of times.
+        above = 260.dp
+        rule.waitForIdle()
+        assertTrue(row("Channel 150").getUnclippedBoundsInRoot().bottom <= bottomOfList())
+    }
+
+    @Test fun a_list_that_was_scrolled_away_from_the_channel_stays_there() {
+        playFarDown()
+        list().performTouchInput { swipeDown() }
+        rule.waitForIdle()
+        assertFalse(there(hasText("Channel 150") and hasClickAction()) && row("Channel 150").isDisplayed())
+        val first = (1..200).first { there(hasText("Channel $it")) && row("Channel $it").isDisplayed() }
+        val before = top("Channel ${first + 1}")
+        above = 224.dp
+        rule.waitForIdle()
+        assertEquals(before.value + 24f, top("Channel ${first + 1}").value, 1f)
     }
 
     @Test fun the_list_stays_where_it_is_after_reordering() {

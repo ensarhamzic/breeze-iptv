@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -21,8 +22,10 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.ui.channel
@@ -119,6 +122,17 @@ class SearchScreenTest : PlayerTest() {
         assertFalse("One movie is all there is", hasButton("Movies: Show all"))
     }
 
+    @Test fun asking_for_more_or_less_closes_the_keyboard() {
+        search(*channels(9), movie("1", name = "Sport film"), query = "sport", until = "Channels · 9")
+        for (name in listOf("Channels: Show all", "Channels: Show less")) {
+            field().requestFocus()
+            field().assertIsFocused()
+            button(name).performClick()
+            rule.waitForIdle()
+            field().assertIsNotFocused()
+        }
+    }
+
     @Test fun the_only_group_shows_everything() {
         search(*channels(9), query = "sport", until = "Sport 9")
         assertFalse(hasButton("Channels: Show all"))
@@ -158,6 +172,20 @@ class SearchScreenTest : PlayerTest() {
         await("the next result") { app.stream.opens.last().item.title == "Sport 2" }
         rule.runOnIdle { player.zap(1) }
         await("the first again") { app.stream.opens.last().item.title == "Sport" }
+    }
+
+    @Test fun the_channel_stays_in_full_view_when_its_program_is_known_late() {
+        val id = search(*channels(60).map { it.copy(epgId = if (it.key == "40") "one" else null) }.toTypedArray(), query = "sport", until = "Channels · 60")
+        play("Sport 2")
+        rule.runOnIdle { repeat(38) { player.zap(1) } }
+        await("the channel") { app.stream.opens.last().item.title == "Sport 40" }
+        pass(5_000)
+        val before = list().getUnclippedBoundsInRoot()
+        programme(id, 0, "The match")
+        app.db.invalidationTracker.refreshAsync()
+        await("a lower list") { list().getUnclippedBoundsInRoot().height < before.height }
+        val row = row("Sport 40").getUnclippedBoundsInRoot()
+        assertTrue("$row in ${list().getUnclippedBoundsInRoot()}", row.bottom <= list().getUnclippedBoundsInRoot().bottom)
     }
 
     @Test fun leaving_search_stops_the_channel() {

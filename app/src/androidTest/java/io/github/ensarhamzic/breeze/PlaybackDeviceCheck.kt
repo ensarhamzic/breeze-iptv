@@ -135,6 +135,9 @@ class PlaybackDeviceCheck {
     private fun live(key: String, folder: String = "live/demo/secret", ext: String = ".ts", login: String = "") =
         Playable(1, ItemType.LIVE, key, title = key, url = "http://$login$host:8090/$folder/$key$ext")
 
+    private fun movie(key: String) =
+        Playable(1, ItemType.MOVIE, key, title = key, url = "http://$host:8090/movie/demo/secret/$key.mkv")
+
     private val state: PlayState get() = controller.state.value
 
     private fun snapshot(): Snapshot = onMain { player.now() }
@@ -253,11 +256,42 @@ class PlaybackDeviceCheck {
         }
         controller.stop()
         watch(3_000)
-        controller.play(Playable(1, ItemType.MOVIE, "movie", title = "movie", url = "http://$host:8090/movie/demo/secret/movie.mkv"), 60_000)
+        controller.play(movie("movie"), 60_000)
         waitForPicture()
         watch(3_000)
         report("movie E-AC-3 from 60 s: decoder $audioDecoder, ${controller.progress.value}, level %.1f dB".format(loudness()))
         assertTrue(controller.progress.value.positionMs > 60_000)
+    }
+
+    private fun requests(key: String) = streams(key).map { "${it.getInt("status")} ${it.optString("range")}" }
+
+    @Test fun a_whole_movie_seeks_and_ends() {
+        controller.play(movie("short"))
+        waitForPicture()
+        assertTrue("${controller.progress.value}", controller.progress.value.canSeek)
+        controller.seekTo(15_000)
+        waitFor("the place", 5_000) { controller.progress.value.positionMs > 15_500 }
+        waitFor("the end", 15_000) { state == PlayState.Ended }
+        report("whole mkv: ended at ${controller.progress.value}, requests ${requests("short")}")
+        assertTrue(controller.progress.value.positionMs > 19_000)
+    }
+
+    @Test fun a_movie_that_is_cut_off_is_not_finished() {
+        controller.play(movie("cut"))
+        waitForPicture()
+        waitFor("the end of the data", 40_000) { state != Playing }
+        report("cut mkv: $state at ${controller.progress.value}, requests ${requests("cut")}")
+        assertEquals(Failed(FailReason.LOST), state)
+        assertTrue(controller.progress.value.positionMs in 7_000..14_000)
+    }
+
+    @Test fun a_movie_without_its_seek_table_plays_to_its_end() {
+        controller.play(movie("notable"))
+        waitForPicture()
+        waitFor("the end", 40_000) { state != Playing }
+        report("mkv without a seek table: $state at ${controller.progress.value}, requests ${requests("notable")}")
+        assertEquals(PlayState.Ended, state)
+        assertTrue(controller.progress.value.positionMs > 19_000)
     }
 
     @Test fun a_silent_server_is_noticed() {

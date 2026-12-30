@@ -2,7 +2,7 @@
 
     python app/src/androidTest/server/playback_server.py <folder for clips>
 
-Makes the clips with ffmpeg if they are missing. Streams are on port 8090. Port 8091 takes orders:
+Makes the clips with ffmpeg if they are missing. short, cut and notable are movies of 20 seconds. Streams are on port 8090. Port 8091 takes orders:
 /set?key=K&refuse=2&silent=6&novideo=6&blind=6&close=6   how streams of channel K behave, each one once
 /set?key=K&fast=1                                sends as fast as it can be taken
 /down?seconds=20                                 nothing listens on 8090 for a while
@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 FOLDER = os.path.abspath(sys.argv[1])
 SECONDS = 120
+SHORT_SECONDS = 20
 PACKET = 188
 VIDEO_PID = 0x100
 SLICE = re.compile(rb"\x00\x00\x01[\x01\x21\x41\x61\x25\x45\x65]")
@@ -38,6 +39,8 @@ CLIPS = {
     "movie.mkv": H264 + ["-c:a", "eac3", "-ac", "2"],
 }
 
+CLUSTER, SEEK_TABLE = b"\x1f\x43\xb6\x75", b"\x1c\x53\xbb\x6b"
+
 behavior, streams, lock = {}, [], threading.Lock()
 started = time.time()
 
@@ -51,8 +54,24 @@ def make_clips():
     uhd = os.path.join(FOLDER, "uhd.ts")
     if not os.path.exists(uhd):
         subprocess.run(["ffmpeg", "-v", "error", "-y", *UHD_PICTURE, *SOUND, *UHD, uhd], check=True)
+    make_short_movies()
     make_parts("aac.ts", "part", 2)
     make_parts("uhd.ts", "partuhd", 10)
+
+
+def make_short_movies():
+    """A whole movie, one that ends between two clusters, and one that only lacks the seek table behind them."""
+    short = os.path.join(FOLDER, "short.mkv")
+    if not os.path.exists(short):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", os.path.join(FOLDER, "movie.mkv"), "-t", str(SHORT_SECONDS),
+                        "-c", "copy", "-cluster_time_limit", "1000", short], check=True)
+    with open(short, "rb") as whole:
+        data = whole.read()
+    clusters = [found.start() for found in re.finditer(re.escape(CLUSTER), data)]
+    table = data.rindex(SEEK_TABLE)
+    for name, end in (("cut.mkv", clusters[len(clusters) // 2]), ("notable.mkv", table)):
+        with open(os.path.join(FOLDER, name), "wb") as part:
+            part.write(data[:end])
 
 
 def make_parts(clip, name, seconds):
@@ -146,17 +165,21 @@ class Streams(BaseHTTPRequestHandler):
         if key == "uhdhls":
             return self.playlist("partuhd", 10)
         if name.endswith(".mkv"):
-            return self.file(os.path.join(FOLDER, "movie.mkv"), entry)
+            path = os.path.join(FOLDER, name)
+            return self.file(path if os.path.exists(path) else os.path.join(FOLDER, "movie.mkv"), entry)
         self.live(key)
 
     def file(self, path, entry):
         size = os.path.getsize(path)
-        start = int((self.headers.get("Range") or "bytes=0-")[6:].split("-")[0])
-        entry["status"] = 206 if start else 200
+        asked = self.headers.get("Range")
+        start = int((asked or "bytes=0-")[6:].split("-")[0])
+        if start >= size:
+            return self.refuse(416, entry)
+        entry["status"] = 206 if asked else 200
         self.send_response(entry["status"])
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(size - start))
-        if start:
+        if asked:
             self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
         self.send_header("Connection", "close")
         self.end_headers()

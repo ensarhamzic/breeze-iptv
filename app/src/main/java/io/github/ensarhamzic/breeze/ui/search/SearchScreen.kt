@@ -155,7 +155,7 @@ fun SearchScreen(
                         focus.clearFocus()
                         if (item.type == ItemType.LIVE) onPlay(item, found.live.map { it.key }) else onOpen(item)
                     },
-                    onScroll = focus::clearFocus,
+                    onLookAround = focus::clearFocus,
                 )
             }
         }
@@ -216,13 +216,13 @@ private fun Results(
     pictures: Pictures,
     playing: Item?,
     onOpen: (Item) -> Unit,
-    onScroll: () -> Unit,
+    onLookAround: () -> Unit,
 ) {
     val list = rememberLazyListState()
     // The groups that show everything. Another query begins again with the first few of each.
     var opened by rememberSaveable(found.query) { mutableStateOf(emptyList<ItemType>()) }
     ShowTopOfNew(found.query, list)
-    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) onScroll() } }
+    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) onLookAround() } }
 
     val groups = ItemType.entries.filter { found.of(it).isNotEmpty() }
     val shown = { type: ItemType -> if (groups.size == 1 || type in opened) found.of(type) else found.of(type).take(FIRST_FEW) }
@@ -257,6 +257,7 @@ private fun Results(
             val isOpen = type in opened
             stickyHeader(type.name, HEADER) { place ->
                 val change = {
+                    onLookAround()
                     opened = if (isOpen) opened - type else opened + type
                     // What is below it moves up, so the header is where one can go on.
                     if (isOpen && list.firstVisibleItemIndex > place) list.requestScrollToItem(place)

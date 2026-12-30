@@ -13,13 +13,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.unit.IntSize
 import androidx.paging.ItemSnapshotList
 import androidx.paging.compose.LazyPagingItems
 import io.github.ensarhamzic.breeze.data.db.Found
 import io.github.ensarhamzic.breeze.data.db.Item
 import kotlin.math.abs
-import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** A lazy list looks for its first row only about this far from where it was. */
 private const val FOUND_BY_LIST = 60
@@ -143,13 +142,13 @@ private fun placeAfter(old: ItemSnapshotList<Item>, now: ItemSnapshotList<Item>,
     return found.firstRow
 }
 
-/** How long the room for the list can take to change after a channel was opened. */
-private val settling = 500.milliseconds
-
 /**
  * Moves the list when [playing] changes, but no more than it takes to see that channel. [find] gives
  * its place, and [above] how much at the top of the list is covered. [seen] remembers for which channel that
  * was done, for as long as the list is only away or made again.
+ *
+ * The player above the list grows when more is known about the channel, which can take seconds. The
+ * channel stays in full view then, unless it was scrolled away.
  */
 @Composable
 internal fun KeepInSight(
@@ -161,14 +160,38 @@ internal fun KeepInSight(
 ) = LaunchedEffect(list, playing?.playlistId, playing?.key) {
     val key = playing?.key ?: return@LaunchedEffect
     val name = "${playing.playlistId} $key"
-    if (seen.value == name) return@LaunchedEffect
-    val place = find(key)
+    val isNew = seen.value != name
+    var place = find(key)
     seen.value = name
-    if (place == null) return@LaunchedEffect
-    // The picture above the list makes it shorter only with the next layout.
-    withTimeoutOrNull(settling) {
-        snapshotFlow { list.layoutInfo.viewportSize }.collect { list.showRow(place, above()) }
+    var isWanted = isNew
+    var room: IntSize? = if (isNew) null else list.layoutInfo.viewportSize
+    snapshotFlow { InSight(list.layoutInfo.viewportSize, place?.let { list.shows(it, above()) }, list.isScrollInProgress) }.collect { now ->
+        when {
+            now.room == room -> isWanted = now.isShown ?: isWanted
+            // Whoever scrolls decides where the list is.
+            now.isScrolled -> room = now.room
+            else -> {
+                room = now.room
+                if (isWanted) {
+                    place = find(key)
+                    place?.let { list.showRow(it, above()) }
+                }
+            }
+        }
     }
+}
+
+/** [isShown] is null while that can't be said. */
+private data class InSight(val room: IntSize, val isShown: Boolean?, val isScrolled: Boolean)
+
+/** Whether the row is in full view, or null if no row would fit. */
+private fun LazyListState.shows(index: Int, above: Int): Boolean? {
+    val rows = layoutInfo.visibleItemsInfo
+    val end = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+    val row = rows.firstOrNull { it.index == index }
+    val height = (row ?: rows.lastOrNull())?.size ?: return null
+    if (height > end - above) return null
+    return row != null && row.offset >= above && row.offset + row.size <= end
 }
 
 /** The place of the item with [key], if it is loaded. */
@@ -179,7 +202,7 @@ private suspend fun LazyListState.showRow(index: Int, above: Int) {
     val row = rows.firstOrNull { it.index == index }
     val end = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
     when {
-        row != null && row.offset >= above && row.offset + row.size <= end -> Unit
+        shows(index, above) == true -> Unit
         index <= firstVisibleItemIndex -> scrollToItem(index, -above)
         else -> {
             val height = (row ?: rows.lastOrNull())?.size ?: 0
