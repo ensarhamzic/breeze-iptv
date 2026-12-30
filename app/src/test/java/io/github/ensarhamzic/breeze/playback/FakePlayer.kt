@@ -52,6 +52,11 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
     /** Everything that arrived was played, but the length said that there is more. */
     var isOver = false
 
+    /** What arrives in a second. */
+    var bytesPerSecond = 0L
+        set(value) { settle(); field = value }
+    private var bytes = 0L
+
     /** False stops the position or the pictures while everything else goes on. */
     var positionMoves = true
         set(value) { settle(); field = value }
@@ -70,6 +75,7 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
     private fun settle() {
         val passed = clock() - settledAt
         settledAt = clock()
+        bytes += passed * bytesPerSecond / 1_000
         if (!isReady || !playing) return
         if (positionMoves) {
             position += passed
@@ -126,7 +132,7 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
 
     override fun now(): Snapshot {
         settle()
-        return Snapshot(if (slides) 0 else position, durationMs, played, !isReady, frames.toInt(), hasVideo && hasSurface, canSeek, isOver, slides)
+        return Snapshot(if (slides) 0 else position, durationMs, played, !isReady, frames.toInt(), hasVideo && hasSurface, canSeek, isOver, slides, bytes)
     }
 
     override fun choose(kind: TrackKind, id: String?) {

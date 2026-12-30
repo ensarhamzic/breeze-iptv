@@ -29,6 +29,13 @@ private const val OPENING_LIMIT_MS = 15_000L
 private const val LIVE_STALL_MS = 8_000L
 private const val MOVIE_STALL_MS = 20_000L
 
+/**
+ * The limits for a movie or program count from the last bytes that came, because opening it again throws
+ * away what has arrived. This one does not. An index of 5 MB takes 15 s from a slow server, and
+ * whatever takes so much longer is too slow to be watched.
+ */
+private const val ARRIVING_LIMIT_MS = 120_000L
+
 /** A shorter limit just after the network changed, when the old connection is most likely dead. */
 private const val CHANGED_NETWORK_STALL_MS = 2_000L
 
@@ -178,6 +185,8 @@ class PlayerController(
     private var lastClockMs: Long? = null
     private var measuredAt = 0L
     private var movedAt = 0L
+    private var lastBytes = 0L
+    private var bytesAt = 0L
     private var lastFrames = 0
     private var framesSeen = false
     private var frameAt = 0L
@@ -808,6 +817,10 @@ class PlayerController(
             lastClockMs = snapshot.clockMs
             movedAt = now
         }
+        if (snapshot.bytes != lastBytes) {
+            lastBytes = snapshot.bytes
+            bytesAt = now
+        }
         measuredAt = now
         val past = _current.value?.past
         if (past != null && ready && (!snapshot.canSeek || snapshot.slides)) asksForPlaces = true
@@ -864,18 +877,26 @@ class PlayerController(
         val past = _current.value?.past
         val place = _progress.value.positionMs
         val stallLimit = when {
+            !ready -> OPENING_LIMIT_MS
             networkChanged && snapshot.buffering -> CHANGED_NETWORK_STALL_MS
             live -> LIVE_STALL_MS
             else -> MOVIE_STALL_MS
         }
-        val stuck = if (ready) now - movedAt >= stallLimit else now - openingSince >= OPENING_LIMIT_MS
+        val since = if (ready) movedAt else openingSince
+        val isArriving = !live && (!ready || snapshot.buffering) && now - bytesAt < stallLimit
+        val tooSlow = isArriving && now - since >= ARRIVING_LIMIT_MS
+        val stuck = tooSlow || (!isArriving && now - since >= stallLimit)
         // Video that stops arriving stops the sound too, a little later. That is the stall above.
         val stillMoves = movedAt == now && !snapshot.buffering
         when {
             // The stream of a program can go on with the next one, or wait for more at the end of an archive.
             past != null && ready && place >= past.lengthMs -> finish()
             past != null && ready && stuck && !isCutOff(_progress.value) -> finish()
-            stuck -> failed(Problem(FailReason.UNREACHABLE))
+            stuck -> {
+                // Another try would take as long again.
+                if (tooSlow && !ready) failures = RETRIES
+                failed(Problem(FailReason.UNREACHABLE))
+            }
             ready && snapshot.isOver && (past != null || isCutOff(_progress.value)) -> over()
             live && stillMoves && !pictureIgnored && now - frameAt >= LIVE_STALL_MS -> pictureFroze()
         }

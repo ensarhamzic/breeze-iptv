@@ -135,8 +135,8 @@ class PlaybackDeviceCheck {
     private fun live(key: String, folder: String = "live/demo/secret", ext: String = ".ts", login: String = "") =
         Playable(1, ItemType.LIVE, key, title = key, url = "http://$login$host:8090/$folder/$key$ext")
 
-    private fun movie(key: String) =
-        Playable(1, ItemType.MOVIE, key, title = key, url = "http://$host:8090/movie/demo/secret/$key.mkv")
+    private fun movie(key: String, ext: String = ".mkv") =
+        Playable(1, ItemType.MOVIE, key, title = key, url = "http://$host:8090/movie/demo/secret/$key$ext")
 
     private val state: PlayState get() = controller.state.value
 
@@ -292,6 +292,17 @@ class PlaybackDeviceCheck {
         report("mkv without a seek table: $state at ${controller.progress.value}, requests ${requests("notable")}")
         assertEquals(PlayState.Ended, state)
         assertTrue(controller.progress.value.positionMs > 19_000)
+    }
+
+    /** Its index is at the end of the file and takes 25 s to arrive. */
+    @Test fun a_movie_with_a_slow_index_plays() {
+        order("/set?key=slowindex&slow=25")
+        controller.play(movie("slowindex", ".mp4"))
+        val opening = waitForPicture(60_000)
+        report("slow index: picture after $opening ms, requests ${requests("slowindex")}")
+        assertTrue("$opening", opening > 20_000)
+        // The start of the file, the index, and the start again.
+        assertEquals(3, streams("slowindex").size)
     }
 
     @Test fun a_silent_server_is_noticed() {

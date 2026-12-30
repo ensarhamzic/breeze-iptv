@@ -19,6 +19,9 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -39,6 +42,7 @@ import androidx.media3.extractor.mkv.MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUE
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -140,6 +144,18 @@ class ExoStreamPlayer(
     /** Counts up with every jump and opening, and [overIn] is the one in which all data was played. */
     private var stretch = 0
     @Volatile private var overIn = -1
+
+    /** Counted on the loading threads. */
+    private val bytes = AtomicLong()
+    private val counting = object : TransferListener {
+        override fun onBytesTransferred(source: DataSource, spec: DataSpec, isNetwork: Boolean, count: Int) {
+            bytes.addAndGet(count.toLong())
+        }
+
+        override fun onTransferInitializing(source: DataSource, spec: DataSpec, isNetwork: Boolean) = Unit
+        override fun onTransferStart(source: DataSource, spec: DataSpec, isNetwork: Boolean) = Unit
+        override fun onTransferEnd(source: DataSource, spec: DataSpec, isNetwork: Boolean) = Unit
+    }
     private val renderers by lazy { List(exo.rendererCount, exo::getRenderer) }
 
     internal val exo: ExoPlayer by lazy {
@@ -204,7 +220,7 @@ class ExoStreamPlayer(
     }
 
     private fun source(media: MediaItem, stream: Opened, item: Playable): MediaSource {
-        val data = OkHttpDataSource.Factory(stream.calls).setUserAgent(userAgent)
+        val data = OkHttpDataSource.Factory(stream.calls).setUserAgent(userAgent).setTransferListener(counting)
         val policy = Resuming {
             // What is behind the end does not come by asking again.
             stream.wasReady && !stream.calls.askedPastEnd && !(item.isLive && stream.container == Container.PROGRESSIVE)
@@ -284,6 +300,7 @@ class ExoStreamPlayer(
             canSeek = exo.isCurrentMediaItemSeekable && opened?.calls?.ignoresRange != true,
             isOver = overIn == stretch,
             slides = exo.isCurrentMediaItemDynamic,
+            bytes = bytes.get(),
         )
     }
 

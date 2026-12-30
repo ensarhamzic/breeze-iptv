@@ -86,6 +86,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`.
 - **A new library goes into the licenses** in `ui/playlist/Licenses.kt`; `LicensesTest` fails until it is there.
 - **Servers are inconsistent.** The same field can be a number, text, empty or null. A wrong password can come back as HTTP 512.
 - **Logins leak easily.** M3U stream links contain the username and password. So can `catchup-source`, which is why `Item.archiveUrl` is hidden the same way. Keep them out of stored links, displayed names, errors, exception messages and `toString()`.
+- **A slow movie is not a dead one.** While bytes arrive (`Snapshot.bytes`), an opening or waiting movie or past program is given up only after `ARRIVING_LIMIT_MS`: opening it again throws away the index that took so long. Live keeps its short limits.
 - **Some servers can't seek.** They ignore `Range` and send the whole file. `StreamCalls` notices, and the movie then plays from the beginning without a seek bar. The same is done for an mkv whose seek table, at its end, is missing.
 - **A movie can stop without an error.** Media3 lets the time run on to the declared length when the data stops cleanly. `Snapshot.isOver` tells, and `PlayerController` treats it as a lost connection.
 - **Posters are software bitmaps.** With hardware bitmaps, flinging the grid stuttered on the emulator.

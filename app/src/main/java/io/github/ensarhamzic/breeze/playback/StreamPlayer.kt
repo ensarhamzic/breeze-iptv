@@ -47,6 +47,8 @@ data class Snapshot(
     val isOver: Boolean = false,
     /** A playlist that can lose its beginning while it plays. [positionMs] is then not how far it has come. */
     val slides: Boolean = false,
+    /** What arrived since the player was made, also what can't be played yet, such as the index of a movie. */
+    val bytes: Long = 0,
 )
 
 /**

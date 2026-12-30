@@ -59,6 +59,7 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
   - up or down on the right half: volume
 - Picture in picture, audio and subtitle choice, aspect ratio, touch lock **[proposed]**
 - Reconnects by itself when a stream drops, and also when the picture freezes without an error, so nobody has to change channels and come back **[agreed]**
+- A movie, episode or past program is not given up while its data still arrives, for at most 2 minutes: some servers take that long for the index at its end. A silent server is noticed after 15 to 20 s, and a channel that shows nothing is opened again after 15 s.
 - Headset and system media buttons: play and pause, next and previous channel or episode, also in the small window. Only while the player can be seen: nothing plays in the background, and the buttons then belong to other apps. The system is told the name and nothing else.
 - Built-in decoder for AC-3, E-AC-3 and DTS audio, so a movie isn't left silent **[after check]**
 - Never two streams at once, because many subscriptions allow one connection **[proposed]**

@@ -644,6 +644,92 @@ class PlayerControllerTest {
         assertFalse(player.isOpen)
     }
 
+    @Test fun a_movie_is_not_given_up_while_its_index_arrives() = test {
+        player.onOpen = {}
+        player.bytesPerSecond = 300_000
+        run { play(movie) }
+        pass(60_000)
+        assertEquals(Opening(0), state)
+        player.ready()
+        pass(1_000)
+        assertEquals(Playing, state)
+        assertEquals(1, player.opens.size)
+    }
+
+    @Test fun a_movie_that_is_opened_again_may_take_as_long() = test {
+        run { play(movie) }
+        pass(30_000)
+        player.onOpen = {}
+        player.bytesPerSecond = 300_000
+        player.fail(UNREACHABLE)
+        pass(60_000)
+        assertEquals(Opening(1), state)
+        assertEquals(2, player.opens.size)
+    }
+
+    @Test fun an_opening_movie_whose_server_falls_silent_is_tried_again() = test {
+        player.onOpen = {}
+        player.bytesPerSecond = 300_000
+        run { play(movie) }
+        pass(20_000)
+        player.bytesPerSecond = 0
+        pass(14_000)
+        assertEquals(Opening(0), state)
+        pass(1_000)
+        assertEquals(Opening(1), state)
+    }
+
+    @Test fun a_movie_that_only_trickles_is_given_up_and_can_be_tried_again() = test {
+        player.onOpen = {}
+        player.bytesPerSecond = 10
+        run { play(movie) }
+        pass(119_000)
+        assertEquals(Opening(0), state)
+        pass(1_000)
+        assertEquals(Failed(UNREACHABLE), state)
+        assertEquals(1, player.opens.size)
+        player.onOpen = { player.ready() }
+        run { networkReturned() }
+        pass(300)
+        assertEquals(Playing, state)
+    }
+
+    @Test fun a_channel_that_sends_bytes_but_no_picture_is_given_up_as_before() = test {
+        player.onOpen = {}
+        player.bytesPerSecond = 300_000
+        run { play(channel()) }
+        pass(15_000)
+        assertEquals(Opening(1), state)
+        pass(110_000)
+        assertEquals(Failed(UNREACHABLE), state)
+        assertEquals(6, player.opens.size)
+    }
+
+    @Test fun a_movie_that_waits_after_a_jump_goes_on_while_bytes_arrive() {
+        for (changesNetwork in listOf(false, true)) test {
+            run { play(movie) }
+            pass(5_000)
+            player.bytesPerSecond = 300_000
+            if (changesNetwork) run { networkReturned() }
+            run { seekTo(60_000) }
+            player.buffer()
+            pass(60_000)
+            assertEquals(1, player.opens.size)
+            player.bytesPerSecond = 0
+            pass(22_000)
+            assertEquals(2, player.opens.size)
+        }
+    }
+
+    @Test fun a_movie_that_stands_still_with_enough_to_play_is_opened_again() = test {
+        run { play(movie) }
+        pass(5_000)
+        player.bytesPerSecond = 300_000
+        player.positionMoves = false
+        pass(20_000)
+        assertEquals(Opening(1), state)
+    }
+
     @Test fun ended_live_stream_reconnects() = test {
         run { play(channel()) }
         pass(20_000)

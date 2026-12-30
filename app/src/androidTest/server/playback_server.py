@@ -2,9 +2,10 @@
 
     python app/src/androidTest/server/playback_server.py <folder for clips>
 
-Makes the clips with ffmpeg if they are missing. short, cut and notable are movies of 20 seconds. Streams are on port 8090. Port 8091 takes orders:
+Makes the clips with ffmpeg if they are missing. short, cut and notable are movies of 20 seconds, and slowindex.mp4 has its index at the end. Streams are on port 8090. Port 8091 takes orders:
 /set?key=K&refuse=2&silent=6&novideo=6&blind=6&close=6   how streams of channel K behave, each one once
 /set?key=K&fast=1                                sends as fast as it can be taken
+/set?key=K&slow=25                               an mp4 sends its index, at the end of the file, over so many seconds
 /set?key=K&busy=10                               an archive of K refuses for so long, from the next request on
 /set?key=K&behind=600                            the archive of K has nothing after so many seconds ago, until the next order
 /drop?key=K                                      cuts every open stream of K
@@ -47,6 +48,7 @@ CLIPS = {
     "languages.ts": ["-map", "0:v", "-map", "1:a", "-map", "1:a", "-metadata:s:a:0", "language=eng",
                      "-metadata:s:a:1", "language=srp"] + H264 + ["-c:a", "aac", "-ac", "2"] + TS,
     "movie.mkv": H264 + ["-c:a", "eac3", "-ac", "2"],
+    "slowindex.mp4": H264 + ["-c:a", "aac", "-ac", "2"],
 }
 
 RANGES, NO_RANGES = 8092, 8093
@@ -202,12 +204,14 @@ class Streams(BaseHTTPRequestHandler):
             return self.playlist("part", 2)
         if key == "uhdhls":
             return self.playlist("partuhd", 10)
+        if name.endswith(".mp4"):
+            return self.file(os.path.join(FOLDER, name), entry, behavior.get(key, {}).get("slow"))
         if name.endswith(".mkv"):
             path = os.path.join(FOLDER, name)
             return self.file(path if os.path.exists(path) else os.path.join(FOLDER, "movie.mkv"), entry)
         self.live(key)
 
-    def file(self, path, entry):
+    def file(self, path, entry, index_seconds=None):
         size = os.path.getsize(path)
         asked = self.headers.get("Range")
         start = int((asked or "bytes=0-")[6:].split("-")[0])
@@ -222,9 +226,13 @@ class Streams(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         with open(path, "rb") as clip:
+            piece, pause = 65536, 0
+            if index_seconds and start >= clip.read().rindex(b"moov") - 4:
+                piece, pause = (size - start) // 100 + 1, index_seconds / 100
             clip.seek(start)
-            while data := clip.read(65536):
+            while data := clip.read(piece):
                 self.connection.sendall(data)
+                time.sleep(pause)
 
     def xtream(self, path, name, key, entry):
         query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
