@@ -740,6 +740,50 @@ class PlayerControllerTest {
         assertEquals(0L, player.opens.last().startMs)
     }
 
+    @Test fun a_movie_that_ends_far_too_early_was_cut_off() = test {
+        player.durationMs = 6_000_000
+        run { play(movie, startMs = 600_000) }
+        pass(20_000)
+        player.send(StreamEvent.Ended)
+        assertEquals(Opening(1), state)
+        pass(1_000)
+        assertEquals(Playing, state)
+        assertEquals(620_000L, player.opens.last().startMs)
+
+        // It ends there every time.
+        player.onOpen = { player.ready(); player.send(StreamEvent.Ended) }
+        player.send(StreamEvent.Ended)
+        pass(120_000)
+        assertEquals(Failed(LOST), state)
+        val tries = player.opens.size
+        pass(600_000)
+        assertEquals("It does not go on for ever", tries, player.opens.size)
+        player.onOpen = { player.ready() }
+        run { retry() }
+        pass(1_000)
+        assertTrue("${player.opens.last().startMs}", player.opens.last().startMs in 620_000L..622_000L)
+    }
+
+    @Test fun a_movie_that_ends_in_its_credits_has_ended() = test {
+        player.durationMs = 6_000_000
+        run { play(movie, startMs = 5_700_000) }
+        pass(1_000)
+        player.send(StreamEvent.Ended)
+        assertEquals(Ended, state)
+    }
+
+    /** It would play the beginning again and again. */
+    @Test fun a_cut_off_movie_that_cannot_seek_is_not_started_over() = test {
+        player.durationMs = 6_000_000
+        player.canSeek = false
+        run { play(movie) }
+        pass(600_000)
+        player.send(StreamEvent.Ended)
+        assertEquals(Failed(LOST), state)
+        pass(60_000)
+        assertEquals(1, player.opens.size)
+    }
+
     // Network
 
     @Test fun network_return_retries_at_once() = test {

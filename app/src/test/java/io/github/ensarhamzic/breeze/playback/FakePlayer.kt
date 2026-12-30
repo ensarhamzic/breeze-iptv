@@ -162,6 +162,13 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
         events?.invoke(event)
     }
 
+    /** As a movie ends that was played to its last second. */
+    fun end() {
+        settle()
+        durationMs?.let { position = it }
+        send(StreamEvent.Ended)
+    }
+
     fun fail(reason: FailReason, forGood: Boolean = false, tryAs: Container? = null) =
         send(StreamEvent.Failed(Problem(reason, forGood, tryAs)))
 }

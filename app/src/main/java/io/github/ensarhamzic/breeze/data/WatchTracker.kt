@@ -36,7 +36,8 @@ val Watch.isFinished: Boolean get() = isFinished(positionMs, durationMs)
 /** Where to go on, or 0 for the beginning. */
 val Watch.resumeMs: Long get() = if (canResume(positionMs, durationMs)) positionMs - BACK_MS else 0
 
-private fun isFinished(positionMs: Long, durationMs: Long) = durationMs > 0 && positionMs >= durationMs * FINISHED_PERCENT / 100
+/** The one rule for it, here and in the player. */
+internal fun isFinished(positionMs: Long, durationMs: Long) = durationMs > 0 && positionMs >= durationMs * FINISHED_PERCENT / 100
 
 private fun canResume(positionMs: Long, durationMs: Long) =
     positionMs >= BEGUN_MS && durationMs > 0 && !isFinished(positionMs, durationMs)
@@ -66,11 +67,14 @@ class WatchTracker(
     /** One after another, in the order they came. */
     private val writing = Mutex()
 
-    /** Returns at once. [isOver] says that it was played to its end. */
+    /**
+     * Returns at once. [isOver] says that the stream came to its end. That only counts if nothing says how
+     * long it is: far before a known length it was cut off.
+     */
     fun record(item: Playable, positionMs: Long, durationMs: Long?, canSeek: Boolean, isOver: Boolean = false) {
         val length = durationMs ?: 0
         val watch = when {
-            isOver || isFinished(positionMs, length) -> maxOf(positionMs, length, 1).let { it to it }
+            isFinished(positionMs, length) || (isOver && length <= 0) -> maxOf(positionMs, length, 1).let { it to it }
             positionMs < BEGUN_MS -> return
             else -> positionMs to if (canSeek) length else 0
         }.let { (position, length) -> Watch(item.playlistId, item.type, item.key, item.episodeKey, position, length, clock()) }

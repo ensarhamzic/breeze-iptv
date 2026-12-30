@@ -2,6 +2,7 @@ package io.github.ensarhamzic.breeze.playback
 
 import android.view.SurfaceView
 import androidx.media3.common.text.Cue
+import io.github.ensarhamzic.breeze.data.isFinished
 import io.github.ensarhamzic.breeze.playback.PlayState.Ended
 import io.github.ensarhamzic.breeze.playback.PlayState.Failed
 import io.github.ensarhamzic.breeze.playback.PlayState.Idle
@@ -356,10 +357,13 @@ class PlayerController(
             }
             StreamEvent.Buffering -> Unit
             StreamEvent.Ended -> {
+                measure()
                 if (_current.value?.isLive == true) {
                     failed(Problem(FailReason.LOST))
+                } else if (isCutOff(_progress.value)) {
+                    // Opened again it goes on there, or starts over if it can't seek, for which nobody asked.
+                    failed(Problem(FailReason.LOST, forGood = !_progress.value.canSeek))
                 } else {
-                    measure()
                     close()
                     releaseSound()
                     wanted = false
@@ -373,6 +377,12 @@ class PlayerController(
             }
         }
         measure()
+    }
+
+    /** It ended, but not where a movie of that length ends. */
+    private fun isCutOff(progress: Progress): Boolean {
+        val length = progress.durationMs ?: return false
+        return length > 0 && !isFinished(progress.positionMs, length)
     }
 
     private fun failed(problem: Problem) {

@@ -234,11 +234,15 @@ class PlayerViewModel(
         catalog.episodes(episode.playlistId, episode.seriesKey).map { episodeAfter(it, episode.key) }
 
     /** Plays the episode after this one now. */
-    fun playNext() {
-        val now = episode.value ?: return
+    fun playNext() = playNextOr {}
+
+    private fun playNextOr(ifNone: () -> Unit) {
+        val now = episode.value ?: return ifNone()
         viewModelScope.launch {
             val next = after(now).first()
-            if (next != null && episode.value == now) channel.value?.let { watch(it, next) }
+            // It may have been closed or changed in the meantime.
+            if (episode.value != now) return@launch
+            if (next == null) ifNone() else channel.value?.let { watch(it, next) }
         }
     }
 
@@ -323,9 +327,10 @@ class PlayerViewModel(
         },
     )
 
-    /** Also for the button in the small window, which tries again what has failed. */
+    /** Also for the button in the small window, which tries again what has failed, and goes on after an episode. */
     fun togglePlaying() = when (controller.state.value) {
-        PlayState.Paused, PlayState.Ended -> controller.resume()
+        PlayState.Paused -> controller.resume()
+        PlayState.Ended -> playNextOr(controller::resume)
         is PlayState.Failed -> controller.retry()
         else -> controller.pause()
     }

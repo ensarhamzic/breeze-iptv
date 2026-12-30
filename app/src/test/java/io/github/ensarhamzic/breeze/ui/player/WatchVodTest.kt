@@ -147,7 +147,7 @@ class WatchVodTest {
         player.watch(film)
         awaitOpen(1)
         pass(2_000)
-        app.stream.send(StreamEvent.Ended)
+        app.stream.end()
         await("the end") { player.channel.value == null }
         assertEquals(PlayState.Idle, player.controller.state.value)
         assertNull(player.screen.fullScreen)
@@ -159,7 +159,7 @@ class WatchVodTest {
         player.watch(film)
         awaitOpen(1)
         player.screen.isPictureInPicture = true
-        app.stream.send(StreamEvent.Ended)
+        app.stream.end()
         pass(5_000)
         assertEquals("m", player.channel.value?.key)
         player.screen.isPictureInPicture = false
@@ -172,7 +172,7 @@ class WatchVodTest {
         awaitOpen(1)
         assertEquals("${app.address}/series/demo/secret/e1.mkv", app.stream.opens.single().item.url)
         pass(2_000)
-        app.stream.send(StreamEvent.Ended)
+        app.stream.end()
         await("the countdown") { player.nextUp.value?.seconds == 10 }
         assertEquals("e2", player.nextUp.value?.episode?.key)
         pass(5_000)
@@ -187,7 +187,7 @@ class WatchVodTest {
 
         // The last one leads back.
         pass(2_000)
-        app.stream.send(StreamEvent.Ended)
+        app.stream.end()
         await("the end") { player.channel.value == null }
     }
 
@@ -195,7 +195,7 @@ class WatchVodTest {
         player.watch(show, episodes[0])
         awaitOpen(1)
         pass(2_000)
-        app.stream.send(StreamEvent.Ended)
+        app.stream.end()
         await("the countdown") { player.nextUp.value != null }
         player.close()
         pass(15_000)
@@ -210,6 +210,65 @@ class WatchVodTest {
         await("the next one") { app.stream.opens.size == 3 && app.stream.isOpen }
         assertEquals("e2", app.stream.opens.last().item.episodeKey)
         assertEquals(1, app.stream.mostOpen)
+    }
+
+    @Test fun play_in_the_small_window_begins_the_next_episode_at_once() {
+        player.watch(show, episodes[0])
+        awaitOpen(1)
+        pass(2_000)
+        player.screen.isPictureInPicture = true
+        app.stream.end()
+        await("the countdown") { player.nextUp.value != null }
+        player.togglePlaying()
+        awaitOpen(2)
+        assertEquals("e2", app.stream.opens.last().item.episodeKey)
+        assertEquals("e2", player.episode.value?.key)
+        assertNull(player.nextUp.value)
+        pass(15_000)
+        assertEquals("Only once", 2, app.stream.opens.size)
+    }
+
+    @Test fun play_before_the_countdown_is_there_does_the_same() {
+        player.watch(show, episodes[0])
+        awaitOpen(1)
+        pass(2_000)
+        app.stream.end()
+        player.togglePlaying()
+        awaitOpen(2)
+        assertEquals("e2", app.stream.opens.last().item.episodeKey)
+    }
+
+    @Test fun what_has_nothing_after_it_starts_over_in_the_small_window() {
+        player.watch(film)
+        awaitOpen(1)
+        player.screen.isPictureInPicture = true
+        app.stream.end()
+        pass(1_000)
+        player.togglePlaying()
+        awaitOpen(2)
+        assertEquals("m" to 0L, app.stream.opens.last().let { it.item.key to it.startMs })
+
+        player.watch(show, episodes[1])
+        awaitOpen(3)
+        app.stream.end()
+        pass(1_000)
+        player.togglePlaying()
+        awaitOpen(4)
+        assertEquals("e2" to 0L, app.stream.opens.last().let { it.item.episodeKey to it.startMs })
+    }
+
+    @Test fun an_end_far_too_early_is_not_the_end() {
+        player.watch(show, episodes[0])
+        awaitOpen(1)
+        player.controller.seekTo(600_000)
+        pass(3_000)
+        app.stream.send(StreamEvent.Ended)
+        awaitOpen(2)
+        assertNull(player.nextUp.value)
+        assertEquals("e1", player.episode.value?.key)
+        assertTrue("${app.stream.opens.last().startMs}", app.stream.opens.last().startMs in 603_000L..604_000L)
+        player.close()
+        assertTrue(stored(show, "e1")!!.let { it.positionMs in 603_000L..605_000L && it.durationMs == HOUR_MS })
     }
 
     @Test fun switching_episodes_writes_the_place_in_the_old_one() {

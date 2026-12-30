@@ -110,6 +110,36 @@ class WatchTrackerTest {
         assertEquals("s12", started(SERIES).single().episode?.key)
     }
 
+    @Test fun an_end_far_before_the_known_length_does_not_finish_it() {
+        tracker.record(movie("a"), 600 * SECOND, 6_000 * SECOND, canSeek = true, isOver = true)
+        tracker.record(movie("b"), 5_700 * SECOND, 6_000 * SECOND, canSeek = true, isOver = true)
+
+        assertEquals(595, resumeAt(movie("a")))
+        assertEquals(listOf("a"), continued())
+    }
+
+    @Test fun an_episode_of_two_series_belongs_to_both() {
+        fun shared(series: String) = Episode(ID, series, "both", 3, 1, "Shared in $series", null, null)
+        runBlocking {
+            for (series in listOf("s", "t")) {
+                val own = db.catalogDao().episodes(ID, series).first()
+                db.catalogDao().replaceEpisodes(ID, byteArrayOf(1), series, own + shared(series))
+            }
+        }
+        for (series in listOf("s", "t")) {
+            assertEquals("Shared in $series", runBlocking { db.catalogDao().episodes(ID, series).first() }.single { it.key == "both" }.name)
+        }
+
+        stop(episode("s", "both"), 600)
+        assertEquals(listOf("s" to "Shared in s"), started(SERIES).map { it.item.key to it.episode?.name })
+        assertEquals("Seen only as part of the other one", 0, resumeAt(episode("t", "both")))
+
+        stop(episode("t", "t11"), 5_900)
+        assertEquals(listOf("t" to "both", "s" to "both"), started(SERIES).map { it.item.key to it.episode?.key })
+        assertEquals("Nothing of it was seen there", null, started(SERIES).first().progress)
+        assertEquals(595, resumeAt(episode("s", "both")))
+    }
+
     @Test fun a_stream_that_cannot_seek_starts_over() {
         stop(movie("a"), 600, canSeek = false)
         stop(movie("b"), 600, of = null)
