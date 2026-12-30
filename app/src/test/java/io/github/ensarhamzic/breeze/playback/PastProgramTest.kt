@@ -248,6 +248,22 @@ class PastProgramTest {
         assertEquals(2, player.opens.size)
     }
 
+    @Test fun an_end_before_the_last_one_is_another_place() = test {
+        player.canSeek = false
+        player.startsAtZero = true
+        run { play(program()) }
+        pass(20 * MINUTE + 50_000)
+        player.send(StreamEvent.Ended)
+        pass(1_000)
+        assertEquals("It begins again at the minute", "40/2027-01-15:20-20", asked.last())
+        pass(20_000)
+        player.send(StreamEvent.Ended)
+        assertEquals(Opening(1), state)
+        pass(1_000)
+        assertEquals(Playing, state)
+        assertEquals(1, player.mostOpen)
+    }
+
     @Test fun a_program_that_goes_on_plays_as_far_as_there_is_something() = test(sinceStart = 20 * MINUTE) {
         player.canSeek = false
         run { play(program()) }
@@ -285,6 +301,92 @@ class PastProgramTest {
         pass(300)
         assertEquals("php 2027-01-15:19-00&duration=60", asked.last())
         assertEquals(3, player.opens.size)
+    }
+
+    @Test fun a_channel_with_one_address_can_come_after_one_with_two() = test {
+        player.canSeek = false
+        player.onOpen = { if ("/timeshift/" in it.item.url) player.fail(REFUSED) else player.ready() }
+        run { play(program()) }
+        pass(300)
+        assertEquals("php 2027-01-15:20-00&duration=60", asked.last())
+        // Of the same list, but with another kind of archive.
+        val address = "http://example.test:8080/demo/secret/2.ts"
+        val links = CatchUpLinks(urls.hide("$address?utc={utc}"), urls, ZoneOffset.UTC)
+        run { play(program(key = "2").copy(past = Past(START, START + 60 * MINUTE, "Other", links))) }
+        pass(1_000)
+        run { seekTo(30 * MINUTE) }
+        pass(300)
+        assertEquals(Playing, state)
+        assertEquals("$address?utc=${(START + 30 * MINUTE) / 1_000}", player.opens.last().item.url)
+        assertEquals(30 * MINUTE, progress.positionMs)
+        // The first one still knows its address.
+        val before = player.opens.size
+        run { play(program(START - 60 * MINUTE)) }
+        pass(300)
+        assertEquals("php 2027-01-15:19-00&duration=60", asked.last())
+        assertEquals(before + 1, player.opens.size)
+    }
+
+    /** For some seconds the server still counts the connection that was closed. */
+    @Test fun a_busy_server_after_a_drop_is_not_a_program_that_is_gone() = test {
+        run { play(program()) }
+        pass(10 * MINUTE)
+        val until = scope.currentTime + 10_000
+        player.onOpen = { if (scope.currentTime < until) player.fail(REFUSED) else player.ready() }
+        player.fail(UNREACHABLE)
+        pass(9_000)
+        assertTrue("$state", state is Opening)
+        assertEquals(10 * MINUTE, progress.positionMs)
+        pass(7_000)
+        assertEquals(Playing, state)
+        assertTrue("${progress.positionMs}", progress.positionMs in 10 * MINUTE..10 * MINUTE + 7_000)
+        assertEquals("Only the address that worked", 0, asked.count { it.startsWith("php") })
+        assertEquals(1, player.mostOpen)
+    }
+
+    @Test fun a_busy_server_after_a_jump_is_not_a_program_that_is_gone() = test {
+        player.canSeek = false
+        run { play(program()) }
+        pass(10_000)
+        val until = scope.currentTime + 10_000
+        player.onOpen = { if (scope.currentTime < until) player.fail(REFUSED) else player.ready() }
+        run { seekTo(30 * MINUTE) }
+        pass(9_000)
+        assertTrue("$state", state is Opening)
+        assertEquals(30 * MINUTE, progress.positionMs)
+        pass(7_000)
+        assertEquals(Playing, state)
+        assertEquals("30/2027-01-15:20-30", asked.last())
+        assertEquals(1, player.mostOpen)
+    }
+
+    @Test fun what_has_played_and_stays_refused_failed_like_any_other_and_keeps_its_place() = test {
+        run { play(program()) }
+        pass(10 * MINUTE)
+        player.onOpen = { player.fail(REFUSED) }
+        player.fail(UNREACHABLE)
+        pass(60_000)
+        assertEquals(Failed(LOST), state)
+        assertEquals("All the usual attempts", 6, player.opens.size)
+        assertEquals(10 * MINUTE, progress.positionMs)
+        player.onOpen = { player.ready() }
+        run { retry() }
+        pass(300)
+        assertEquals(Playing, state)
+        assertEquals("50/2027-01-15:20-10", asked.last())
+    }
+
+    @Test fun errors_of_the_network_are_no_refusals() = test {
+        var attempts = 0
+        player.onOpen = { player.fail(if (++attempts <= 3) UNREACHABLE else REFUSED) }
+        run { play(program()) }
+        // After 0, 1, 3 and 7 seconds. The last one is refused, in both forms.
+        pass(7_500)
+        assertEquals(5, attempts)
+        assertEquals("One refusal does not mean that it is gone", Opening(4), state)
+        player.onOpen = { player.ready() }
+        pass(8_000)
+        assertEquals(Playing, state)
     }
 
     @Test fun a_program_that_is_gone_is_refused_soon() = test {

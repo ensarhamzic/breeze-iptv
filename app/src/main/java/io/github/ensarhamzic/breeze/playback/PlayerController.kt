@@ -9,6 +9,7 @@ import io.github.ensarhamzic.breeze.playback.PlayState.Idle
 import io.github.ensarhamzic.breeze.playback.PlayState.Opening
 import io.github.ensarhamzic.breeze.playback.PlayState.Paused
 import io.github.ensarhamzic.breeze.playback.PlayState.Playing
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -50,7 +51,7 @@ private const val ARCHIVE_EDGE_MS = 10_000L
 /** So much can be missing at the end of an archived program, or of what there is so far of one that is still on. */
 private const val ARCHIVE_GAP_MS = 120_000L
 
-/** How often an archived program that the server refuses is asked for again. */
+/** How often an archived program that has not played yet is asked for again when the server refuses it. */
 private const val ARCHIVE_RETRIES = 2
 
 /**
@@ -133,6 +134,9 @@ class PlayerController(
 
     // About the current series of attempts.
     private var failures = 0
+
+    /** Those among them where the server said that it does not have an archived program. */
+    private var refusals = 0
     private var reconnecting = false
     private var failedForGood = false
 
@@ -187,6 +191,7 @@ class PlayerController(
         if (item.isSameStream(_current.value)) {
             watchPictureAgain()
             failures = 0
+            refusals = 0
             when (_state.value) {
                 is Failed -> restart(startMs ?: this.startMs)
                 Ended -> restart(startMs ?: 0)
@@ -283,9 +288,13 @@ class PlayerController(
      * ahead must not lead behind the place that it came [from].
      */
     private fun beginning(past: Past, place: Long, from: Long): Long {
-        val begins = past.links.link(form, past.start + place, past.stop, wallClock()).from - past.start
+        val begins = linkTo(past, place).from - past.start
         return (if (place > from && begins <= from) begins + 60_000 else begins).coerceAtLeast(0)
     }
+
+    /** The other channels of a playlist can have more addresses than this one. */
+    private fun linkTo(past: Past, place: Long): CatchUpLink =
+        past.links.link(form.coerceAtMost(past.links.forms - 1), past.start + place, past.stop, wallClock())
 
     /** How much of a program can be in the archive by now. */
     private fun reachable(past: Past): Long = minOf(past.lengthMs, wallClock() - past.start)
@@ -359,6 +368,7 @@ class PlayerController(
     /** [isAsked] if the person wants another place, and nothing has failed. */
     private fun newSeries(waitMs: Long = 0, isAsked: Boolean = false) {
         failures = 0
+        refusals = 0
         reconnecting = _hasPlayed.value && !isAsked
         failedForGood = false
         container = null
@@ -407,7 +417,7 @@ class PlayerController(
         if (past == null) {
             player.open(item, trying ?: container, if (item.isLive) 0 else startMs, wanted, ::onEvent)
         } else {
-            val link = past.links.link(form.coerceAtMost(past.links.forms - 1), past.start + startMs, past.stop, wallClock())
+            val link = linkTo(past, startMs)
             baseMs = link.from - past.start
             val inside = if (asksForPlaces) 0 else startMs - baseMs
             player.open(item.copy(url = link.url), trying ?: container, inside, wanted, ::onEvent)
@@ -435,7 +445,7 @@ class PlayerController(
             StreamEvent.Ready -> {
                 if (!ready) baseClockMs = player.now().let { it.clockMs - it.positionMs }
                 ready = true
-                _current.value?.let { if (it.past != null) goodForms[it.playlistId] = form }
+                _current.value?.let { if (it.past != null && it.past.links.forms > 1) goodForms[it.playlistId] = form }
                 _hasPlayed.value = true
                 trying?.let { container = it }
                 movedAt = clock()
@@ -463,7 +473,7 @@ class PlayerController(
     private fun over() {
         val place = _progress.value.positionMs
         // An archive that ends twice at the same place has no more.
-        val endsAgain = cutAt?.let { place - it < ARCHIVE_EDGE_MS } == true
+        val endsAgain = cutAt?.let { abs(place - it) < ARCHIVE_EDGE_MS } == true
         if (!isCutOff(_progress.value) || endsAgain) return finish()
         if (_current.value?.past != null) cutAt = place
         cutOff()
@@ -512,8 +522,9 @@ class PlayerController(
             openIn(0)
             return
         }
+        // What has played is there. The server only still counts the connection that was closed.
+        val isGone = past != null && !_hasPlayed.value && isRefusal(problem)
         // Some servers know only the other address for the same.
-        val isGone = past != null && isRefusal(problem)
         if (isGone && past.links.forms > 1) {
             if (!hasTriedForm) {
                 hasTriedForm = true
@@ -540,8 +551,9 @@ class PlayerController(
             onNewNetwork -> newSeries()
             else -> {
                 failures++
+                if (isGone) refusals++
                 reconnecting = true
-                val wait = if (isGone && failures > ARCHIVE_RETRIES) null else retryDelayMs(failures)
+                val wait = if (refusals > ARCHIVE_RETRIES) null else retryDelayMs(failures)
                 when {
                     wait != null -> openIn(wait, isRetry = true)
                     isGone -> fail(FailReason.REFUSED)
@@ -586,8 +598,10 @@ class PlayerController(
         pictureIgnored = false
     }
 
-    private fun finalReason(problem: Problem) =
-        if (problem.reason == FailReason.UNREACHABLE && _hasPlayed.value) FailReason.LOST else problem.reason
+    private fun finalReason(problem: Problem): FailReason {
+        val wasThere = problem.reason == FailReason.UNREACHABLE || (_current.value?.past != null && isRefusal(problem))
+        return if (wasThere && _hasPlayed.value) FailReason.LOST else problem.reason
+    }
 
     private fun hold() {
         // Without headphones, what failed doesn't return by itself either.

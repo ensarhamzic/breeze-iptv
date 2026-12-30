@@ -5,6 +5,8 @@
 Makes the clips with ffmpeg if they are missing. short, cut and notable are movies of 20 seconds. Streams are on port 8090. Port 8091 takes orders:
 /set?key=K&refuse=2&silent=6&novideo=6&blind=6&close=6   how streams of channel K behave, each one once
 /set?key=K&fast=1                                sends as fast as it can be taken
+/set?key=K&busy=10                               an archive of K refuses for so long, from the next request on
+/drop?key=K                                      cuts every open stream of K
 /down?seconds=20                                 nothing listens on 8090 for a while
 /log                                             every stream: key, opened, closed, headers
 /clear                                           forgets the orders and the log
@@ -12,7 +14,8 @@ Makes the clips with ffmpeg if they are missing. short, cut and notable are movi
 Ports 8092 and 8093 are whole Xtream servers (demo, secret) with archives, both with clocks in Bogota. 8092 sends any
 part of an archive and knows only /timeshift/. 8093 always sends all of it and knows only timeshift.php. Channel 1 has
 an archive of 3 days, 2 of one day, 3 of 4 days that the guide says nothing about, 4 refuses it, and 5 has none.
-/get.php on 8092 is the same as a list of links. The picture shows the minute of the hour it is from.
+/get.php is the same as a list of links, with several kinds of archives. No archive has
+anything after now. The picture shows the minute of the hour it is from.
 """
 import base64, json, os, re, select, socket, subprocess, sys, threading, time
 from datetime import datetime, timedelta, timezone
@@ -54,6 +57,7 @@ ARCHIVE_DAYS = {"1": 3, "2": "1", "3": 4, "4": 2, "5": 0}
 CLUSTER, SEEK_TABLE = b"\x1f\x43\xb6\x75", b"\x1c\x53\xbb\x6b"
 
 behavior, streams, lock = {}, [], threading.Lock()
+busy_until, sockets = {}, []
 started = time.time()
 
 
@@ -115,6 +119,15 @@ def take(key, what):
         return value
 
 
+def is_busy(key):
+    """Whether the server still counts a connection that was closed."""
+    seconds = take(key, "busy")
+    with lock:
+        if seconds:
+            busy_until[key] = time.time() + seconds
+        return time.time() < busy_until.get(key, 0)
+
+
 def is_video(packet):
     return ((packet[1] & 0x1F) << 8 | packet[2]) == VIDEO_PID
 
@@ -155,12 +168,15 @@ class Streams(BaseHTTPRequestHandler):
                  "range": self.headers.get("Range"), "status": 200, "path": path}
         with lock:
             streams.append(entry)
+            sockets.append((entry, self.connection))
         try:
             self.answer(path, name, key, entry)
         except OSError:
             pass
         finally:
             entry["closed"] = time.time()
+            with lock:
+                sockets[:] = [pair for pair in sockets if pair[0] is not entry]
 
     def refuse(self, code, entry):
         entry["status"] = code
@@ -225,17 +241,20 @@ class Streams(BaseHTTPRequestHandler):
             entry["key"] = key = query["stream"]
         elif "/demo/secret/" in path and "timeshift" not in path:
             if "utc" in query:
+                if is_busy(key):
+                    return self.refuse(403, entry)
                 return self.archive(int(query["utc"]), HOUR, entry)
             return self.refuse(403, entry) if take(key, "refuse") else self.live(key)
         else:
             return self.refuse(404, entry)
-        if key == "4" or take(key, "refuse"):
+        if key == "4" or take(key, "refuse") or is_busy(key):
             return self.refuse(403, entry)
         at = datetime.strptime(start, "%Y-%m-%d:%H-%M").replace(tzinfo=SERVER_ZONE).timestamp()
         self.archive(int(at), int(minutes) * 60, entry)
 
     def archive(self, start, seconds, entry):
         """What was sent from [start] on, which is the clip from that second of the hour."""
+        seconds = max(0, min(seconds, int(time.time()) - start))
         entry["start"] = datetime.fromtimestamp(start, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
         path = os.path.join(FOLDER, "archive.ts")
         packets = os.path.getsize(path) // PACKET
@@ -398,6 +417,11 @@ class Orders(BaseHTTPRequestHandler):
             key = query.pop("key")
             with lock:
                 behavior[key] = {k: float(v) for k, v in query.items()}
+        elif url.path == "/drop":
+            with lock:
+                for entry, connection in sockets:
+                    if entry["key"] == query["key"]:
+                        connection.shutdown(socket.SHUT_RDWR)
         elif url.path == "/down":
             gate.down(float(query["seconds"]))
         elif url.path == "/clear":
