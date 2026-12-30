@@ -66,6 +66,10 @@ interface CatalogDao {
     @Query("UPDATE Playlist SET guideTriedAt = :triedAt WHERE id = :id AND secret = :secret")
     suspend fun setGuideTried(id: Long, secret: ByteArray, triedAt: Long): Int
 
+    /** What was asked for one channel. Another server can have another channel under the same key. */
+    @Query("DELETE FROM Programme WHERE playlistId = :id AND $IS_OF_STREAM")
+    suspend fun deleteAskedProgrammes(id: Long)
+
     /** Also removes the playlist's items, categories, episodes and guide. */
     @Query("DELETE FROM Playlist WHERE id = :id")
     suspend fun deletePlaylist(id: Long)

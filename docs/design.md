@@ -55,7 +55,10 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
 
 ### 6. Refresh
 - Automatic every 24 h; can be 12 h, 48 h or manual only **[proposed]**
-- TV guide every 12 h **[proposed]**
+- TV guide every 12 h, or again after 1 h if it failed or was cut off. "Manual only" means no automatic tries here either. **[proposed]**
+- The guide is downloaded to a temporary file first and read into the database after that, because some servers stop sending after a few seconds. The file is always deleted. **[after check]**
+- A guide that is cut off anyway is used as far as it goes: its channels get the new programs, but keep the later ones they already had, and the other channels keep their old guide. Only a complete guide replaces everything. A page that isn't a guide, or one without current programs, changes nothing. **[after check]**
+- With Xtream, the server is also asked about single channels that have no current program: the one that plays, and those on the screen once the list stands still. At most two requests at a time, one while something plays, and the same channel again only after 30 minutes. After three failures in a row or a refused login it stops until the app is started again. **[after check]**
 - Manual: pull the list down **[agreed that it exists]**
 - Android picks the exact moment for background work, so the interval isn't to the minute. An outdated list also refreshes when the app opens.
 - The old list keeps working until the new one has loaded completely. If a refresh fails or is cut off, the old one stays.
@@ -147,6 +150,7 @@ Test data: a generated list of 100k in the code, and a real list used only local
 - The M3U has **152,833 entries**, so it's a real test for more than 100k.
 - The first M3U download was cut off at 3.2 MB of 39.5 MB. The second completed.
 - The TV guide is 70 MB with 211,550 programs. Only 8,491 of 28,019 channels have a guide id, so most won't show what's on.
+- The server ends the guide after about 13 s, whatever has arrived, and it looks like a normal end (2026-12-30). At full speed all of it arrives in 10.7 s. Written to the database while it loaded, it was cut at 56 MB.
 - One connection is allowed.
 - For a wrong password the server returns error 512 instead of the usual message.
 - The same field is sometimes a number, sometimes text, sometimes empty. 33 channels have no category.

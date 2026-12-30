@@ -9,6 +9,14 @@ import io.github.ensarhamzic.breeze.data.load
 import io.github.ensarhamzic.breeze.data.pictureAddress
 import io.github.ensarhamzic.breeze.data.skipToContent
 import io.github.ensarhamzic.breeze.data.skipWhitespace
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.time.DateTimeException
+import java.time.Duration as JavaDuration
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Base64
+import java.util.Locale
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -136,16 +144,23 @@ class XtreamClient(
     }
 
     suspend fun movie(login: XtreamLogin, key: String): MovieInfo =
-        call(login, "get_vod_info", "vod_id" to key) { readMovie(it) }
+        call(login, "get_vod_info", listOf("vod_id" to key)) { readMovie(it) }
 
     suspend fun series(login: XtreamLogin, key: String): SeriesInfo =
-        call(login, "get_series_info", "series_id" to key) { readSeries(it) }
+        call(login, "get_series_info", listOf("series_id" to key)) { readSeries(it) }
+
+    /** What is on now and next on the channel with [key], in the order of time. Often there is nothing. */
+    suspend fun shortGuide(login: XtreamLogin, key: String): List<ShortProgramme> =
+        call(
+            login, "get_short_epg", listOf("stream_id" to key, "limit" to "4"),
+            badLoginCodes = setOf(401, 403, 512), whenNull = { emptyList() }, onRead = AnswerLimit()::check,
+        ) { readShortGuide(it) }
 
     /** [whenNull] gives the result for a response that is just `null`, which is otherwise an error. */
     private suspend fun <T> call(
         login: XtreamLogin,
         action: String?,
-        parameter: Pair<String, String>? = null,
+        parameters: List<Pair<String, String>> = emptyList(),
         badLoginCodes: Set<Int> = setOf(401, 403),
         thrownByCaller: () -> Throwable? = { null },
         whenNull: (() -> T)? = null,
@@ -157,7 +172,7 @@ class XtreamClient(
             .addQueryParameter("username", login.username)
             .addQueryParameter("password", login.password)
         action?.let { url.addQueryParameter("action", it) }
-        parameter?.let { url.addQueryParameter(it.first, it.second) }
+        for ((name, value) in parameters) url.addQueryParameter(name, value)
         return http.load(
             Request.Builder().url(url.build()).build(),
             badLoginCodes,
@@ -201,11 +216,7 @@ class XtreamClient(
             user = fields
         }
         val fields = user ?: throw LoadException(LoadError.NOT_A_PLAYLIST)
-        val status = fields["status"]?.lowercase()
-        if (status == "expired") throw LoadException(LoadError.EXPIRED)
-        if (fields["auth"] in setOf("0", "false") || status == "banned" || status == "disabled") {
-            throw LoadException(LoadError.BAD_LOGIN)
-        }
+        refusal(fields)?.let { throw LoadException(it) }
         val expiresAt = fields["exp_date"]?.toLongOrNull()
             ?.takeIf { it in 1..Long.MAX_VALUE / 1000 }
             ?.times(1000)
@@ -215,6 +226,53 @@ class XtreamClient(
             maxConnections = fields["max_connections"]?.toIntOrNull(),
             liveExt = if ("ts" !in formats && "m3u8" in formats) "m3u8" else "ts",
         )
+    }
+
+    /** Why the server turns this account down, or null if it does not. */
+    private fun refusal(user: Map<String, String?>): LoadError? {
+        val status = user["status"]?.lowercase()
+        return when {
+            status == "expired" -> LoadError.EXPIRED
+            user["auth"] in setOf("0", "false") || status == "banned" || status == "disabled" -> LoadError.BAD_LOGIN
+            else -> null
+        }
+    }
+
+    private suspend fun readShortGuide(json: JsonReader): List<ShortProgramme> {
+        if (json.peek() == JsonReader.Token.BEGIN_ARRAY) return readListings(json)
+        var listings: List<ShortProgramme>? = null
+        var user: Map<String, String?>? = null
+        json.forEachField { name ->
+            when (name) {
+                // Instead of the guide, which a refused login does not get.
+                "user_info" -> user = json.scalarFields()
+                "epg_listings" -> listings = when (json.peek()) {
+                    JsonReader.Token.BEGIN_ARRAY, JsonReader.Token.BEGIN_OBJECT -> readListings(json)
+                    else -> {
+                        json.skipValue()
+                        emptyList()
+                    }
+                }
+                else -> json.skipValue()
+            }
+        }
+        if (user?.let(::refusal) != null) throw LoadException(LoadError.BAD_LOGIN)
+        return listings ?: throw LoadException(LoadError.NOT_A_PLAYLIST)
+    }
+
+    private suspend fun readListings(json: JsonReader): List<ShortProgramme> {
+        val listings = buildList {
+            json.forEachElement { _ -> json.scalarFields()?.let(::add) }
+        }.filter { it["title"] != null && seconds(it["start_timestamp"]) != null }.sortedBy { seconds(it["start_timestamp"]) }
+        val titles = decoded(listings.map { it["title"].orEmpty().trim() })
+        return listings.mapIndexedNotNull { i, fields ->
+            val start = seconds(fields["start_timestamp"]) ?: return@mapIndexedNotNull null
+            val stop = seconds(fields["stop_timestamp"]) ?: seconds(fields["end_timestamp"])
+                ?: lengthInTexts(fields)?.let { start + it }
+                ?: seconds(listings.getOrNull(i + 1)?.get("start_timestamp"))
+            val title = titles[i].take(MAX_TITLE).trim()
+            if (stop == null || stop <= start || title.isEmpty()) null else ShortProgramme(start * 1_000, stop * 1_000, title)
+        }
     }
 
     private suspend fun readMovie(json: JsonReader): MovieInfo {
@@ -278,6 +336,45 @@ class XtreamClient(
 }
 
 private val year = Regex("""(?<!\d)(19|20)\d{2}(?!\d)""")
+
+private const val MAX_TITLE = 1_000
+
+/** A time in seconds that also fits in milliseconds. */
+private fun seconds(text: String?): Long? = text?.toLongOrNull()?.takeIf { it in 1..Long.MAX_VALUE / 1_000 }
+
+private val listingTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
+
+/**
+ * How many seconds a program takes by its times as text. Those are in the time zone of the server, which
+ * is not known here, so they are good for nothing else.
+ */
+private fun lengthInTexts(fields: Map<String, String?>): Long? = try {
+    val start = LocalDateTime.parse(fields["start"].orEmpty(), listingTime)
+    val end = LocalDateTime.parse((fields["end"] ?: fields["stop"]).orEmpty(), listingTime)
+    JavaDuration.between(start, end).seconds
+} catch (e: DateTimeException) {
+    null
+}
+
+/**
+ * Most servers send titles in Base64, but not all. A short plain title can look like it by chance, so
+ * they are decoded only if every one of them can be.
+ */
+private fun decoded(titles: List<String>): List<String> =
+    titles.mapNotNull(::fromBase64).takeIf { it.size == titles.size } ?: titles
+
+/** The text in [text], or null if there is none that a person could read. */
+private fun fromBase64(text: String): String? {
+    if (text.length % 4 != 0) return null
+    return try {
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(Base64.getDecoder().decode(text))).toString()
+            .takeIf { title -> title.none { it.isISOControl() && !it.isWhitespace() } }
+    } catch (e: IllegalArgumentException) {
+        null
+    } catch (e: CharacterCodingException) {
+        null
+    }
+}
 
 private val nullLiteral = "null".encodeUtf8()
 

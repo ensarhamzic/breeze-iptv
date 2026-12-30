@@ -16,6 +16,7 @@ import io.github.ensarhamzic.breeze.data.SettingsStore
 import io.github.ensarhamzic.breeze.data.settingsStore
 import io.github.ensarhamzic.breeze.data.db.BreezeDb
 import io.github.ensarhamzic.breeze.data.db.openBreezeDb
+import io.github.ensarhamzic.breeze.data.guide.GuideGaps
 import io.github.ensarhamzic.breeze.data.guide.GuideImporter
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.playlist.KeystoreSecretBox
@@ -80,7 +81,9 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
         RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels), scope, onStart = { pictures.forgetDead() })
     }
 
-    val guide: GuideImporter by lazy { GuideImporter(db, playlists, http) }
+    val guide: GuideImporter by lazy { GuideImporter(db, playlists, http, appContext.cacheDir.resolve("guide")) }
+
+    private val guideGaps: GuideGaps by lazy { GuideGaps(db, playlists, xtream, online = { isOnline(appContext) }) }
 
     val autoRefresh: AutoRefresh by lazy {
         AutoRefresh(db.catalogDao(), playlists, settings, refresh, guide, online = { isOnline(appContext) })
@@ -130,11 +133,11 @@ class AppContainer(context: Context, private val secretBox: SecretBox = Keystore
     }
 
     fun liveViewModel() = LiveViewModel(
-        playlists, db.libraryDao(), db.guideDao(), settings, refresh,
+        playlists, db.libraryDao(), db.guideDao(), settings, refresh, guideGaps,
         load = { id, acceptSmaller -> loadPlaylist(id, acceptSmaller) },
     )
 
-    fun playerViewModel() = PlayerViewModel(player, playlists, db.libraryDao(), db.guideDao(), settings)
+    fun playerViewModel() = PlayerViewModel(player, playlists, db.libraryDao(), db.guideDao(), settings, guideGaps)
 
     /** Returns at once; the check goes on by itself. */
     fun appOpened() {

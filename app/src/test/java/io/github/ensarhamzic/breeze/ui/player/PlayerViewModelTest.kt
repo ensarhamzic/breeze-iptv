@@ -13,9 +13,11 @@ import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import io.github.ensarhamzic.breeze.playback.FailReason
 import io.github.ensarhamzic.breeze.playback.PlayState
 import io.github.ensarhamzic.breeze.ui.HOUR
+import io.github.ensarhamzic.breeze.ui.Held
 import io.github.ensarhamzic.breeze.ui.NOW
 import io.github.ensarhamzic.breeze.ui.TestApp
 import io.github.ensarhamzic.breeze.ui.channel
+import io.github.ensarhamzic.breeze.ui.response
 import io.github.ensarhamzic.breeze.ui.waitUntil
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
@@ -331,6 +333,33 @@ class PlayerViewModelTest {
         assertEquals(listOf("Weather", "Film"), player.guide.value?.later?.map { it.title })
         play(two)
         await("none") { player.guide.value == null }
+    }
+
+    @Test fun a_channel_without_a_guide_gets_what_the_server_says_about_it_without_being_opened_again() {
+        val (one, two) = list(channel("1"), channel("2", epgId = "two"))
+        app.fillsGaps = true
+        val answer = Held(
+            response(
+                "{\"epg_listings\":[" + listOf("Evening News", "Weather").withIndex().joinToString(",") { (i, title) ->
+                    val start = NOW / 1_000 - 1_800 + i * 3_600
+                    "{\"title\":\"$title\",\"start_timestamp\":$start,\"stop_timestamp\":${start + 3_600}}"
+                } + "]}",
+            ),
+        )
+        app.reply = { answer() }
+        // Passed over quickly, so nobody wants to know.
+        play(two)
+        play(one)
+        settle()
+        assertEquals(emptyList<String>(), app.requests)
+
+        await("it is asked") { app.requests == listOf("get_short_epg") }
+        assertNull(player.guide.value)
+        answer.release()
+
+        await("the program") { player.guide.value?.now?.title == "Evening News" }
+        await("the next one") { player.guide.value?.later?.map { it.title } == listOf("Weather") }
+        assertEquals(1, app.stream.opens.count { it.item.key == "1" })
     }
 
     @Test fun the_aspect_ratio_is_remembered_and_holds_when_it_cannot_be_saved() {

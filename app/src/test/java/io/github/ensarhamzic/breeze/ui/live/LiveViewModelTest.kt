@@ -11,6 +11,7 @@ import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.data.db.Shelf
 import io.github.ensarhamzic.breeze.data.db.Watch
 import io.github.ensarhamzic.breeze.data.db.items
+import io.github.ensarhamzic.breeze.data.db.streamGuideId
 import io.github.ensarhamzic.breeze.data.refresh.RefreshState
 import io.github.ensarhamzic.breeze.data.refresh.Shrunk
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
@@ -423,7 +424,11 @@ class LiveViewModelTest {
             arrayOf<Any>(id, epgId, start, stop, title),
         )
 
-    private fun LiveViewModel.title(epgId: String) = guide.value.programmes[epgId]?.now?.title
+    /** The channels with these keys are on the screen, each with the same guide id. */
+    private fun LiveViewModel.showing(id: Long, vararg keys: String) =
+        showing(keys.map { channel(it, epgId = it).copy(playlistId = id) })
+
+    private fun LiveViewModel.title(key: String) = guide.value.programmes[key]?.now?.title
 
     @Test fun the_guide_is_asked_once_for_what_is_visible_after_scrolling() {
         val id = app.playlistWith(threeCategories)
@@ -433,16 +438,16 @@ class LiveViewModelTest {
         live.awaitShelf(Shelf.All)
         live.viewModelScope.launch { live.guide.collect {} }
 
-        live.showing(setOf("a", "b"))
+        live.showing(id, "a", "b")
         pass(50)
-        live.showing(setOf("b", "c"))
+        live.showing(id, "b", "c")
         pass(50)
-        live.showing(setOf("c", "d"))
+        live.showing(id, "c", "d")
         assertEquals(emptyList<Any>(), dao.asked)
         pass(200)
 
         waitUntil("the guide") { live.title("d") == "On d" }
-        assertEquals(listOf(setOf("c", "d")), dao.asked)
+        assertEquals(listOf(setOf("c", "d", streamGuideId("c"), streamGuideId("d"))), dao.asked)
         assertNull(live.title("a"))
     }
 
@@ -455,7 +460,7 @@ class LiveViewModelTest {
         val live = model(dao)
         live.awaitShelf(Shelf.All)
         val looking = live.viewModelScope.launch { live.guide.collect {} }
-        live.showing(setOf("a"))
+        live.showing(id, "a")
         pass(1_000)
         waitUntil("the first") { live.title("a") == "First" }
 
@@ -469,6 +474,50 @@ class LiveViewModelTest {
         shadowOf(Looper.getMainLooper()).idle()
         pass(10 * MINUTE)
         assertEquals(2, dao.asked.size)
+    }
+
+    private val short = {
+        response(
+            "{\"epg_listings\":[{\"title\":\"Short\",\"start_timestamp\":${(NOW - HOUR) / 1_000},\"stop_timestamp\":${(NOW + HOUR) / 1_000}}]}",
+        )
+    }
+
+    @Test fun visible_channels_without_a_program_are_asked_about_once_the_list_stands_still() {
+        val id = app.playlistWith(threeCategories)
+        programme(id, "a", NOW - HOUR, NOW + HOUR, "On a")
+        app.reply = short
+        app.fillsGaps = true
+        val live = model()
+        live.awaitShelf(Shelf.All)
+        live.viewModelScope.launch { live.guide.collect {} }
+
+        repeat(4) {
+            live.showing(id, "x$it", "a")
+            pass(400)
+        }
+        live.showing(id, "a", "b")
+        pass(490)
+        Thread.sleep(100)
+        assertEquals(emptyList<String>(), app.requests)
+        pass(20)
+
+        waitUntil("the program") { live.title("b") == "Short" }
+        assertEquals("On a", live.title("a"))
+        assertEquals(listOf("get_short_epg"), app.requests)
+    }
+
+    @Test fun nothing_is_asked_while_nobody_looks() {
+        val id = app.playlistWith(threeCategories)
+        app.reply = short
+        app.fillsGaps = true
+        val live = model()
+        live.awaitShelf(Shelf.All)
+
+        live.showing(id, "b")
+        pass(5_000)
+        Thread.sleep(100)
+
+        assertEquals(emptyList<String>(), app.requests)
     }
 
     // Loading

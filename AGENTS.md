@@ -52,7 +52,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 | `data/SearchText.kt` | turns names and queries into plain searchable text |
 | `data/playlist/` | saved playlists, sealed logins and stream links |
 | `data/refresh/` | list import, automatic refresh and its background job |
-| `data/guide/` | TV guide import |
+| `data/guide/` | TV guide import, and asking about single channels that it has nothing about |
 | `data/m3u/` | M3U reading |
 | `data/xtream/` | Xtream Codes API |
 | `playback/` | the one player: `PlayerController` decides and reconnects, `ExoStreamPlayer` carries it out |
@@ -69,6 +69,7 @@ One module, `app`, package `io.github.ensarhamzic.breeze`. The plan lists the fi
 
 - **Lists are huge.** A real one has 28,000 channels, or 150,000 M3U entries in 40 MB. Read responses as a stream and never hold a whole one in memory.
 - **The old list must survive.** A download can be cut in half, or a server can answer 200 with an empty list. Fill staging tables and swap in one transaction only when that part is complete. Writing straight into the main tables also makes the visible list reload constantly.
+- **A cut guide is used, a cut list is not.** The guide is downloaded to a file in the cache first, at full speed, because servers cut slow readers off. What arrived of a cut one replaces the old programs channel by channel, and only a complete one sets `guideUpdatedAt`. Programs asked for one channel are stored under `streamGuideId()`, which no import may delete.
 - **One stream at a time.** Many subscriptions allow a single connection, so the app has exactly one player and stops the old stream before opening the next.
 - **Servers are inconsistent.** The same field can be a number, text, empty or null. A wrong password can come back as HTTP 512.
 - **Logins leak easily.** M3U stream links contain the username and password. Keep them out of stored links, displayed names, errors, exception messages and `toString()`.

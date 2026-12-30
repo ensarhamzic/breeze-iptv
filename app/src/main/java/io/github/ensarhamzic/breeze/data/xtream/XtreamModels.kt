@@ -22,6 +22,9 @@ data class XtreamItem(
 
 data class XtreamCategory(val key: String, val name: String)
 
+/** A program of one channel. The times are in epoch milliseconds. */
+data class ShortProgramme(val start: Long, val stop: Long, val title: String)
+
 data class MovieInfo(
     val plot: String?,
     val genre: String?,

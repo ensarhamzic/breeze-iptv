@@ -17,6 +17,7 @@ import io.github.ensarhamzic.breeze.data.db.GuideDao
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.db.Playlist
+import io.github.ensarhamzic.breeze.data.guide.GuideGaps
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.SecretBox
@@ -83,6 +84,12 @@ class TestApp(folder: File) : AutoCloseable {
     val settings: SettingsStore
     val playlists: PlaylistRepository
     val refresh: RefreshService
+
+    /** Whether the server is asked about channels without a program. Most tests want no such requests. */
+    @Volatile var fillsGaps = false
+    private val xtream = XtreamClient(OkHttpClient())
+    private fun gaps(clock: () -> Long) = GuideGaps(db, playlists, xtream, online = { fillsGaps }, clock)
+
     val address: String
 
     init {
@@ -105,7 +112,6 @@ class TestApp(folder: File) : AutoCloseable {
         server.start()
         address = server.url("/").toString().trimEnd('/')
         val http = OkHttpClient()
-        val xtream = XtreamClient(http)
         val m3u = M3uClient(http)
         val real = db.catalogDao()
         val dao = object : CatalogDao by real {
@@ -133,7 +139,7 @@ class TestApp(folder: File) : AutoCloseable {
 
     /** What the Live tab works with. [clock] is what it takes for the time. */
     fun live(guide: GuideDao = db.guideDao(), clock: () -> Long = { NOW }) =
-        LiveViewModel(playlists, db.libraryDao(), guide, settings, refresh, ::load, clock).also { models += it }
+        LiveViewModel(playlists, db.libraryDao(), guide, settings, refresh, gaps(clock), ::load, clock).also { models += it }
 
     val stream = FakePlayer(SystemClock::uptimeMillis)
 
@@ -147,7 +153,7 @@ class TestApp(folder: File) : AutoCloseable {
 
     /** What the player works with. */
     fun player(clock: () -> Long = { NOW }) =
-        PlayerViewModel(controller, playlists, db.libraryDao(), db.guideDao(), settings, clock).also { models += it }
+        PlayerViewModel(controller, playlists, db.libraryDao(), db.guideDao(), settings, gaps(clock), clock).also { models += it }
 
     private val models = CopyOnWriteArrayList<ViewModel>()
 

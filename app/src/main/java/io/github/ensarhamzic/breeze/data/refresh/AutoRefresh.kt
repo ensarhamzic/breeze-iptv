@@ -6,7 +6,6 @@ import io.github.ensarhamzic.breeze.data.db.CatalogDao
 import io.github.ensarhamzic.breeze.data.guide.GuideImporter
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -15,9 +14,8 @@ import kotlinx.coroutines.sync.withLock
 
 private val guideEvery = RefreshEvery.H12
 
-/** How long after an attempt that brought nothing the next one has to wait. */
-private val listWait = 1.hours
-private val guideWait = 6.hours
+/** How long after an attempt that did not bring all of it the next one has to wait. */
+private val attemptWait = 1.hours
 
 /**
  * Whether what was last loaded at [updatedAt] is due again. A time after [now] means that the clock
@@ -28,8 +26,8 @@ fun isStale(updatedAt: Long?, every: RefreshEvery, now: Long): Boolean {
     return updatedAt == null || updatedAt > now || now - updatedAt >= hours.hours.inWholeMilliseconds
 }
 
-private fun isWaiting(triedAt: Long?, wait: Duration, now: Long) =
-    triedAt != null && now - triedAt in 0 until wait.inWholeMilliseconds
+private fun isWaiting(triedAt: Long?, now: Long) =
+    triedAt != null && now - triedAt in 0 until attemptWait.inWholeMilliseconds
 
 /**
  * The refreshing that nobody asked for, from the background job and from opening the app, and the guide
@@ -80,7 +78,7 @@ class AutoRefresh(
         val every = settings.settings.first().refreshEvery
         val playlist = dao.playlist(playlistId) ?: return
         val now = clock()
-        if (!isStale(playlist.updatedAt, every, now) || isWaiting(playlist.triedAt, listWait, now)) return
+        if (!isStale(playlist.updatedAt, every, now) || isWaiting(playlist.triedAt, now)) return
         // Without a network nothing is tried, so there is nothing to wait after either.
         if (!online()) return
         // Before the request, so that it counts also if the process is killed during it.
@@ -96,7 +94,7 @@ class AutoRefresh(
         val playlist = dao.playlist(playlistId) ?: return
         val now = clock()
         if (!isStale(playlist.guideUpdatedAt, guideEvery, now)) return
-        if (!asked && isWaiting(playlist.guideTriedAt, guideWait, now)) return
+        if (!asked && isWaiting(playlist.guideTriedAt, now)) return
         if (!guides.hasSomethingToLoad(playlist)) return
         // Again, because the network can be gone after the list.
         if (!online()) return

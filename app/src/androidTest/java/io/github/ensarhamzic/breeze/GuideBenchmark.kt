@@ -109,7 +109,7 @@ class GuideBenchmark {
             db.catalogDao(), KeystoreSecretBox(KEY_ALIAS), settingsStore(scope) { settingsFile },
             XtreamClient(http), M3uClient(http),
         )
-        val importer = GuideImporter(db, playlists, http, clock = { now })
+        val importer = GuideImporter(db, playlists, http, File(context.cacheDir, "guide-benchmark"), clock = { now })
         val id = playlists.add("Demo", Source.M3u(server.url("/get.php?username=demo&password=secret").toString()))
         db.catalogDao().insertItems(
             List(LISTED_CHANNELS) {

@@ -13,12 +13,12 @@ import io.github.ensarhamzic.breeze.data.db.Placed
 import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.data.db.Shelf
 import io.github.ensarhamzic.breeze.data.db.Watch
-import io.github.ensarhamzic.breeze.data.db.later
 import io.github.ensarhamzic.breeze.data.db.neighbor
-import io.github.ensarhamzic.breeze.data.db.nowNext
+import io.github.ensarhamzic.breeze.data.db.nowLaterOn
 import io.github.ensarhamzic.breeze.data.db.placeOn
 import io.github.ensarhamzic.breeze.data.db.recentKeys
 import io.github.ensarhamzic.breeze.data.db.recentNeighbor
+import io.github.ensarhamzic.breeze.data.guide.GuideGaps
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
 import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
@@ -28,13 +28,17 @@ import io.github.ensarhamzic.breeze.playback.Playable
 import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.ui.live.minutes
 import java.io.IOException
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -51,6 +55,9 @@ private const val WATCHED_MS = 10_000L
 /** How many later programs are shown where there is room. */
 private const val LATER = 2
 
+/** How long a channel has to stay before the server is asked what is on. Many are only passed over. */
+private val gapsWait = 500.milliseconds
+
 /** What is on a channel as of [at], and what comes after it. */
 data class ChannelGuide(val at: Long, val now: Programme?, val later: List<Programme>)
 
@@ -62,6 +69,7 @@ class PlayerViewModel(
     private val library: LibraryDao,
     private val guideDao: GuideDao,
     private val settings: SettingsStore,
+    private val gaps: GuideGaps,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     val screen = PlayerScreenState()
@@ -85,9 +93,10 @@ class PlayerViewModel(
     val logo: StateFlow<String?> = mutableLogo.asStateFlow()
 
     /** Null if nothing is known. Read only while somebody looks. */
-    val guide: StateFlow<ChannelGuide?> = channel
-        .flatMapLatest { if (it?.epgId == null) flowOf(null) else guide(it.playlistId, it.epgId) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
+    val guide: StateFlow<ChannelGuide?> = channelFlow {
+        launch { fillGaps() }
+        this@PlayerViewModel.channel.flatMapLatest { if (it == null) flowOf(null) else guide(it) }.collect(::send)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 
     val isFavorite: StateFlow<Boolean> = channel
         .flatMapLatest { channel ->
@@ -138,13 +147,21 @@ class PlayerViewModel(
                 .collect { active -> channel.value?.let { if (it.playlistId != active) close() } }
         }
         viewModelScope.launch { countWatches() }
+        viewModelScope.launch { channel.collect { gaps.watching(it != null) } }
     }
 
-    private fun guide(playlistId: Long, epgId: String): Flow<ChannelGuide?> = minutes(clock).flatMapLatest { at ->
-        combine(
-            guideDao.nowNext(playlistId, listOf(epgId), at),
-            guideDao.later(playlistId, epgId, at, LATER),
-        ) { now, later -> ChannelGuide(at, now[epgId]?.now, later).takeIf { it.now != null || later.isNotEmpty() } }
+    /** What it finds shows up in [guide]. */
+    private suspend fun fillGaps(): Unit = channel.collectLatest { channel ->
+        if (channel == null) return@collectLatest
+        delay(gapsWait)
+        // Again every minute, because programs end.
+        minutes(clock).collect { gaps.fillPlaying(channel) }
+    }
+
+    private fun guide(channel: Item): Flow<ChannelGuide?> = minutes(clock).flatMapLatest { at ->
+        guideDao.nowLaterOn(channel, at, LATER).map { (now, later) ->
+            ChannelGuide(at, now, later).takeIf { now != null || later.isNotEmpty() }
+        }
     }
 
     /** Plays [channel]. Its neighbors are those on [shelf]. */
@@ -283,5 +300,8 @@ class PlayerViewModel(
         }
     }
 
-    override fun onCleared() = controller.stop()
+    override fun onCleared() {
+        controller.stop()
+        gaps.watching(false)
+    }
 }

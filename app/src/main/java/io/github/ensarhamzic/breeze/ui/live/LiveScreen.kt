@@ -384,7 +384,7 @@ private fun Channels(
         // Wrapped, because comparing two long lists takes a while.
         val loaded = snapshotFlow { Loaded(channels.itemSnapshotList) }
         // Only when other rows are visible, not for every step of a scroll.
-        combine(rows, loaded) { visible, now -> visible.mapNotNullTo(HashSet()) { now.items.getOrNull(it)?.epgId } }
+        combine(rows, loaded) { visible, now -> visible.mapNotNull { now.items.getOrNull(it) } }
             .collect(live::showing)
     }
     KeepInSight(playing, seen, list, channels) { live.placeOn(state.list, it) }
@@ -425,7 +425,7 @@ private fun Channels(
                         onLongClick = { onChoose(channel) },
                         onClick = { onPlay(channel) },
                     ),
-                programme = channel.epgId?.let { guide.programmes[it]?.now },
+                programme = guide.programmes[channel.key]?.now,
                 at = guide.at,
                 mayHaveGuide = channel.epgId != null,
                 isPlaying = isPlaying,

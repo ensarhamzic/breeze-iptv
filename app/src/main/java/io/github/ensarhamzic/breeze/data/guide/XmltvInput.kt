@@ -224,6 +224,7 @@ private class XmlFilter(private val source: BufferedSource, keepDeclaration: Boo
     private var length = 0L
     private var tagLength = 0L
     private var valueEnd = doubleQuote
+    private var failure: IOException? = null
 
     init {
         // It names the encoding.
@@ -243,15 +244,22 @@ private class XmlFilter(private val source: BufferedSource, keepDeclaration: Boo
         else -> -1
     }
 
+    /** A failure of [source] shows only after everything that came before it. */
     private fun fill(): Boolean {
         if (!ready.exhausted()) return true
-        while (ready.size < CHUNK && !source.exhausted()) {
-            when (section) {
-                Section.TEXT -> readText()
-                Section.DATA -> readData()
-                Section.TAG -> readTag()
-                Section.VALUE -> readValue()
+        failure?.let { throw it }
+        try {
+            while (ready.size < CHUNK && !source.exhausted()) {
+                when (section) {
+                    Section.TEXT -> readText()
+                    Section.DATA -> readData()
+                    Section.TAG -> readTag()
+                    Section.VALUE -> readValue()
+                }
             }
+        } catch (e: IOException) {
+            failure = e
+            if (ready.exhausted()) throw e
         }
         return !ready.exhausted()
     }

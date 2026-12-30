@@ -12,6 +12,7 @@ import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.data.db.later
 import io.github.ensarhamzic.breeze.data.db.nowNext
 import io.github.ensarhamzic.breeze.data.db.openBreezeDb
+import io.github.ensarhamzic.breeze.data.db.streamGuideId
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.SecretBox
@@ -29,6 +30,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.CRC32
 import kotlin.math.roundToLong
 import kotlin.random.Random
@@ -39,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -84,6 +87,7 @@ class GuideTest {
     private lateinit var db: BreezeDb
     private lateinit var playlists: PlaylistRepository
     private lateinit var importer: GuideImporter
+    private val downloads by lazy { File(folder.root, "guide") }
 
     @Before fun open() {
         server.dispatcher = object : Dispatcher() {
@@ -99,8 +103,11 @@ class GuideTest {
         )
         val http = OkHttpClient()
         playlists = PlaylistRepository(db.catalogDao(), box, settings, XtreamClient(http), M3uClient(http))
-        importer = GuideImporter(db, playlists, http, clock = { NOW })
+        importer = importer()
     }
+
+    private fun importer(maxSize: Long = 512_000_000, freeSpace: () -> Long = { 10_000_000_000 }) =
+        GuideImporter(db, playlists, OkHttpClient(), downloads, clock = { NOW }, freeSpace, maxSize)
 
     @After fun close() {
         runBlocking { scope.coroutineContext.job.cancelAndJoin() }
@@ -300,29 +307,6 @@ class GuideTest {
         assertEquals(listOf("a Name"), titles())
     }
 
-    @Test fun cut_guide_keeps_old() = runBlocking {
-        val id = addXtream("a")
-        insertOld(id)
-        val whole = guide(programme("a", 0.0, 1.0), programme("a", 1.0, 2.0))
-        val zipped = gzip(whole)
-        val cut = whole.substringBefore("</tv>")
-        val replies = listOf(
-            // Ends in the middle without the server having announced more.
-            MockResponse.Builder().body(cut),
-            MockResponse.Builder().body(cut.dropLast(30)),
-            MockResponse.Builder().body(cut).setHeader("Content-Length", cut.length + 10)
-                .onResponseEnd(SocketEffect.ShutdownConnection),
-            MockResponse.Builder().body(Buffer().apply { write(zipped, zipped.size / 2) }),
-        )
-        for (reply in replies) {
-            this@GuideTest.replies["/xmltv.php"] = { reply.build() }
-
-            assertFalse(importer.refresh(id))
-
-            assertOldKept(id)
-        }
-    }
-
     @Test fun gap_has_no_now() = runBlocking {
         val id = addXtream("a")
         reply(guide(programme("a", -2.0, -1.0, "before"), programme("a", 1.0, 2.0, "after"), programme("a", 2.0, 3.0)))
@@ -334,7 +318,292 @@ class GuideTest {
         assertEquals("after", found.next?.title)
     }
 
+    // A guide that is cut off
+
+    /** What there is before a guide is cut: "a" and "b" are in it, "c" is not. */
+    private suspend fun addWithOld(): Long {
+        val id = addXtream("a", "b", "c")
+        insert(
+            Programme(id, "a", at(-1.0), at(1.5), "Old"), Programme(id, "a", at(5.0), at(6.0), "Old later"),
+            Programme(id, "b", at(-5.0), at(-4.0), "Old over"), Programme(id, "b", at(-1.0), at(0.5), "Old"),
+            Programme(id, "b", at(2.0), at(3.0), "Old later"),
+            Programme(id, "c", at(-5.0), at(-4.0), "Old over"), Programme(id, "c", at(0.0), at(1.0), "Old"),
+        )
+        return id
+    }
+
+    private val whole = guide(
+        "<channel id=\"a\"><display-name>A</display-name></channel>\n",
+        programme("a", 0.0, 1.0, "New 1"), programme("a", 1.0, 2.0, "New 2"),
+        programme("b", 0.0, 1.0, "New 1"), programme("b", 1.0, 2.0, "The second title"),
+    )
+
+    private suspend fun assertCutUsed(reply: MockResponse.Builder, vararg b: String) {
+        val id = addWithOld()
+        replies["/xmltv.php"] = { reply.build() }
+
+        assertTrue(importer.refresh(id))
+
+        val expected = listOf("a New 1", "a New 2", "a Old later") + b.map { "b $it" } + "c Old"
+        assertEquals(expected, titles())
+        assertNull("It is not complete", row(id).guideUpdatedAt)
+        assertEquals(emptyList<String>(), titles("StagedProgramme"))
+        db.catalogDao().deletePlaylist(id)
+    }
+
+    @Test fun a_cut_guide_is_used_as_far_as_it_goes() = runBlocking {
+        val inTitle = whole.substringBefore("second title")
+        assertCutUsed(MockResponse.Builder().body(inTitle), "New 1", "Old later")
+        assertCutUsed(MockResponse.Builder().body(whole.substringBeforeLast("ramme start=")), "New 1", "Old later")
+        assertCutUsed(MockResponse.Builder().body(whole.substringBefore("</tv>")), "New 1", "The second title", "Old later")
+        // Between two channels: nothing new about the second one.
+        val first = whole.substring(0, whole.indexOf("</programme>", whole.indexOf("New 2")) + 13)
+        assertCutUsed(MockResponse.Builder().body(first), "Old", "Old later")
+        assertCutUsed(
+            MockResponse.Builder().body(inTitle).setHeader("Content-Length", inTitle.length + 10)
+                .onResponseEnd(SocketEffect.ShutdownConnection),
+            "New 1", "Old later",
+        )
+        assertCutUsed(MockResponse.Builder().body(whole.replace("The second title", "</wrong>")), "New 1", "Old later")
+    }
+
+    @Test fun a_cut_gzip_guide_is_used_as_far_as_it_goes() = runBlocking {
+        val random = Random(3)
+        // Long and different, so that not all of it is in the last few bytes.
+        val many = guide(*Array(400) { programme("a", it / 60.0, (it + 1) / 60.0, "$it ${random.nextLong()}") })
+        val zipped = gzip(many)
+        val id = addXtream("a")
+        replies["/xmltv.php"] = { MockResponse.Builder().body(Buffer().apply { write(zipped.copy(), zipped.size / 2) }).build() }
+
+        assertTrue(importer.refresh(id))
+
+        assertTrue("${titles().size}", titles().size in 150..250)
+        assertNull(row(id).guideUpdatedAt)
+    }
+
+    /** Some guides go by the time and not by the channel, and then a cut one ends early on every channel. */
+    @Test fun a_cut_guide_in_order_of_time_keeps_what_comes_later() = runBlocking {
+        val id = addWithOld()
+        reply(
+            guide(programme("a", 0.0, 1.0, "New"), programme("b", 0.0, 1.0, "New"), programme("a", 1.0, 2.0, "New 2"))
+                .substringBefore("</tv>"),
+        )
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a New", "a New 2", "a Old later", "b New", "b Old later", "c Old"), titles())
+    }
+
+    @Test fun a_complete_guide_replaces_everything_but_what_was_asked_for_one_channel() = runBlocking {
+        val id = addWithOld()
+        insert(Programme(id, streamGuideId("7"), at(0.0), at(1.0), "Asked"))
+        reply(whole)
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("Stream:7 Asked", "a New 1", "a New 2", "b New 1", "b The second title"), titles())
+        assertEquals(NOW, row(id).guideUpdatedAt)
+    }
+
+    @Test fun a_cut_guide_without_a_usable_program_keeps_old() = runBlocking {
+        val id = addXtream("a")
+        insertOld(id)
+        val guides = listOf(
+            whole.substringBefore("<programme"),
+            whole.substringBefore("New 1"),
+            guide(programme("a", -9.0, -8.0), programme("b", 0.0, 1.0)).substringBefore("</tv>"),
+            // Nothing says when it ends.
+            guide(programme("a", 0.0, null)).substringBefore("</tv>"),
+        )
+        for (guide in guides) {
+            reply(guide)
+
+            assertFalse(guide, importer.refresh(id))
+
+            assertOldKept(id)
+        }
+    }
+
+    @Test fun the_channels_of_an_address_that_fails_keep_what_they_have() = runBlocking {
+        val id = addM3u("a", "b", guideUrls = listOf("/good", "/gone").map { server.url(it).toString() })
+        insert(Programme(id, "a", at(-1.0), at(1.0), "Old"), Programme(id, "b", at(-1.0), at(1.0), "Old"))
+        reply(guide(programme("a", 0.0, 1.0, "New")), "/good")
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a New", "b Old"), titles())
+    }
+
+    @Test fun one_cut_address_makes_the_whole_guide_incomplete() = runBlocking {
+        val id = addM3u("a", "b", guideUrls = listOf("/cut", "/good").map { server.url(it).toString() })
+        reply(guide(programme("a", 0.0, 1.0, "Cut")).substringBefore("</tv>"), "/cut")
+        reply(guide(programme("a", 0.0, 1.0, "Good"), programme("b", 0.0, 1.0, "Good")), "/good")
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a Cut", "b Good"), titles())
+        assertNull(row(id).guideUpdatedAt)
+    }
+
+    /** The server gives up after a while, whatever has arrived, like the one this was found with. */
+    @Test fun a_slow_database_does_not_make_the_server_cut_the_guide() = runBlocking {
+        val id = addXtream("0", "1", "2", "3", "4")
+        val text = "x".repeat(4_000)
+        val programmes = (0 until 8_000).map {
+            programme("${it % 5}", it / 5 / 60.0, (it / 5 + 1) / 60.0, "$it").replace("Text", text)
+        }
+        val sent = CountDownLatch(1)
+        val wasCut = AtomicInteger()
+        replies["/xmltv.php"] = {
+            val writing = CountDownLatch(1)
+            Thread {
+                db.runInTransaction {
+                    writing.countDown()
+                    sent.await(6, TimeUnit.SECONDS)
+                }
+            }.start()
+            writing.await()
+            MockResponse.Builder().setHeader("Connection", "close").body(object : MockResponseBody {
+                override val contentLength = -1L
+
+                override fun writeTo(sink: BufferedSink) {
+                    val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(4)
+                    sink.writeUtf8(START)
+                    for (programme in programmes) {
+                        if (System.nanoTime() > end) {
+                            wasCut.incrementAndGet()
+                            break
+                        }
+                        sink.writeUtf8(programme)
+                    }
+                    if (wasCut.get() == 0) sink.writeUtf8("</tv>")
+                    sink.flush()
+                    sent.countDown()
+                }
+            }).onResponseEnd(SocketEffect.ShutdownConnection).build()
+        }
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(0, wasCut.get())
+        assertEquals(8_000, titles().size)
+        assertEquals(NOW, row(id).guideUpdatedAt)
+    }
+
+    // The file it is loaded into
+
+    private fun files(): List<File> = downloads.walk().filter { it.isFile }.toList()
+
+    @Test fun the_file_is_gone_whatever_happens() = runBlocking {
+        val id = addXtream("a")
+        for (reply in listOf(
+            MockResponse.Builder().body(guide(programme("a", 0.0, 1.0))),
+            MockResponse.Builder().body(whole.substringBefore("</tv>")),
+            MockResponse.Builder().body("<html>"),
+            MockResponse.Builder().code(500),
+        )) {
+            replies["/xmltv.php"] = { reply.build() }
+            importer.refresh(id)
+            assertEquals(emptyList<File>(), files())
+        }
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail BEFORE INSERT ON StagedProgramme BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+        reply(guide(programme("a", 0.0, 1.0)))
+        assertFalse(importer.refresh(id))
+        assertEquals(emptyList<File>(), files())
+    }
+
+    @Test fun the_file_is_gone_after_cancelling_and_its_name_holds_no_login() = runBlocking {
+        val id = addXtream("a")
+        // More than what may wait in a buffer.
+        val body = Stalling(guide(programme("a", 0.0, 1.0, "x".repeat(400_000))))
+        reply(body)
+        val running = async(Dispatchers.Default) { importer.refresh(id) }
+        body.started.await()
+        withTimeout(5_000) { while (files().none { it.length() > 0 }) delay(10) }
+        val path = files().single().relativeTo(folder.root).path
+        assertFalse(path, "demo" in path || "secret" in path)
+
+        running.cancelAndJoin()
+        body.release.countDown()
+
+        assertEquals(emptyList<File>(), files())
+    }
+
+    @Test fun files_of_a_killed_import_are_deleted_by_the_next_one() = runBlocking {
+        val id = addXtream("a")
+        downloads.mkdirs()
+        File(downloads, "99").writeText("left by another playlist")
+        replies["/xmltv.php"] = { MockResponse.Builder().code(500).build() }
+
+        importer.refresh(id)
+
+        assertEquals(emptyList<File>(), files())
+    }
+
+    @Test fun a_guide_without_end_is_used_up_to_the_limit() = runBlocking {
+        val id = addXtream("a")
+        val programmes = Array(1_000) { programme("a", it / 60.0, (it + 1) / 60.0).replace("Text", "x".repeat(1_000)) }
+        reply(guide(*programmes))
+
+        assertTrue(importer(maxSize = 500_000).refresh(id))
+
+        assertTrue("${titles().size}", titles().size in 300..500)
+        assertNull(row(id).guideUpdatedAt)
+        assertEquals(emptyList<File>(), files())
+    }
+
+    @Test fun full_storage_stops_the_download() = runBlocking {
+        val id = addXtream("a")
+        insertOld(id)
+        reply(guide(programme("a", 0.0, 1.0)))
+
+        assertFalse(importer(freeSpace = { 199L * 1024 * 1024 }).refresh(id))
+        assertOldKept(id)
+        assertEquals("Nothing is asked for that has no room", 0, requests.size)
+
+        val left = AtomicInteger(4)
+        val programmes = Array(8_000) { programme("a", it / 200.0, (it + 1) / 200.0).replace("Text", "x".repeat(1_000)) }
+        reply(guide(*programmes))
+        val filling = importer(freeSpace = { if (left.decrementAndGet() > 0) 1_000_000_000 else 0 })
+        assertTrue(filling.refresh(id))
+        assertTrue("${titles().size}", titles().size in 1_000..6_000)
+        assertNull(row(id).guideUpdatedAt)
+    }
+
+    @Test fun something_else_is_not_downloaded_to_its_end() = runBlocking {
+        val id = addXtream("a")
+        val written = AtomicLong()
+        replies["/xmltv.php"] = {
+            MockResponse.Builder().body(object : MockResponseBody {
+                override val contentLength = -1L
+
+                override fun writeTo(sink: BufferedSink) {
+                    // A stream, which never ends.
+                    while (written.addAndGet(8_192) < 200_000_000) sink.write(ByteArray(8_192) { 'G'.code.toByte() })
+                }
+            }).onResponseEnd(SocketEffect.ShutdownConnection).build()
+        }
+
+        assertFalse(importer.refresh(id))
+
+        assertTrue("${written.get()}", written.get() < 100_000_000)
+    }
+
     // Reading
+
+    @Test fun a_cut_gzip_file_gives_all_that_can_be_read() {
+        val text = guide(programme("a", 0.0, 1.0, "First"), programme("a", 1.0, 2.0, "Second"))
+            .replace("Text", "Long text. ".repeat(200))
+        // Everything but the end and the checksum.
+        val cut = Buffer().apply { gzip(text.substringBefore("</tv>")).let { write(it, it.size - 8) } }
+        val titles = ArrayList<String?>()
+
+        assertThrows(IOException::class.java) { parseXmltv(cut).forEach { titles += it.title } }
+
+        assertEquals(listOf("First", "Second"), titles)
+    }
 
     @Test fun reads_gzip_in_several_parts() {
         val text = guide(programme("a", 0.0, 1.0, "First"), programme("a", 1.0, 2.0, "Second"))
@@ -579,7 +848,7 @@ class GuideTest {
         val id = addM3u("a", guideUrls = listOf("/empty", "/cut").map { server.url(it).toString() })
         insertOld(id)
         reply(guide(), "/empty")
-        reply(guide(programme("a", 0.0, 1.0)).substringBefore("</tv>"), "/cut")
+        reply(guide().substringBefore("</tv>"), "/cut")
 
         assertFalse(importer.refresh(id))
 
@@ -623,7 +892,7 @@ class GuideTest {
         val id = addXtream("a")
         insertOld(id)
         val html = "<!DOCTYPE html><html><body>demo secret</body></html>"
-        val broken = guide(programme("a", 0.0, 1.0), "</programme>")
+        val broken = guide("</programme>", programme("a", 0.0, 1.0))
         for (reply in listOf(
             MockResponse.Builder().code(500),
             MockResponse.Builder().code(403),
@@ -720,17 +989,16 @@ class GuideTest {
     }
 
     @Test fun one_complete_address_is_enough() = runBlocking {
-        val urls = listOf("/cut", "/good", "/gone").map { server.url(it).toString() }
+        val urls = listOf("/good", "/gone").map { server.url(it).toString() }
         val id = addM3u("a", "b", guideUrls = urls + "not an address")
         insertOld(id)
-        reply(guide(programme("a", 0.0, 1.0, "Cut"), programme("b", 0.0, 1.0, "Cut")).substringBefore("</tv>"), "/cut")
         reply(guide(programme("a", 0.0, 1.0, "Good")), "/good")
 
         assertTrue(importer.refresh(id))
 
         assertEquals(listOf("a Good"), titles())
-        assertEquals(NOW, row(id).guideUpdatedAt)
-        assertEquals(3, requests.size)
+        assertEquals("Asking a dead address every hour would load the good one again too", NOW, row(id).guideUpdatedAt)
+        assertEquals(2, requests.size)
     }
 
     // At the same time

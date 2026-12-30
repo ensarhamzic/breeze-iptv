@@ -38,6 +38,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import okhttp3.OkHttpClient
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -97,7 +98,7 @@ class AutoRefreshTest {
         playlists = PlaylistRepository(db.catalogDao(), PlainBox, settings, xtream, m3u)
         val labels = CatalogLabels(other = "Other", untitled = "Untitled")
         service = RefreshService(CatalogImporter(db, playlists, xtream, m3u, labels, clock = { now }), scope)
-        val guide = GuideImporter(db, playlists, http, clock = { now })
+        val guide = GuideImporter(db, playlists, http, File(folder.root, "guide"), clock = { now })
         auto = AutoRefresh(db.catalogDao(), playlists, settings, service, guide, online = { online }, clock = { now })
     }
 
@@ -289,17 +290,62 @@ class AutoRefreshTest {
         assertTrue(check(id).askedForList())
     }
 
-    @Test fun a_failed_guide_is_tried_again_after_six_hours() = runBlocking {
+    @Test fun a_failed_guide_is_tried_again_after_an_hour() = runBlocking {
         val id = add()
         reply(GUIDE, "", code = 500)
         assertTrue(check(id).askedForGuide())
 
-        pass(6.hours - 1.minutes)
+        pass(59.minutes)
         assertEquals(emptyList<String>(), check(id))
 
         pass(1.minutes)
         assertEquals(listOf(GUIDE), check(id))
     }
+
+    @Test fun a_cut_guide_is_tried_again_after_an_hour_and_a_complete_one_after_twelve() = runBlocking {
+        val id = add()
+        val complete = replies.getValue(GUIDE)
+        cutGuide()
+        assertTrue(check(id).askedForGuide())
+        assertNull(row(id).guideUpdatedAt)
+        assertEquals("What arrived is there", 1, programmes())
+
+        pass(59.minutes)
+        assertEquals(emptyList<String>(), check(id))
+        pass(1.minutes)
+        assertEquals(listOf(GUIDE), check(id))
+
+        replies[GUIDE] = complete
+        pass(1.hours)
+        assertEquals(listOf(GUIDE), check(id))
+        assertEquals(now, row(id).guideUpdatedAt)
+        pass(12.hours - 1.minutes)
+        assertEquals(emptyList<String>(), check(id))
+        pass(1.minutes)
+        assertEquals(listOf(GUIDE), check(id))
+    }
+
+    @Test fun manual_does_not_try_a_cut_guide_again() = runBlocking {
+        val id = add()
+        cutGuide()
+        check(id)
+        every(RefreshEvery.MANUAL)
+
+        pass(999.hours)
+
+        assertEquals(emptyList<String>(), check(id))
+    }
+
+    private fun cutGuide() {
+        val complete = replies.getValue(GUIDE)
+        replies[GUIDE] = {
+            val text = complete().body!!.let { body -> Buffer().also(body::writeTo).readUtf8() }
+            MockResponse.Builder().body(text.substringBefore("</tv>")).build()
+        }
+    }
+
+    private fun programmes(): Int =
+        db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM Programme").use { it.moveToFirst(); it.getInt(0) }
 
     @Test fun the_guide_is_tried_after_a_failed_list() = runBlocking {
         val id = add()

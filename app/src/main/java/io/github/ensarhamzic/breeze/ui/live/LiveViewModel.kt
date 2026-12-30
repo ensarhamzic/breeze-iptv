@@ -20,9 +20,10 @@ import io.github.ensarhamzic.breeze.data.db.Shelf
 import io.github.ensarhamzic.breeze.data.db.Shelves
 import io.github.ensarhamzic.breeze.data.db.Watch
 import io.github.ensarhamzic.breeze.data.db.items
-import io.github.ensarhamzic.breeze.data.db.nowNext
+import io.github.ensarhamzic.breeze.data.db.nowNextOn
 import io.github.ensarhamzic.breeze.data.db.placeOf
 import io.github.ensarhamzic.breeze.data.db.placeOn
+import io.github.ensarhamzic.breeze.data.guide.GuideGaps
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
 import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
@@ -46,6 +47,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -66,6 +69,9 @@ private const val MINUTE = 60_000L
 
 /** How long the visible rows have to stay the same before their programs are looked up. */
 private val guideWait = 150.milliseconds
+
+/** The same for asking the server about those that have none. */
+private val gapsWait = 500.milliseconds
 
 /** The channels of one shelf. Another shelf is another object, with its own place in the list. */
 class ChannelList(val playlistId: Long, val shelf: Shelf, val channels: Flow<PagingData<Item>>)
@@ -102,7 +108,7 @@ internal fun noticeOf(refresh: RefreshState, playlist: Playlist): Notice? = when
         ?.let { Notice.Failed(it, playlist.updatedAt) }
 }
 
-/** What is on, as of [at], by the guide id of the channel. */
+/** What is on, as of [at], by the key of the channel. */
 data class Guide(val at: Long, val programmes: Map<String, NowNext>)
 
 /** Something that was just taken away and can be put back. [name] says what it was. */
@@ -149,6 +155,7 @@ class LiveViewModel(
     private val guideDao: GuideDao,
     private val settings: SettingsStore,
     private val refresh: RefreshService,
+    private val gaps: GuideGaps,
     private val load: (playlistId: Long, acceptSmaller: Boolean) -> Unit,
     internal val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
@@ -187,14 +194,25 @@ class LiveViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    private val visible = MutableStateFlow(emptySet<String>())
+    private val visible = MutableStateFlow(emptyList<Item>())
 
     /** Runs only while somebody looks. */
-    val guide: StateFlow<Guide> = combine(playlistId, visible.debounce(guideWait), minutes(clock), ::Triple)
-        .flatMapLatest { (id, epgIds, at) ->
-            if (id == null) flowOf(Guide(at, emptyMap())) else guideDao.nowNext(id, epgIds.toList(), at).map { Guide(at, it) }
+    val guide: StateFlow<Guide> = channelFlow {
+        launch { fillGaps() }
+        programmes().collect(::send)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), Guide(0, emptyMap()))
+
+    private fun programmes(): Flow<Guide> = combine(playlistId, visible.debounce(guideWait), minutes(clock), ::Triple)
+        .flatMapLatest { (id, channels, at) ->
+            guideDao.nowNextOn(channels.filter { it.playlistId == id }, at).map { Guide(at, it) }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), Guide(0, emptyMap()))
+
+    /** What it finds shows up in [programmes]. */
+    private suspend fun fillGaps() = combine(playlistId, visible.debounce(gapsWait), ::Pair).collectLatest { (id, channels) ->
+        val here = channels.filter { it.playlistId == id }
+        // Again every minute, because programs end.
+        if (here.isNotEmpty()) minutes(clock).collect { gaps.fill(here) }
+    }
 
     private val mutableUndo = MutableStateFlow<Undo?>(null)
     val undo: StateFlow<Undo?> = mutableUndo.asStateFlow()
@@ -291,9 +309,9 @@ class LiveViewModel(
         change { setShelf(id, shelf) }
     }
 
-    /** The guide ids of the channels that are on the screen now. */
-    fun showing(epgIds: Set<String>) {
-        visible.value = epgIds
+    /** The channels that are on the screen now, from top to bottom. */
+    fun showing(channels: List<Item>) {
+        visible.value = channels
     }
 
     // Loading

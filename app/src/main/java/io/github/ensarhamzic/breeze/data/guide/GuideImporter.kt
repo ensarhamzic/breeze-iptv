@@ -17,30 +17,61 @@ import io.github.ensarhamzic.breeze.data.refresh.clearIfPossible
 import io.github.ensarhamzic.breeze.data.refresh.writeWhileLoading
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
 import io.github.ensarhamzic.breeze.data.xtream.LoadException
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okio.Buffer
 import okio.BufferedSource
+import okio.Sink
+import okio.buffer
+import okio.sink
+import okio.source
 
-private val keptBefore = 3.hours.inWholeMilliseconds
-private val keptAfter = 48.hours.inWholeMilliseconds
+/** How long programs are kept after their end, and how far ahead. */
+internal val keptBefore = 3.hours.inWholeMilliseconds
+internal val keptAfter = 48.hours.inWholeMilliseconds
+
+/** How much of a guide is loaded. The largest one seen has 74 MB. */
+private const val MAX_SIZE = 512L * 1024 * 1024
+
+/** What stays free on the device, because the rest of it needs room too. */
+private const val MIN_FREE = 200L * 1024 * 1024
+
+/** How much is read at once, and after how much the free space is looked at again. */
+private const val PIECE = 64L * 1024
+private const val CHECK_EVERY = 1024L * 1024
+
+/** Enough to tell whether something is a guide. */
+private const val BEGINNING = 8L * 1024
 
 /**
  * Loads the TV guide of a playlist: the programs of its channels, from three hours ago until two
- * days ahead. The old guide stays until a new one has arrived in full and has something for them.
+ * days ahead. The old guide stays until a new one has something for them.
+ *
+ * Some servers end the answer after a few seconds, whatever has arrived. So the guide goes to a file in
+ * [folder] first, as fast as it comes, and into the database from there. If it is cut all the same, the
+ * channels that are in it get their new programs, and the others keep what they have.
+ *
+ * Nothing else may be in [folder]. [maxSize] is how much of one guide is loaded.
  */
 class GuideImporter(
     private val db: BreezeDb,
     private val playlists: PlaylistRepository,
     http: OkHttpClient,
+    private val folder: File,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val freeSpace: () -> Long = folder::getUsableSpace,
+    private val maxSize: Long = MAX_SIZE,
 ) {
     /** [secret] is that of the source the guide was for, or null if the playlist was gone. */
     private class Outcome(val succeeded: Boolean, val secret: ByteArray?)
@@ -48,14 +79,18 @@ class GuideImporter(
     private val http = http.forLoading(readTimeout = 60.seconds)
     private val catalog = db.catalogDao()
     private val staging = db.stagingDao()
-    private val leftovers = Leftovers { staging.clearAllProgrammes() }
+    private val leftovers = Leftovers {
+        folder.listFiles()?.forEach { it.delete() }
+        staging.clearAllProgrammes()
+    }
 
     /** The running import of each playlist. It ends in null if it was cancelled. */
     private val runs = ConcurrentHashMap<Long, CompletableDeferred<Outcome?>>()
 
     /**
-     * Returns whether a new guide is in place. A failure only means that the old one stays, and so
-     * does a playlist without a guide address. Throws only on cancellation and an [Error].
+     * Returns whether something new is in place, also if it is only a part of a guide. Only a guide that
+     * is complete counts as an update of the playlist. A failure only means that the old one stays, and
+     * so does a playlist without a guide address. Throws only on cancellation and an [Error].
      *
      * A call during another one for the same playlist waits for that one, and does the work itself
      * only if the other was cancelled or was about a source that has since been replaced.
@@ -109,6 +144,9 @@ class GuideImporter(
         }
     }
 
+    /** How much of a guide there was at one address. */
+    private enum class Arrival { ALL, PART, NOTHING }
+
     /** One import for the source that [playlist] had when it was read. */
     private inner class Import(private val playlist: Playlist) {
         private val id = playlist.id
@@ -124,42 +162,108 @@ class GuideImporter(
             missing = staging.guideIds(id).toHashSet()
             // A guide can be large, and without channels to look up all of it would be thrown away.
             if (addresses.isEmpty() || missing.isEmpty()) return false
-            addresses.forEachIndexed { source, address -> load(source, address) }
+            val arrivals = addresses.mapIndexed { source, address -> load(source, address) }
             return db.withTransaction {
                 catalog.checkSource(id, playlist.secret)
                 // Servers also send complete guides that are empty or out of date.
                 val usable = staging.hasProgrammes(id)
                 if (usable) {
-                    staging.deleteProgrammes(id)
+                    if (arrivals.all { it == Arrival.ALL }) {
+                        staging.deleteProgrammes(id)
+                    } else {
+                        staging.deleteReplacedProgrammes(id)
+                        staging.deleteEndedProgrammes(id, from)
+                    }
                     staging.publishProgrammes(id)
-                    if (catalog.setGuideUpdated(id, playlist.secret, clock()) == 0) throw SourceChangedException()
+                    // One that was cut is still due, so it is tried again soon. An address that gives
+                    // nothing is often dead for good, and does not make the others load every time.
+                    if (Arrival.PART !in arrivals && catalog.setGuideUpdated(id, playlist.secret, clock()) == 0) {
+                        throw SourceChangedException()
+                    }
                 }
                 staging.clearProgrammes(id)
                 usable
             }
         }
 
-        /** Stages the usable programs of the guide at [address], or nothing if it does not arrive in full. */
-        private suspend fun load(source: Int, address: String) {
+        /** Stages the usable programs of the guide at [address], as far as it arrives. */
+        private suspend fun load(source: Int, address: String): Arrival {
+            // Named only by the number of the playlist, because the address can hold a login.
+            val file = File(folder, "$id")
             try {
-                http.load(
-                    loadingRequest(address),
-                    badLoginCodes = emptySet(),
-                    thrownByCaller = { null },
-                    formatError = { e, _ -> LoadError.NOT_A_PLAYLIST.takeIf { e is NotAGuideException } },
-                ) { body -> stage(source, body) }
-            } catch (e: LoadException) {
-                staging.clearProgrammes(id, source)
-                return
+                download(address, file)
+                return withContext(Dispatchers.IO) {
+                    file.source().buffer().use { stage(source, it) }
+                }
+            } catch (e: IOException) {
+                // It did not load, or the system has cleared the cache.
+                return Arrival.NOTHING
+            } finally {
+                file.delete()
             }
-            missing -= staging.stagedGuideIds(id, source).toSet()
         }
 
-        private suspend fun stage(source: Int, body: BufferedSource) {
+        /**
+         * Throws [LoadException] if nothing arrives. A download that breaks off or gets too large ends
+         * like a complete one: whether it is one shows in the content.
+         */
+        private suspend fun download(address: String, file: File) {
+            folder.mkdirs()
+            if (freeSpace() < MIN_FREE) throw LoadException(LoadError.STORAGE)
+            http.load(
+                loadingRequest(address),
+                badLoginCodes = emptySet(),
+                thrownByCaller = { null },
+                formatError = { e, _ -> LoadError.NOT_A_PLAYLIST.takeIf { e is NotAGuideException } },
+            ) { body ->
+                try {
+                    file.sink().use { save(body, it) }
+                } catch (e: IOException) {
+                    // Cancelling ends the reading like this too.
+                    currentCoroutineContext().ensureActive()
+                }
+            }
+        }
+
+        private suspend fun save(body: BufferedSource, file: Sink) {
+            val piece = Buffer()
+            val beginning = Buffer()
+            var size = 0L
+            var unchecked = 0L
+            while (size < maxSize) {
+                currentCoroutineContext().ensureActive()
+                val count = body.read(piece, PIECE)
+                if (count < 0) return
+                if (beginning.size < BEGINNING) {
+                    piece.copyTo(beginning)
+                    if (beginning.size >= BEGINNING) checkBeginning(beginning.copy())
+                }
+                file.write(piece, count)
+                size += count
+                unchecked += count
+                if (unchecked >= CHECK_EVERY) {
+                    unchecked = 0
+                    if (freeSpace() < MIN_FREE) return
+                }
+            }
+        }
+
+        /** Throws [NotAGuideException] for anything else, which could be a stream that never ends. */
+        private fun checkBeginning(beginning: Buffer) {
+            try {
+                XmltvInput(beginning).close()
+            } catch (e: IOException) {
+                // It does not end here, so this says nothing.
+            }
+        }
+
+        private suspend fun stage(source: Int, content: BufferedSource): Arrival {
             val neighbors = Neighbors()
+            val guide = Readable(parseXmltv(content))
             writeWhileLoading(::write) { batches ->
                 var batch = ArrayList<StagedProgramme>(BATCH)
-                for (entry in parseXmltv(body)) {
+                while (true) {
+                    val entry = guide.next() ?: break
                     currentCoroutineContext().ensureActive()
                     if (entry.channel !in missing || isImpossible(entry)) continue
                     neighbors.add(entry)
@@ -177,6 +281,8 @@ class GuideImporter(
                 staging.fillMissingStops(id, source)
                 staging.deleteUnusedProgrammes(id, source, from)
             }
+            missing -= staging.stagedGuideIds(id, source).toSet()
+            return guide.arrival
         }
 
         private fun isImpossible(entry: GuideEntry) =
@@ -213,6 +319,26 @@ class GuideImporter(
 
             fun rows(source: Int): List<StagedProgramme> = (before.entries + after.entries)
                 .map { (channel, start) -> endOnly(source, channel, start) }
+        }
+    }
+
+    /** The programs of [guide] up to the place where it breaks off. */
+    private class Readable(guide: Sequence<GuideEntry>) {
+        private val entries = guide.iterator()
+        private var isEmpty = true
+        private var isBroken = false
+
+        val arrival get() = if (!isBroken) Arrival.ALL else if (isEmpty) Arrival.NOTHING else Arrival.PART
+
+        /** Null at the end. Not to be called after that. */
+        fun next(): GuideEntry? = try {
+            if (entries.hasNext()) entries.next().also { isEmpty = false } else null
+        } catch (e: NotAGuideException) {
+            isBroken = true
+            null
+        } catch (e: IOException) {
+            isBroken = true
+            null
         }
     }
 }

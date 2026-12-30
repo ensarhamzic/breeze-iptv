@@ -1,6 +1,7 @@
 package io.github.ensarhamzic.breeze.data.xtream
 
 import io.github.ensarhamzic.breeze.data.db.ItemType
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
@@ -88,6 +89,110 @@ class XtreamClientTest {
             ),
             items(),
         )
+    }
+
+    // The short guide
+
+    private fun shortGuide(body: String): List<ShortProgramme> {
+        reply(body)
+        return runBlocking { client.shortGuide(login, "7") }
+    }
+
+    private fun base64(text: String) = Base64.getEncoder().encodeToString(text.toByteArray())
+
+    private fun listing(title: String, start: Any?, stop: Any?, more: String = "") =
+        "{\"id\":\"1\",\"title\":\"$title\",\"start_timestamp\":$start,\"stop_timestamp\":$stop$more}"
+
+    @Test fun reads_a_short_guide() {
+        val found = shortGuide(
+            "{\"epg_listings\":[" +
+                listing(base64("Vesti: Čačak"), "\"1800003600\"", "\"1800007200\"", ",\"channel_id\":null,\"extra\":[1]") + "," +
+                listing(base64("Now"), 1800000000, 1800003600) + "]}",
+        )
+
+        assertEquals(
+            listOf(
+                ShortProgramme(1_800_000_000_000, 1_800_003_600_000, "Now"),
+                ShortProgramme(1_800_003_600_000, 1_800_007_200_000, "Vesti: Čačak"),
+            ),
+            found,
+        )
+        val url = server.takeRequest().url
+        assertEquals("/player_api.php", url.encodedPath)
+        assertEquals(
+            listOf("get_short_epg", "7", "4", "demo", "secret"),
+            listOf("action", "stream_id", "limit", "username", "password").map(url::queryParameter),
+        )
+    }
+
+    @Test fun titles_are_only_decoded_when_all_of_them_are_encoded() {
+        fun titles(vararg titles: String) = shortGuide(
+            "{\"epg_listings\":[" + titles.withIndex().joinToString(",") { (i, title) -> listing(title, 100 + i, 101 + i) } + "]}",
+        ).map { it.title }
+
+        assertEquals(listOf("News", "Film"), titles("News", "Film"))
+        assertEquals(listOf("Football", "TV 5"), titles("Football", "TV 5"))
+        // "abcd" could be either, but its neighbor could not.
+        assertEquals(listOf("QUJD", "The Film"), titles("QUJD", "The Film"))
+        assertEquals(listOf("ABC", "Film"), titles("QUJD", base64("Film")))
+        assertEquals(listOf("Film"), titles(base64(" Film\n")))
+        assertEquals(1_000, titles("x y".repeat(2_000)).single().length)
+    }
+
+    @Test fun listings_without_a_title_or_a_time_are_left_out() {
+        val found = shortGuide(
+            "{\"epg_listings\":[" + listOf(
+                listing("", 100, 200), listing(" ", 100, 200),
+                "{\"title\":null,\"start_timestamp\":100,\"stop_timestamp\":200}",
+                listing("No start", null, 200), listing("No start", "\"\"", 200), listing("Zero", 0, 200),
+                "{\"title\":\"Only text\",\"start\":\"2026-12-30 12:00:00\",\"end\":\"2026-12-30 13:00:00\"}",
+                listing("Backwards", 300, 200), listing("Too late", 9223372036854775, 9223372036854775807),
+                "7", "null",
+                listing("Good one", 400, 500),
+            ).joinToString(",") + "]}",
+        )
+
+        assertEquals(listOf(ShortProgramme(400_000, 500_000, "Good one")), found)
+        assertEquals(emptyList<ShortProgramme>(), shortGuide("{\"epg_listings\":[" + listing(base64(" "), 100, 200) + "]}"))
+    }
+
+    @Test fun a_missing_end_is_found_in_another_way() {
+        val texts = ",\"start\":\"2026-12-30 12:00:00\",\"end\":\"2026-12-30 12:01:00\""
+        val found = shortGuide(
+            "{\"epg_listings\":[" + listOf(
+                listing("From the texts", 100, null, texts), listing("Until the next", 200, "\"\""), listing("The last", 300, null),
+            ).joinToString(",") + "]}",
+        )
+
+        assertEquals(
+            listOf(ShortProgramme(100_000, 160_000, "From the texts"), ShortProgramme(200_000, 300_000, "Until the next")), found,
+        )
+        val stop = shortGuide("{\"epg_listings\":[{\"title\":\"A b\",\"start_timestamp\":100,\"end_timestamp\":150}]}")
+        assertEquals(listOf(ShortProgramme(100_000, 150_000, "A b")), stop)
+    }
+
+    @Test fun a_channel_can_have_no_short_guide() {
+        for (body in listOf("{\"epg_listings\":[]}", "{\"epg_listings\":null}", "{\"epg_listings\":\"\"}", "{\"epg_listings\":{}}", "[]", "null")) {
+            assertEquals(body, emptyList<ShortProgramme>(), shortGuide(body))
+        }
+    }
+
+    @Test fun a_refused_login_for_the_short_guide_is_recognized() {
+        for (code in listOf(401, 403, 512)) {
+            reply("", code)
+            assertError(LoadError.BAD_LOGIN) { client.shortGuide(login, "7") }
+        }
+        for (user in listOf("{\"auth\":0}", "{\"auth\":\"0\"}", "{\"auth\":1,\"status\":\"Expired\"}", "{\"status\":\"Banned\"}")) {
+            reply("{\"user_info\":$user}")
+            assertError(LoadError.BAD_LOGIN) { client.shortGuide(login, "7") }
+        }
+        reply("", 500)
+        assertError(LoadError.UNREACHABLE) { client.shortGuide(login, "7") }
+        // The answer of a server that does not know the action.
+        reply("{\"user_info\":{\"auth\":1}}")
+        assertError(LoadError.NOT_A_PLAYLIST) { client.shortGuide(login, "7") }
+        reply("<html>")
+        assertError(LoadError.NOT_A_PLAYLIST) { client.shortGuide(login, "7") }
     }
 
     @Test fun each_type_has_its_actions_and_fields() {

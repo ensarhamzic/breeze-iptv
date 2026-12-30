@@ -184,8 +184,25 @@ interface StagingDao {
     @Query("SELECT EXISTS (SELECT 1 FROM StagedProgramme WHERE playlistId = :playlistId)")
     suspend fun hasProgrammes(playlistId: Long): Boolean
 
-    @Query("DELETE FROM Programme WHERE playlistId = :playlistId")
+    /** The whole guide, but not what was asked for one channel: a guide often has nothing about those. */
+    @Query("DELETE FROM Programme WHERE playlistId = :playlistId AND NOT $IS_OF_STREAM")
     suspend fun deleteProgrammes(playlistId: Long)
+
+    /**
+     * For a guide that was cut: on each channel only the time that its staged programs are about, so
+     * that later ones stay.
+     */
+    @Query(
+        "DELETE FROM Programme WHERE playlistId = :playlistId " +
+            "AND start < (SELECT stop FROM StagedProgramme AS staged WHERE staged.playlistId = :playlistId " +
+            "AND staged.epgId = Programme.epgId ORDER BY staged.start DESC LIMIT 1) " +
+            "AND stop > (SELECT MIN(staged.start) FROM StagedProgramme AS staged WHERE staged.playlistId = :playlistId " +
+            "AND staged.epgId = Programme.epgId)",
+    )
+    suspend fun deleteReplacedProgrammes(playlistId: Long)
+
+    @Query("DELETE FROM Programme WHERE playlistId = :playlistId AND stop <= :before")
+    suspend fun deleteEndedProgrammes(playlistId: Long, before: Long)
 
     @Query(
         "INSERT INTO Programme (playlistId, epgId, start, stop, title) " +
@@ -196,9 +213,6 @@ interface StagingDao {
 
     @Query("DELETE FROM StagedProgramme WHERE playlistId = :playlistId")
     suspend fun clearProgrammes(playlistId: Long)
-
-    @Query("DELETE FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source")
-    suspend fun clearProgrammes(playlistId: Long, source: Int)
 
     @Query("DELETE FROM StagedProgramme")
     suspend fun clearAllProgrammes()
