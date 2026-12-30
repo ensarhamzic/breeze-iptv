@@ -78,10 +78,7 @@ class PlaylistRepository(
         val account = check(checked)
         val playlist = row(id, name, checked, account)
         // As in [add]: once written, the caller has to learn that it was.
-        withContext(NonCancellable) {
-            dao.deleteAskedProgrammes(id)
-            dao.updatePlaylist(playlist)
-        }
+        withContext(NonCancellable) { dao.replaceSource(playlist) }
         return true
     }
 

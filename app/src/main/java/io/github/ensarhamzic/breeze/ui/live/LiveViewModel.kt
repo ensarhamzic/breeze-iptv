@@ -208,8 +208,10 @@ class LiveViewModel(
         }
 
     /** What it finds shows up in [programmes]. */
-    private suspend fun fillGaps() = combine(playlistId, visible.debounce(gapsWait), ::Pair).collectLatest { (id, channels) ->
+    private suspend fun fillGaps() = combine(playlistId, visible, ::Pair).collectLatest { (id, channels) ->
         val here = channels.filter { it.playlistId == id }
+        // Here and not with debounce, so that what waits is dropped as soon as the list moves.
+        delay(gapsWait)
         // Again every minute, because programs end.
         if (here.isNotEmpty()) minutes(clock).collect { gaps.fill(here) }
     }

@@ -24,6 +24,8 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -102,7 +104,10 @@ class GuideGaps(
         repeat(MOST_AT_ONCE) {
             launch {
                 // Taken only when it is its turn, so that they go from the top to the bottom.
-                while (waiting.isNotEmpty()) inTurn(isUrgent = false) { waiting.poll()?.let { ask(it, isPlaying = false) } }
+                while (waiting.isNotEmpty()) inTurn(isUrgent = false) {
+                    currentCoroutineContext().ensureActive()
+                    waiting.poll()?.let { ask(it, isPlaying = false) }
+                }
             }
         }
     }

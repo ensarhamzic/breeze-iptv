@@ -11,6 +11,7 @@ import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.data.db.Shelf
 import io.github.ensarhamzic.breeze.data.db.Watch
 import io.github.ensarhamzic.breeze.data.db.items
+import io.github.ensarhamzic.breeze.data.db.nowNextOn
 import io.github.ensarhamzic.breeze.data.db.streamGuideId
 import io.github.ensarhamzic.breeze.data.refresh.RefreshState
 import io.github.ensarhamzic.breeze.data.refresh.Shrunk
@@ -504,6 +505,55 @@ class LiveViewModelTest {
         waitUntil("the program") { live.title("b") == "Short" }
         assertEquals("On a", live.title("a"))
         assertEquals(listOf("get_short_epg"), app.requests)
+    }
+
+    @Test fun nothing_more_is_asked_once_the_list_moves() {
+        val id = app.playlistWith(threeCategories)
+        val answer = Held(short())
+        app.reply = { answer() }
+        app.fillsGaps = true
+        val live = model()
+        live.awaitShelf(Shelf.All)
+        live.viewModelScope.launch { live.guide.collect {} }
+        live.showing(id, "a", "b", "c", "d")
+        pass(500)
+        waitUntil("two at a time") { app.requests.size == 2 }
+
+        live.showing(id, "x", "y")
+        answer.release()
+        val asked = { runBlocking { app.db.guideDao().nowNextOn(listOf("a", "b").map { channel(it).copy(playlistId = id) }, NOW).first() } }
+        waitUntil("what was asked is kept") { asked().values.all { it.now?.title == "Short" } }
+        pass(490)
+        Thread.sleep(100)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, app.requests.size)
+
+        pass(20)
+        waitUntil("the new ones") { live.title("x") == "Short" && live.title("y") == "Short" }
+        assertEquals(4, app.requests.size)
+    }
+
+    @Test fun a_minute_that_begins_while_the_list_moves_asks_nothing() {
+        val id = app.playlistWith(threeCategories)
+        programme(id, "a", NOW - HOUR, NOW + MINUTE, "First")
+        now = NOW + 58_000
+        app.reply = short
+        app.fillsGaps = true
+        val live = model()
+        live.awaitShelf(Shelf.All)
+        live.viewModelScope.launch { live.guide.collect {} }
+        live.showing(id, "a")
+        pass(1_000)
+        waitUntil("the first") { live.title("a") == "First" }
+
+        repeat(8) {
+            live.showing(id, "a", "x$it")
+            pass(400)
+            Thread.sleep(20)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(emptyList<String>(), app.requests)
     }
 
     @Test fun nothing_is_asked_while_nobody_looks() {

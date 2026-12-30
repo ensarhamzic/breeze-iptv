@@ -57,8 +57,8 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
 - Automatic every 24 h; can be 12 h, 48 h or manual only **[proposed]**
 - TV guide every 12 h, or again after 1 h if it failed or was cut off. "Manual only" means no automatic tries here either. **[proposed]**
 - The guide is downloaded to a temporary file first and read into the database after that, because some servers stop sending after a few seconds. The file is always deleted. **[after check]**
-- A guide that is cut off anyway is used as far as it goes: its channels get the new programs, but keep the later ones they already had, and the other channels keep their old guide. Only a complete guide replaces everything. A page that isn't a guide, or one without current programs, changes nothing. **[after check]**
-- With Xtream, the server is also asked about single channels that have no current program: the one that plays, and those on the screen once the list stands still. At most two requests at a time, one while something plays, and the same channel again only after 30 minutes. After three failures in a row or a refused login it stops until the app is started again. **[after check]**
+- A guide that is cut off anyway is used as far as it goes: its channels get the new programs, but keep the later ones they already had, and the other channels keep their old guide. Only a complete guide replaces everything. If a list names several guide addresses, a complete one counts more than a cut one, and the guide is complete once complete ones cover every channel. A page that isn't a guide, or one without current programs, changes nothing. **[after check]**
+- With Xtream, the server is also asked about single channels that have no current program: the one that plays, and those on the screen once the list stands still for half a second. When it moves, only requests already sent are finished. At most two requests at a time, one while something plays, and the same channel again only after 30 minutes. After three failures in a row or a refused login it stops until the app is started again. **[after check]**
 - Manual: pull the list down **[agreed that it exists]**
 - Android picks the exact moment for background work, so the interval isn't to the minute. An outdated list also refreshes when the app opens.
 - The old list keeps working until the new one has loaded completely. If a refresh fails or is cut off, the old one stays.
@@ -105,7 +105,7 @@ Android TV and remotes **[agreed]**, bundled lists or channels, accounts and a c
 | First load | the number of items loaded; with Xtream, channels appear before movies and series |
 | Refresh failed | the old list and a "Not updated since…" row with Retry |
 | Channel doesn't work | a message over the picture, Retry and Next channel |
-| No guide data | just the channel name, without an empty gap |
+| No guide data | just the channel name; with very large text the row keeps room for a program, so that nothing jumps |
 
 ## How it's built
 

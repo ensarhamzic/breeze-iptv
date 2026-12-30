@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.RoomRawQuery
+import androidx.room.Transaction
 import androidx.room.Update
 import io.github.ensarhamzic.breeze.data.searchText
 import kotlinx.coroutines.flow.Flow
@@ -65,6 +66,13 @@ interface CatalogDao {
 
     @Query("UPDATE Playlist SET guideTriedAt = :triedAt WHERE id = :id AND secret = :secret")
     suspend fun setGuideTried(id: Long, secret: ByteArray, triedAt: Long): Int
+
+    /** Gives [playlist] a new source, and forgets what the old one said about single channels. */
+    @Transaction
+    suspend fun replaceSource(playlist: Playlist) {
+        deleteAskedProgrammes(playlist.id)
+        updatePlaylist(playlist)
+    }
 
     /** What was asked for one channel. Another server can have another channel under the same key. */
     @Query("DELETE FROM Programme WHERE playlistId = :id AND $IS_OF_STREAM")

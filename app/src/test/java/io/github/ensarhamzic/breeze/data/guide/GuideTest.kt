@@ -434,15 +434,50 @@ class GuideTest {
         assertEquals(listOf("a New", "b Old"), titles())
     }
 
-    @Test fun one_cut_address_makes_the_whole_guide_incomplete() = runBlocking {
+    @Test fun a_complete_address_counts_more_than_a_cut_one_before_it() = runBlocking {
         val id = addM3u("a", "b", guideUrls = listOf("/cut", "/good").map { server.url(it).toString() })
-        reply(guide(programme("a", 0.0, 1.0, "Cut")).substringBefore("</tv>"), "/cut")
-        reply(guide(programme("a", 0.0, 1.0, "Good"), programme("b", 0.0, 1.0, "Good")), "/good")
+        insert(Programme(id, "a", at(5.0), at(6.0), "Old later"))
+        reply(guide(programme("a", 0.0, 1.0, "Cut"), programme("a", 1.5, 2.0, "Cut")).substringBefore("</tv>"), "/cut")
+        reply(guide(programme("a", 0.0, 2.0, "Good"), programme("b", 0.0, 1.0, "Good")), "/good")
 
         assertTrue(importer.refresh(id))
 
-        assertEquals(listOf("a Cut", "b Good"), titles())
+        assertEquals(listOf("a Good", "b Good"), titles())
+        assertEquals("Nothing is missing", NOW, row(id).guideUpdatedAt)
+        assertEquals(emptyList<String>(), titles("StagedProgramme"))
+    }
+
+    @Test fun what_only_cut_addresses_have_comes_from_the_first_of_them() = runBlocking {
+        val urls = listOf("/cut1", "/cut2", "/good", "/cut3").map { server.url(it).toString() }
+        val id = addM3u("a", "b", "c", "d", guideUrls = urls)
+        fun cut(path: String, vararg channels: String) =
+            reply(guide(*Array(channels.size) { programme(channels[it], 0.0, 1.0, path) }).substringBefore("</tv>"), path)
+        cut("/cut1", "a", "b")
+        cut("/cut2", "b", "c", "a")
+        reply(guide(programme("a", 0.0, 1.0, "/good")), "/good")
+        cut("/cut3", "a", "c", "d")
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a /good", "b /cut1", "c /cut2", "d /cut3"), titles())
         assertNull(row(id).guideUpdatedAt)
+        assertEquals(emptyList<String>(), titles("StagedProgramme"))
+    }
+
+    @Test fun an_old_program_that_goes_on_after_a_cut_guide_stays_for_the_rest_of_it() = runBlocking {
+        val id = addXtream("a")
+        insert(
+            Programme(id, "a", at(-2.0), at(-1.0), "Old over"), Programme(id, "a", at(-1.0), at(1.0), "Old"),
+            Programme(id, "a", at(1.0), at(2.0), "Old later"),
+        )
+        reply(guide(programme("a", -2.0, -1.0, "New"), programme("a", -1.0, -0.5, "New")).substringBefore("</tv>"))
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a New", "a New", "a Old", "a Old later"), titles())
+        assertEquals(listOf(-1.0, -0.5, 1.0, 2.0), stops())
+        val now = nowNext(id, "a").getValue("a").now
+        assertEquals(Programme(id, "a", at(-0.5), at(1.0), "Old"), now)
     }
 
     /** The server gives up after a while, whatever has arrived, like the one this was found with. */
@@ -997,8 +1032,12 @@ class GuideTest {
         assertTrue(importer.refresh(id))
 
         assertEquals(listOf("a Good"), titles())
-        assertEquals("Asking a dead address every hour would load the good one again too", NOW, row(id).guideUpdatedAt)
+        assertNull("Nothing is known about b", row(id).guideUpdatedAt)
         assertEquals(2, requests.size)
+
+        reply(guide(programme("a", 0.0, 1.0, "Good"), programme("b", 0.0, 1.0, "Good")), "/good")
+        assertTrue(importer.refresh(id))
+        assertEquals("Nothing is missing, so the dead address does not matter", NOW, row(id).guideUpdatedAt)
     }
 
     // At the same time

@@ -233,7 +233,7 @@ class LiveScreenTest {
     }
 
     @Test @Config(fontScale = 2f) fun large_text_leaves_room_for_the_progress() {
-        val id = app.playlistWith(listOf(channel("1", epgId = "one"), channel("2", epgId = "two")))
+        val id = app.playlistWith(listOf(channel("1", epgId = "one"), channel("2", epgId = "two"), channel("3")))
         programme(id, "one", NOW - HOUR, NOW + HOUR, "Evening News")
         start()
         awaitText("Evening News")
@@ -244,6 +244,8 @@ class LiveScreenTest {
         assertTrue("${whole.bottom - title.bottom}", whole.bottom - title.bottom >= 9.dp + 7.dp)
         // It must not jump when the guide arrives.
         assertEquals(whole.height, row("Channel 2").getUnclippedBoundsInRoot().height)
+        // The server can be asked about a channel without a guide id too.
+        assertEquals(whole.height, row("Channel 3").getUnclippedBoundsInRoot().height)
     }
 
     @Test fun rows_are_equally_high_with_and_without_a_logo_and_a_program() {

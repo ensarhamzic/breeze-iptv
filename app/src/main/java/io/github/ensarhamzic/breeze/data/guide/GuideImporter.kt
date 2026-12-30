@@ -144,9 +144,6 @@ class GuideImporter(
         }
     }
 
-    /** How much of a guide there was at one address. */
-    private enum class Arrival { ALL, PART, NOTHING }
-
     /** One import for the source that [playlist] had when it was read. */
     private inner class Import(private val playlist: Playlist) {
         private val id = playlist.id
@@ -154,7 +151,7 @@ class GuideImporter(
         private val from = now - keptBefore
         private val to = now + keptAfter
 
-        /** The guide ids of the channels that no address had programs for yet. */
+        /** The guide ids of the channels that no complete guide had programs for yet. */
         private lateinit var missing: MutableSet<String>
 
         suspend fun run(): Boolean {
@@ -162,22 +159,30 @@ class GuideImporter(
             missing = staging.guideIds(id).toHashSet()
             // A guide can be large, and without channels to look up all of it would be thrown away.
             if (addresses.isEmpty() || missing.isEmpty()) return false
-            val arrivals = addresses.mapIndexed { source, address -> load(source, address) }
+            var isComplete = true
+            addresses.forEachIndexed { source, address ->
+                if (!load(source, address, hasOthers = addresses.size > 1)) isComplete = false
+            }
+            // Then what failed or was cut makes no difference.
+            if (missing.isEmpty()) isComplete = true
             return db.withTransaction {
                 catalog.checkSource(id, playlist.secret)
+                // The channels that no complete guide has get what there is of a cut one.
+                staging.deleteUnneededCut(id)
+                staging.takeCutBack(id)
                 // Servers also send complete guides that are empty or out of date.
                 val usable = staging.hasProgrammes(id)
                 if (usable) {
-                    if (arrivals.all { it == Arrival.ALL }) {
+                    if (isComplete) {
                         staging.deleteProgrammes(id)
                     } else {
+                        staging.shortenReplacedProgrammes(id)
                         staging.deleteReplacedProgrammes(id)
                         staging.deleteEndedProgrammes(id, from)
                     }
                     staging.publishProgrammes(id)
-                    // One that was cut is still due, so it is tried again soon. An address that gives
-                    // nothing is often dead for good, and does not make the others load every time.
-                    if (Arrival.PART !in arrivals && catalog.setGuideUpdated(id, playlist.secret, clock()) == 0) {
+                    // An incomplete one is still due, so it is tried again soon.
+                    if (isComplete && catalog.setGuideUpdated(id, playlist.secret, clock()) == 0) {
                         throw SourceChangedException()
                     }
                 }
@@ -186,18 +191,21 @@ class GuideImporter(
             }
         }
 
-        /** Stages the usable programs of the guide at [address], as far as it arrives. */
-        private suspend fun load(source: Int, address: String): Arrival {
+        /**
+         * Stages the usable programs of the guide at [address], as far as it arrives. Returns whether that
+         * is all of it.
+         */
+        private suspend fun load(source: Int, address: String, hasOthers: Boolean): Boolean {
             // Named only by the number of the playlist, because the address can hold a login.
             val file = File(folder, "$id")
             try {
                 download(address, file)
                 return withContext(Dispatchers.IO) {
-                    file.source().buffer().use { stage(source, it) }
+                    file.source().buffer().use { stage(source, it, hasOthers) }
                 }
             } catch (e: IOException) {
                 // It did not load, or the system has cleared the cache.
-                return Arrival.NOTHING
+                return false
             } finally {
                 file.delete()
             }
@@ -257,7 +265,7 @@ class GuideImporter(
             }
         }
 
-        private suspend fun stage(source: Int, content: BufferedSource): Arrival {
+        private suspend fun stage(source: Int, content: BufferedSource, hasOthers: Boolean): Boolean {
             val neighbors = Neighbors()
             val guide = Readable(parseXmltv(content))
             writeWhileLoading(::write) { batches ->
@@ -280,9 +288,13 @@ class GuideImporter(
                 staging.addProgrammes(neighbors.rows(source))
                 staging.fillMissingStops(id, source)
                 staging.deleteUnusedProgrammes(id, source, from)
+                if (guide.isBroken && hasOthers) {
+                    staging.deleteAlreadyCut(id, source)
+                    staging.setCutAside(id, source)
+                }
             }
-            missing -= staging.stagedGuideIds(id, source).toSet()
-            return guide.arrival
+            if (!guide.isBroken) missing -= staging.stagedGuideIds(id, source).toSet()
+            return !guide.isBroken
         }
 
         private fun isImpossible(entry: GuideEntry) =
@@ -325,14 +337,14 @@ class GuideImporter(
     /** The programs of [guide] up to the place where it breaks off. */
     private class Readable(guide: Sequence<GuideEntry>) {
         private val entries = guide.iterator()
-        private var isEmpty = true
-        private var isBroken = false
 
-        val arrival get() = if (!isBroken) Arrival.ALL else if (isEmpty) Arrival.NOTHING else Arrival.PART
+        /** Known at the end. */
+        var isBroken = false
+            private set
 
         /** Null at the end. Not to be called after that. */
         fun next(): GuideEntry? = try {
-            if (entries.hasNext()) entries.next().also { isEmpty = false } else null
+            if (entries.hasNext()) entries.next() else null
         } catch (e: NotAGuideException) {
             isBroken = true
             null

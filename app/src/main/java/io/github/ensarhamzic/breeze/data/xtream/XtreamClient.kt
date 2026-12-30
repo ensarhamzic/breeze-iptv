@@ -267,11 +267,14 @@ class XtreamClient(
         val titles = decoded(listings.map { it["title"].orEmpty().trim() })
         return listings.mapIndexedNotNull { i, fields ->
             val start = seconds(fields["start_timestamp"]) ?: return@mapIndexedNotNull null
-            val stop = seconds(fields["stop_timestamp"]) ?: seconds(fields["end_timestamp"])
-                ?: lengthInTexts(fields)?.let { start + it }
-                ?: seconds(listings.getOrNull(i + 1)?.get("start_timestamp"))
+            val stop = sequence {
+                yield(seconds(fields["stop_timestamp"]))
+                yield(seconds(fields["end_timestamp"]))
+                yield(lengthInTexts(fields)?.let { start + it })
+                yield(seconds(listings.getOrNull(i + 1)?.get("start_timestamp")))
+            }.firstOrNull { it != null && it > start }
             val title = titles[i].take(MAX_TITLE).trim()
-            if (stop == null || stop <= start || title.isEmpty()) null else ShortProgramme(start * 1_000, stop * 1_000, title)
+            if (stop == null || title.isEmpty()) null else ShortProgramme(start * 1_000, stop * 1_000, title)
         }
     }
 

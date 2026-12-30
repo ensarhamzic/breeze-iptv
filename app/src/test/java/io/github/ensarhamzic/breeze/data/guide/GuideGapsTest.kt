@@ -18,6 +18,7 @@ import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import io.github.ensarhamzic.breeze.ui.FakeSecretBox
 import io.github.ensarhamzic.breeze.ui.channel
+import android.database.SQLException
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
@@ -40,6 +41,7 @@ import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -202,6 +204,18 @@ class GuideGapsTest {
         gaps.fillPlaying(item)
 
         assertEquals(emptyList<String>(), asked)
+    }
+
+    @Test fun a_new_source_that_cannot_be_saved_forgets_nothing() = runBlocking {
+        val (channel) = on("1")
+        gaps.fill(listOf(channel))
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail BEFORE UPDATE ON Playlist BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+
+        assertThrows(SQLException::class.java) { runBlocking { playlists.edit(id, "Demo", login("changed")) } }
+
+        assertEquals("On 1", title(channel))
     }
 
     // How often

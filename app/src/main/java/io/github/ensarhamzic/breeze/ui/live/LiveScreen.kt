@@ -427,7 +427,8 @@ private fun Channels(
                     ),
                 programme = guide.programmes[channel.key]?.now,
                 at = guide.at,
-                mayHaveGuide = channel.epgId != null,
+                // The server of an Xtream playlist is asked about every channel, and only M3U ones have an address.
+                mayHaveGuide = channel.epgId != null || channel.url == null,
                 isPlaying = isPlaying,
                 trailing = if (state.shelf == Shelf.Recent) ({ RemoveButton { live.removeRecent(channel) } }) else null,
             )

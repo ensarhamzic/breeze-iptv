@@ -146,7 +146,7 @@ class XtreamClientTest {
                 "{\"title\":null,\"start_timestamp\":100,\"stop_timestamp\":200}",
                 listing("No start", null, 200), listing("No start", "\"\"", 200), listing("Zero", 0, 200),
                 "{\"title\":\"Only text\",\"start\":\"2026-12-30 12:00:00\",\"end\":\"2026-12-30 13:00:00\"}",
-                listing("Backwards", 300, 200), listing("Too late", 9223372036854775, 9223372036854775807),
+                listing("Too late", 9223372036854775, 9223372036854775807),
                 "7", "null",
                 listing("Good one", 400, 500),
             ).joinToString(",") + "]}",
@@ -154,6 +154,7 @@ class XtreamClientTest {
 
         assertEquals(listOf(ShortProgramme(400_000, 500_000, "Good one")), found)
         assertEquals(emptyList<ShortProgramme>(), shortGuide("{\"epg_listings\":[" + listing(base64(" "), 100, 200) + "]}"))
+        assertEquals(emptyList<ShortProgramme>(), shortGuide("{\"epg_listings\":[" + listing("Backwards", 300, 200) + "]}"))
     }
 
     @Test fun a_missing_end_is_found_in_another_way() {
@@ -169,6 +170,18 @@ class XtreamClientTest {
         )
         val stop = shortGuide("{\"epg_listings\":[{\"title\":\"A b\",\"start_timestamp\":100,\"end_timestamp\":150}]}")
         assertEquals(listOf(ShortProgramme(100_000, 150_000, "A b")), stop)
+    }
+
+    @Test fun an_impossible_end_does_not_hide_a_good_one() {
+        val texts = ",\"start\":\"2026-12-30 12:00:00\",\"end\":\"2026-12-30 12:01:00\""
+        val found = shortGuide(
+            "{\"epg_listings\":[" + listOf(
+                listing("Other field", 100, 100, ",\"end_timestamp\":150"), listing("From the texts", 200, 5, texts),
+                listing("Until the next", 300, 300), listing("The last", 400, 450),
+            ).joinToString(",") + "]}",
+        )
+
+        assertEquals(listOf(100L to 150L, 200L to 260L, 300L to 400L, 400L to 450L), found.map { it.start / 1_000 to it.stop / 1_000 })
     }
 
     @Test fun a_channel_can_have_no_short_guide() {

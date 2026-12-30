@@ -120,9 +120,9 @@ class TestApp(folder: File) : AutoCloseable {
                 return real.insertPlaylist(playlist)
             }
 
-            override suspend fun updatePlaylist(playlist: Playlist) {
+            override suspend fun replaceSource(playlist: Playlist) {
                 beforeWrite()
-                real.updatePlaylist(playlist)
+                real.replaceSource(playlist)
             }
         }
         playlists = PlaylistRepository(dao, box, settings, xtream, m3u)

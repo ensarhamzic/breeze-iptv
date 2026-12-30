@@ -188,6 +188,45 @@ interface StagingDao {
     @Query("DELETE FROM Programme WHERE playlistId = :playlistId AND NOT $IS_OF_STREAM")
     suspend fun deleteProgrammes(playlistId: Long)
 
+    // Until all addresses are loaded, the programs from a cut one are kept under another id, because a
+    // later address can have the whole channel. No real id has capital letters.
+
+    /** Of two cut addresses, the first one keeps the channel. */
+    @Query(
+        "DELETE FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source AND EXISTS " +
+            "(SELECT 1 FROM StagedProgramme AS cut WHERE cut.playlistId = :playlistId " +
+            "AND cut.epgId = 'Cut:' || StagedProgramme.epgId)",
+    )
+    suspend fun deleteAlreadyCut(playlistId: Long, source: Int)
+
+    @Query("UPDATE StagedProgramme SET epgId = 'Cut:' || epgId WHERE playlistId = :playlistId AND source = :source")
+    suspend fun setCutAside(playlistId: Long, source: Int)
+
+    @Query(
+        "DELETE FROM StagedProgramme WHERE playlistId = :playlistId AND epgId GLOB 'Cut:*' AND EXISTS " +
+            "(SELECT 1 FROM StagedProgramme AS whole WHERE whole.playlistId = :playlistId " +
+            "AND whole.epgId = substr(StagedProgramme.epgId, 5))",
+    )
+    suspend fun deleteUnneededCut(playlistId: Long)
+
+    /** After [deleteUnneededCut]. */
+    @Query("UPDATE StagedProgramme SET epgId = substr(epgId, 5) WHERE playlistId = :playlistId AND epgId GLOB 'Cut:*'")
+    suspend fun takeCutBack(playlistId: Long)
+
+    /**
+     * For a guide that was cut: an old program that goes on after the last new one begins where that one
+     * ends. Comes before [deleteReplacedProgrammes], which would remove it.
+     */
+    @Query(
+        "UPDATE OR IGNORE Programme SET start = (SELECT stop FROM StagedProgramme AS staged " +
+            "WHERE staged.playlistId = :playlistId AND staged.epgId = Programme.epgId ORDER BY staged.start DESC LIMIT 1) " +
+            "WHERE playlistId = :playlistId AND start < (SELECT stop FROM StagedProgramme AS staged " +
+            "WHERE staged.playlistId = :playlistId AND staged.epgId = Programme.epgId ORDER BY staged.start DESC LIMIT 1) " +
+            "AND stop > (SELECT stop FROM StagedProgramme AS staged " +
+            "WHERE staged.playlistId = :playlistId AND staged.epgId = Programme.epgId ORDER BY staged.start DESC LIMIT 1)",
+    )
+    suspend fun shortenReplacedProgrammes(playlistId: Long)
+
     /**
      * For a guide that was cut: on each channel only the time that its staged programs are about, so
      * that later ones stay.
