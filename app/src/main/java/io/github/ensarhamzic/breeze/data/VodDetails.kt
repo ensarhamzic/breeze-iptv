@@ -4,7 +4,9 @@ import io.github.ensarhamzic.breeze.data.db.CatalogDao
 import io.github.ensarhamzic.breeze.data.db.Episode
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType
+import io.github.ensarhamzic.breeze.data.db.Playlist
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
+import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
 import io.github.ensarhamzic.breeze.data.playlist.Source
 import io.github.ensarhamzic.breeze.data.playlist.StreamUrls
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
@@ -28,17 +30,31 @@ class VodDetails(
     private val playlists: PlaylistRepository,
     private val xtream: XtreamClient,
 ) {
-    private val remembered = object : LinkedHashMap<String, Facts>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: Map.Entry<String, Facts>) = size > REMEMBERED
+    /** Another server can have another movie under the same key, and another account another language. */
+    private class Told(val source: Source, val facts: Facts)
+
+    private val remembered = object : LinkedHashMap<String, Told>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, Told>) = size > REMEMBERED
     }
 
     private fun name(item: Item) = "${item.playlistId} ${item.type} ${item.key}"
 
-    fun known(item: Item): Facts? = synchronized(remembered) { remembered[name(item)] }
+    /** What the server said earlier, unless the playlist has another source since then. */
+    suspend fun known(item: Item): Facts? {
+        val told = synchronized(remembered) { remembered[name(item)] } ?: return null
+        return told.facts.takeIf { catalog.playlist(item.playlistId)?.let { source(it) } == told.source }
+    }
+
+    /** Null if the login can't be read. */
+    suspend fun source(playlist: Playlist): Source? = try {
+        playlists.source(playlist)
+    } catch (e: SecretLostException) {
+        null
+    }
 
     /**
      * Returns null for a playlist whose list already says everything. Throws what [XtreamClient] throws,
-     * and [io.github.ensarhamzic.breeze.data.playlist.SecretLostException].
+     * and [SecretLostException].
      */
     suspend fun ask(item: Item): Facts? {
         val playlist = catalog.playlist(item.playlistId) ?: return null
@@ -57,7 +73,7 @@ class VodDetails(
         } else {
             with(xtream.movie(login, item.key)) { Facts(plot, genre, year, rating, cast, durationSec) }
         }
-        synchronized(remembered) { remembered[name(item)] = facts }
+        synchronized(remembered) { remembered[name(item)] = Told(source, facts) }
         return facts
     }
 }

@@ -88,7 +88,11 @@ class DetailViewModel(
     /** The playlist does not have it any more. */
     val isGone: StateFlow<Boolean> = mutableGone.asStateFlow()
 
-    private val facts = MutableStateFlow<Facts?>(null)
+    /** What the server said, if it did. */
+    private class Told(val facts: Facts?)
+
+    /** Null until it is known whether it said something earlier, so that the page does not change right after it opens. */
+    private val told = MutableStateFlow<Told?>(null)
     private val asking = MutableStateFlow(Asking.ASKING)
     private val chosenSeason = MutableStateFlow<Int?>(null)
 
@@ -101,15 +105,15 @@ class DetailViewModel(
 
     /** Null until what the database knows is read. */
     val state: StateFlow<DetailState?> = combine(
-        item.filterNotNull().distinctUntilChanged().flatMapLatest(::stored), facts, asking, chosenSeason,
-    ) { stored, facts, asking, chosen ->
+        item.filterNotNull().distinctUntilChanged().flatMapLatest(::stored), told.filterNotNull(), asking, chosenSeason,
+    ) { stored, told, asking, chosen ->
         val main = if (type == ItemType.SERIES) {
             episodeToPlay(stored.seasons.values.flatten(), stored.watches)?.let { (episode, resumeMs) -> ToPlay(episode, resumeMs) }
         } else {
             ToPlay(null, stored.watches.firstOrNull()?.resumeMs ?: 0)
         }
         DetailState(
-            stored.item, stored.isFavorite, facts, asking, stored.seasons,
+            stored.item, stored.isFavorite, told.facts, asking, stored.seasons,
             season = chosen?.takeIf { it in stored.seasons } ?: main?.episode?.season,
             watches = stored.watches.associateBy { it.episodeKey },
             main = main,
@@ -139,7 +143,15 @@ class DetailViewModel(
     private var loading: Job? = null
 
     init {
-        load()
+        viewModelScope.launch {
+            playlists.active.retryUnreadable().filterNotNull().distinctUntilChanged { old, new -> old.id == new.id && old.secret.contentEquals(new.secret) }
+                .map { it.id to details.source(it) }.distinctUntilChanged()
+                .collect {
+                    // The old source may have said something else about this key.
+                    if (told.value != null) told.value = Told(null)
+                    load()
+                }
+        }
         viewModelScope.launch { found.collect { mutableGone.value = it == null } }
     }
 
@@ -148,13 +160,12 @@ class DetailViewModel(
         loading?.cancel()
         loading = viewModelScope.launch {
             val item = item.filterNotNull().first()
-            if (facts.value == null) facts.value = details.known(item)
+            if (told.value?.facts == null) told.value = Told(details.known(item))
             asking.value = Asking.ASKING
             asking.value = try {
-                details.ask(item)?.let { facts.value = it }
+                details.ask(item)?.let { told.value = Told(it) }
                 // Or it would seem for a moment that there are no episodes.
-                val hasEpisodes = type == ItemType.SERIES && catalog.episodes(item.playlistId, item.key).first().isNotEmpty()
-                if (hasEpisodes) state.first { it != null && it.seasons.isNotEmpty() }
+                if (hasEpisodes(item)) state.first { it != null && it.seasons.isNotEmpty() }
                 Asking.DONE
             } catch (e: CancellationException) {
                 throw e
@@ -170,7 +181,13 @@ class DetailViewModel(
     }
 
     /** Nothing is missing on the page if this is only a second look. */
-    private fun failed(item: Item) = if (details.known(item) != null) Asking.DONE else Asking.FAILED
+    private suspend fun failed(item: Item): Asking {
+        val isComplete = told.value?.facts != null && (type != ItemType.SERIES || hasEpisodes(item))
+        return if (isComplete) Asking.DONE else Asking.FAILED
+    }
+
+    private suspend fun hasEpisodes(item: Item) =
+        type == ItemType.SERIES && catalog.episodes(item.playlistId, item.key).first().isNotEmpty()
 
     fun choose(season: Int) {
         chosenSeason.value = season

@@ -6,9 +6,11 @@ import io.github.ensarhamzic.breeze.data.db.ItemType.MOVIE
 import io.github.ensarhamzic.breeze.data.db.ItemType.SERIES
 import io.github.ensarhamzic.breeze.data.db.Shelf
 import io.github.ensarhamzic.breeze.data.playlist.Source
+import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
 import io.github.ensarhamzic.breeze.playback.Playable
 import io.github.ensarhamzic.breeze.ui.Held
 import io.github.ensarhamzic.breeze.ui.TestApp
+import io.github.ensarhamzic.breeze.ui.account
 import io.github.ensarhamzic.breeze.ui.channel
 import io.github.ensarhamzic.breeze.ui.movie
 import io.github.ensarhamzic.breeze.ui.response
@@ -131,6 +133,60 @@ class VodViewModelTest {
         waitUntil("the second question") { app.requests.size == 2 }
         waitUntil("its end") { again.state.value?.asking != Asking.ASKING }
         assertEquals("What is known is enough", Asking.DONE, again.state.value?.asking)
+    }
+
+    private fun newLogin(id: Long) = runBlocking {
+        app.reply = { account() }
+        app.playlists.edit(id, "Home", Source.Xtream(XtreamLogin(app.address, "demo", "other")))
+    }
+
+    @Test fun what_an_old_login_was_told_is_forgotten() {
+        val film = movie("m")
+        val id = app.playlistWith(listOf(film))
+        app.reply = { response("""{"info":{"plot":"About it."}}""") }
+        page(film).loaded()
+
+        newLogin(id)
+        app.reply = { response("", 500) }
+        val again = page(film)
+        waitUntil("the failure") { again.state.value?.asking == Asking.FAILED }
+        assertNull(again.state.value?.facts)
+    }
+
+    @Test fun an_open_page_asks_again_after_a_new_login() {
+        val film = movie("m")
+        val id = app.playlistWith(listOf(film))
+        app.reply = { response("""{"info":{"plot":"About it."}}""") }
+        val page = page(film)
+        page.loaded()
+
+        newLogin(id)
+        app.reply = { response("""{"info":{"plot":"Another one."}}""") }
+        waitUntil("the new answer") { page.state.value?.facts?.plot == "Another one." }
+    }
+
+    @Test fun a_new_name_alone_forgets_nothing() {
+        val film = movie("m")
+        val id = app.playlistWith(listOf(film))
+        app.reply = { response("""{"info":{"plot":"About it."}}""") }
+        page(film).loaded()
+        runBlocking { app.playlists.edit(id, "Other", Source.Xtream(XtreamLogin(app.address, "demo", "secret"))) }
+        app.reply = Held(response("", 500))
+        assertEquals("About it.", page(film).state.value?.facts?.plot)
+        (app.reply as Held).release()
+    }
+
+    @Test fun a_series_without_episodes_can_be_asked_for_again() {
+        val show = series("s")
+        app.playlistWith(listOf(show))
+        app.reply = { response("""{"info":{"plot":"About it."},"episodes":[]}""") }
+        val page = page(show)
+        assertEquals("About it.", page.loaded().facts?.plot)
+
+        app.reply = { response("", 500) }
+        page.load()
+        waitUntil("the failure") { page.state.value?.asking == Asking.FAILED }
+        assertEquals("About it.", page.state.value?.facts?.plot)
     }
 
     @Test fun episodes_stay_when_the_next_answer_has_none() {
