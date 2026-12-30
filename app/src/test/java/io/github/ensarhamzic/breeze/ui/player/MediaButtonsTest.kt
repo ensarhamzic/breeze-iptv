@@ -33,12 +33,12 @@ class MediaButtonsTest {
     @get:Rule val folder = TemporaryFolder()
 
     private lateinit var app: TestApp
-    private lateinit var model: PlayerViewModel
+    /** Made at its first use, after the playlist: a late "no playlist is active" would close what plays. */
+    private val model by lazy { app.player() }
     private val context = RuntimeEnvironment.getApplication()
 
     @Before fun open() {
         app = TestApp(folder.root)
-        model = app.player()
     }
 
     @After fun close() = app.close()

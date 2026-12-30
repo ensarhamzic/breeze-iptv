@@ -44,18 +44,22 @@ class PlayerViewModelTest {
     @get:Rule val folder = TemporaryFolder()
 
     private lateinit var app: TestApp
-    private lateinit var player: PlayerViewModel
     private var id = 0L
 
     /** Stands for the screen, which is what some values are read for. */
     private val watcher = Job()
 
+    /** Made at its first use, after the playlist: a late "no playlist is active" would close what plays. */
+    private val player by lazy {
+        app.player { NOW + SystemClock.uptimeMillis() }.also {
+            val scope = CoroutineScope(Dispatchers.Main + watcher)
+            scope.launch { it.guide.collect {} }
+            scope.launch { it.isFavorite.collect {} }
+        }
+    }
+
     @Before fun open() {
         app = TestApp(folder.root)
-        player = app.player { NOW + SystemClock.uptimeMillis() }
-        val scope = CoroutineScope(Dispatchers.Main + watcher)
-        scope.launch { player.guide.collect {} }
-        scope.launch { player.isFavorite.collect {} }
     }
 
     @After fun close() {

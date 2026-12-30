@@ -39,7 +39,8 @@ class WatchVodTest {
     @get:Rule val folder = TemporaryFolder()
 
     private lateinit var app: TestApp
-    private lateinit var player: PlayerViewModel
+    /** Made at its first use, after the playlist: a late "no playlist is active" would close what plays. */
+    private val player by lazy { app.player { NOW + SystemClock.uptimeMillis() } }
     private var id = 0L
     private lateinit var film: Item
     private lateinit var show: Item
@@ -48,7 +49,6 @@ class WatchVodTest {
     @Before fun open() {
         app = TestApp(folder.root)
         app.stream.durationMs = HOUR_MS
-        player = app.player { NOW + SystemClock.uptimeMillis() }
         id = app.playlistWith(listOf(channel("1"), movie("m"), series("s")))
         film = movie("m").copy(playlistId = id)
         show = series("s").copy(playlistId = id)
