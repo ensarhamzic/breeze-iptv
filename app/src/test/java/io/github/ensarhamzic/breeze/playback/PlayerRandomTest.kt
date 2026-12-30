@@ -51,7 +51,7 @@ class PlayerRandomTest {
         fun randomItem(): Playable {
             val live = random.nextBoolean()
             val key = "${random.nextInt(3)}"
-            return Playable(1, if (live) ItemType.LIVE else ItemType.MOVIE, key, title = key, url = "http://example.test:8080/$key.ts")
+            return Playable(1, if (live) ItemType.LIVE else ItemType.MOVIE, key, url = "http://example.test:8080/$key.ts")
         }
 
         fun answer(open: FakePlayer.Open) {

@@ -50,9 +50,11 @@ class CatchUpScreenTest : PlayerTest() {
     /** What is on: from two days ago, an hour each and [NOW] in the middle of one. */
     private fun startWithPrograms(first: Item = archived()): Long {
         val id = start(first, channel("2"))
-        for (hours in -40..5) insert(id, NOW + hours * HOUR - HOUR / 2, "Show $hours")
+        for (hours in -40..5) insert(id, startOf("Show $hours"), "Show $hours")
         return id
     }
+
+    private fun startOf(show: String) = NOW + show.substringAfter(' ').toInt() * HOUR - HOUR / 2
 
     private fun insert(id: Long, from: Long, title: String) = app.db.openHelper.writableDatabase.execSQL(
         "INSERT INTO Programme (playlistId, epgId, start, stop, title) VALUES (?, 'one', ?, ?, ?)",
@@ -76,7 +78,7 @@ class CatchUpScreenTest : PlayerTest() {
     private fun playPast(title: String) {
         rule.onNode(programs).performScrollToNode(hasText(title))
         rule.onNode(program(title)).performClick()
-        await("$title plays") { app.stream.isOpen && app.stream.opens.last().item.past?.title == title }
+        await("$title plays") { app.stream.isOpen && startOf(title) == app.stream.opens.last().item.past?.start }
         pass(500)
     }
 
@@ -146,7 +148,7 @@ class CatchUpScreenTest : PlayerTest() {
         button("Back to live").performClick()
         await("live again") { app.stream.opens.size == 2 && app.stream.isOpen }
         assertNull(app.stream.opens.last().item.past)
-        assertEquals("Channel 1", app.stream.opens.last().item.title)
+        assertTrue(isOpen("Channel 1"))
         assertEquals(1, app.stream.mostOpen)
     }
 
@@ -196,7 +198,7 @@ class CatchUpScreenTest : PlayerTest() {
         awaitText("Show -2")
         assertTrue(hasButton("Back to live"))
         button("Play next").performClick()
-        await("the next one") { app.stream.isOpen && app.stream.opens.last().item.past?.title == "Show -2" }
+        await("the next one") { app.stream.isOpen && startOf("Show -2") == app.stream.opens.last().item.past?.start }
     }
 
     @Test fun what_catches_up_with_the_channel_goes_back_to_it() {
@@ -240,7 +242,7 @@ class CatchUpScreenTest : PlayerTest() {
         app.stream.onOpen = { app.stream.ready() }
         button("Retry").performClick()
         await("it plays") { state() == PlayState.Playing }
-        assertEquals("Show 0", app.stream.opens.last().item.past?.title)
+        assertEquals(startOf("Show 0"), app.stream.opens.last().item.past?.start)
         assertTrue("$place", place > 0 && app.controller.progress.value.positionMs >= place)
     }
 
@@ -250,7 +252,7 @@ class CatchUpScreenTest : PlayerTest() {
         awaitText("The connection was lost.")
         assertTrue(hasButton("Retry") && hasButton("Back to live"))
         assertFalse(app.stream.isOpen)
-        assertEquals("The channel was not opened", "Show 0", app.stream.opens.last().item.past?.title)
+        assertEquals("The channel was not opened", startOf("Show 0"), app.stream.opens.last().item.past?.start)
     }
 
     @Test fun a_program_that_is_gone_leads_back_to_the_channel() {

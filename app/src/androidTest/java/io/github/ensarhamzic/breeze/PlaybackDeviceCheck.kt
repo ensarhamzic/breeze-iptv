@@ -133,10 +133,10 @@ class PlaybackDeviceCheck {
     }
 
     private fun live(key: String, folder: String = "live/demo/secret", ext: String = ".ts", login: String = "") =
-        Playable(1, ItemType.LIVE, key, title = key, url = "http://$login$host:8090/$folder/$key$ext")
+        Playable(1, ItemType.LIVE, key, url = "http://$login$host:8090/$folder/$key$ext")
 
     private fun movie(key: String, ext: String = ".mkv") =
-        Playable(1, ItemType.MOVIE, key, title = key, url = "http://$host:8090/movie/demo/secret/$key$ext")
+        Playable(1, ItemType.MOVIE, key, url = "http://$host:8090/movie/demo/secret/$key$ext")
 
     private val state: PlayState get() = controller.state.value
 

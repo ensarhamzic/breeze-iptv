@@ -109,7 +109,13 @@ abstract class PlayerTest {
 
     protected fun play(name: String = "Channel 1") {
         row(name).performClick()
-        await("$name plays") { app.stream.isOpen && app.stream.opens.last().item.title == name }
+        await("$name plays") { isOpen(name) }
+    }
+
+    /** The stream that is open is that of the channel or movie with this name. */
+    protected fun isOpen(name: String): Boolean {
+        val shown = player.channel.value
+        return app.stream.isOpen && shown?.name == name && app.stream.opens.last().item.key == shown.key
     }
 
     protected fun showControls() {

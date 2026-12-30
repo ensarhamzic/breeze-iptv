@@ -23,7 +23,7 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
 - Expiry date and allowed connections, when the Xtream server sends them **[proposed]**
 - One screen for playlists and settings, opened with the playlist button at the top of Live, Movies, Series and Search. The active playlist is marked. Opening it closes the player.
 - Switching stops what plays and changes everything at once.
-- Changing or removing a playlist first stops what is loading for it. A new login keeps favorites and what was watched. Removing asks first, and takes the login, the list and its refreshing with it. Without playlists there is the add screen, and Back leaves the app.
+- Changing or removing a playlist first stops what is loading for it. A new login keeps favorites and what was watched; for an M3U list only when the app recognizes the login in its links. Removing asks first, and takes the login, the list and its refreshing with it. Without playlists there is the add screen, and Back leaves the app.
 - From 7 days before the subscription ends, Live says so quietly under its title, and "expired" after it. A missing or impossible date says nothing.
 
 ### 2. Live TV
@@ -175,4 +175,4 @@ Test data: a generated list of 100k in the code, and a real list used only local
 - One checked episode has E-AC-3 audio. One checked channel is 720p with H.264 and AAC.
 
 ### Security
-Logins are stored encrypted on the phone and never appear in logs. Links in an M3U list contain the username and password, so they're stored without them and the app adds them back only for playback. The same goes for the links of archives. Real lists and logins never go into the repo.
+Logins are stored encrypted on the phone and never appear in logs. Links in an M3U list contain the username and password, so the app takes them out before storing the links and adds them back only for playback. The same goes for the links of archives. If it doesn't recognize the login, because the address of the list or a link is written in an unusual way, those links are stored unencrypted, in storage that other apps can't read. Real lists and logins never go into the repo.

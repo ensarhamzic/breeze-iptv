@@ -17,7 +17,7 @@ class ExoStreamPlayerTest {
     private fun eventsOf(url: String): List<StreamEvent> {
         val events = mutableListOf<StreamEvent>()
         val player = ExoStreamPlayer(RuntimeEnvironment.getApplication(), OkHttpClient(), "Breeze/test")
-        player.open(Playable(1, ItemType.LIVE, "1", title = "One", url = url), null, 0, true) { events += it }
+        player.open(Playable(1, ItemType.LIVE, "1", url = url), null, 0, true) { events += it }
         player.close()
         return events
     }

@@ -431,11 +431,11 @@ class XtreamClientTest {
 
         runBlocking {
             assertEquals(
-                MovieInfo("A story", "Drama", "2019", 5400, "http://example.test/b.jpg"),
+                MovieInfo("A story", "Drama", "2019", 5400),
                 client.movie(login, "1"),
             )
-            assertEquals(MovieInfo("P", null, null, 60, "b"), client.movie(login, "2"))
-            assertEquals(MovieInfo(null, null, null, null, null), client.movie(login, "3"))
+            assertEquals(MovieInfo("P", null, null, 60), client.movie(login, "2"))
+            assertEquals(MovieInfo(null, null, null, null), client.movie(login, "3"))
         }
         val url = server.takeRequest().url
         assertEquals("get_vod_info", url.queryParameter("action"))

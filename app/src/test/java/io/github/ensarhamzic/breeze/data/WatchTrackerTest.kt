@@ -57,9 +57,9 @@ class WatchTrackerTest {
     private fun episode(series: String, season: Int, number: Int) =
         Episode(ID, series, "$series$season$number", season, number, "Episode", null, null)
 
-    private fun movie(key: String) = Playable(ID, MOVIE, key, title = key, url = "http://example.test:8080/$key")
+    private fun movie(key: String) = Playable(ID, MOVIE, key, url = "http://example.test:8080/$key")
 
-    private fun episode(series: String, key: String) = Playable(ID, SERIES, series, key, "Episode", "http://example.test:8080/$key")
+    private fun episode(series: String, key: String) = Playable(ID, SERIES, series, key, "http://example.test:8080/$key")
 
     private fun stop(item: Playable, seconds: Long, of: Long? = 6_000, canSeek: Boolean = true) =
         tracker.record(item, seconds * SECOND, of?.times(SECOND), canSeek)

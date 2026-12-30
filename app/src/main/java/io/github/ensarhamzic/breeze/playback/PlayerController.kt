@@ -217,7 +217,7 @@ class PlayerController(
      * from its place, and any other starts from the beginning.
      */
     fun play(item: Playable, startMs: Long? = null) = onThread {
-        if (item.isSameStream(_current.value)) {
+        if (item == _current.value) {
             watchPictureAgain()
             failures = 0
             misses = 0

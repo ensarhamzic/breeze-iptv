@@ -13,7 +13,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 // are those that lists are written for: see the page of pvr.iptvsimple, the list player of Kodi.
 
 /** A program from the archive of a channel. Two are the same if they are about the same time. */
-class Past(val start: Long, val stop: Long, val title: String, val links: CatchUpLinks) {
+class Past(val start: Long, val stop: Long, val links: CatchUpLinks) {
     val lengthMs: Long get() = stop - start
 
     override fun equals(other: Any?) = other is Past && other.start == start && other.stop == stop

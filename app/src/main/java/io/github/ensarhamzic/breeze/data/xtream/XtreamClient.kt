@@ -298,31 +298,14 @@ class XtreamClient(
 
     private suspend fun readMovie(json: JsonReader): MovieInfo {
         var info = emptyMap<String, String?>()
-        var backdrop: String? = null
         json.forEachField { name ->
-            if (name != "info" || json.peek() != JsonReader.Token.BEGIN_OBJECT) {
-                json.skipValue()
-                return@forEachField
-            }
-            val fields = HashMap<String, String?>()
-            json.forEachField { field ->
-                if (field == "backdrop_path" && json.peek() == JsonReader.Token.BEGIN_ARRAY) {
-                    json.forEachElement { _ ->
-                        val path = pictureAddress(json.scalar())
-                        backdrop = backdrop ?: path
-                    }
-                } else {
-                    fields[field] = json.scalar()
-                }
-            }
-            info = fields
+            if (name == "info") json.scalarFields()?.let { info = it } else json.skipValue()
         }
         return MovieInfo(
             plot = info["plot"] ?: info["description"],
             genre = info["genre"],
             year = yearOf(info),
             durationSec = lengthOf(info),
-            backdrop = backdrop ?: pictureAddress(info["backdrop_path"]),
             cast = info["cast"] ?: info["actors"],
             rating = ratingOf(info),
         )

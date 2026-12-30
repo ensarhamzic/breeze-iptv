@@ -169,16 +169,16 @@ class SearchScreenTest : PlayerTest() {
         search(channel("1", name = "Sport"), channel("2", name = "News"), channel("3", name = "Sport 2"), query = "sport", until = "Channels · 2")
         play("Sport")
         rule.runOnIdle { player.zap(1) }
-        await("the next result") { app.stream.opens.last().item.title == "Sport 2" }
+        await("the next result") { isOpen("Sport 2") }
         rule.runOnIdle { player.zap(1) }
-        await("the first again") { app.stream.opens.last().item.title == "Sport" }
+        await("the first again") { isOpen("Sport") }
     }
 
     @Test fun the_channel_stays_in_full_view_when_its_program_is_known_late() {
         val id = search(*channels(60).map { it.copy(epgId = if (it.key == "40") "one" else null) }.toTypedArray(), query = "sport", until = "Channels · 60")
         play("Sport 2")
         rule.runOnIdle { repeat(38) { player.zap(1) } }
-        await("the channel") { app.stream.opens.last().item.title == "Sport 40" }
+        await("the channel") { isOpen("Sport 40") }
         pass(5_000)
         val before = list().getUnclippedBoundsInRoot()
         programme(id, 0, "The match")

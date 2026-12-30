@@ -64,8 +64,8 @@ class PastProgramTest {
     private val urls = StreamUrls(Source.Xtream(XtreamLogin("http://example.test:8080", "demo", "secret")))
 
     private fun program(start: Long = START, minutes: Long = 60, key: String = "1") = Playable(
-        1, ItemType.LIVE, key, title = "One", url = "http://example.test:8080/demo/secret/$key.ts",
-        past = Past(start, start + minutes * MINUTE, "News", xtreamCatchUp(urls, key, ZoneOffset.UTC)),
+        1, ItemType.LIVE, key, url = "http://example.test:8080/demo/secret/$key.ts",
+        past = Past(start, start + minutes * MINUTE, xtreamCatchUp(urls, key, ZoneOffset.UTC)),
     )
 
     private val channel = program().copy(past = null)
@@ -84,7 +84,7 @@ class PastProgramTest {
         pass(1_000)
         run { play(program()) }
         pass(1_000)
-        run { play(program().copy(title = "Renamed")) }
+        run { play(program()) }
         run { play(program(START - 60 * MINUTE)) }
         pass(1_000)
         run { play(channel) }
@@ -341,7 +341,7 @@ class PastProgramTest {
         // Of the same list, but with another kind of archive.
         val address = "http://example.test:8080/demo/secret/2.ts"
         val links = CatchUpLinks(urls.hide("$address?utc={utc}"), urls, ZoneOffset.UTC)
-        run { play(program(key = "2").copy(past = Past(START, START + 60 * MINUTE, "Other", links))) }
+        run { play(program(key = "2").copy(past = Past(START, START + 60 * MINUTE, links))) }
         pass(1_000)
         run { seekTo(30 * MINUTE) }
         pass(300)

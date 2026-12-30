@@ -145,7 +145,8 @@ class GuideImporter(
             archives = staging.archives(id).associate { it.epgId to minOf(from, now - it.days * dayMs) }
             limits = mapOf(0 to from) + staging.archiveLengths(id).associateWith { minOf(from, now - it * dayMs) }
             var isComplete = true
-            addresses.forEachIndexed { source, address ->
+            for ((source, address) in addresses.withIndex()) {
+                if (missing.isEmpty()) break
                 if (!load(source, address, hasOthers = addresses.size > 1)) isComplete = false
             }
             // Then what failed or was cut makes no difference.

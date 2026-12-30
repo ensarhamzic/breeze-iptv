@@ -147,7 +147,7 @@ class M3uParserTest {
             val entries = parseM3u(Buffer().writeUtf8("#EXTINF:-1,One\n$LIVE_URL\n$end")).iterator()
 
             assertEquals("One", (entries.next() as M3uEntry.Media).name)
-            assertThrows(CutOffException::class.java) { entries.hasNext() }
+            assertThrows(CutOffException::class.java) { entries.forEach {} }
         }
     }
 

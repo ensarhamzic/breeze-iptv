@@ -79,7 +79,7 @@ class VodViewModelTest {
     }
 
     private fun watch(id: Long, item: Item, seconds: Long, episode: String = "") = app.tracker.record(
-        Playable(id, item.type, item.key, episode, item.name, "http://example.test:8080/x"), seconds * 1_000, 3_000_000, canSeek = true,
+        Playable(id, item.type, item.key, episode, "http://example.test:8080/x"), seconds * 1_000, 3_000_000, canSeek = true,
     )
 
     /** The database usually answers later, but it can also be there before the ViewModel is complete. */

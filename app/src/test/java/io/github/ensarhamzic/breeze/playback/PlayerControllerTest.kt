@@ -55,10 +55,10 @@ class PlayerControllerTest {
     private fun test(block: Env.() -> Unit) = runTest { Env(this).block() }
 
     private fun channel(key: String = "1") =
-        Playable(1, ItemType.LIVE, key, title = "One", url = "http://example.test:8080/live/demo/secret/$key.ts")
+        Playable(1, ItemType.LIVE, key, url = "http://example.test:8080/live/demo/secret/$key.ts")
 
     private val movie =
-        Playable(1, ItemType.MOVIE, "m", title = "Film", url = "http://example.test:8080/movie/demo/secret/m.mkv")
+        Playable(1, ItemType.MOVIE, "m", url = "http://example.test:8080/movie/demo/secret/m.mkv")
 
     // Opening and changing
 
@@ -112,7 +112,7 @@ class PlayerControllerTest {
     @Test fun playing_the_same_again_changes_nothing() = test {
         run { play(channel()) }
         pass(1_000)
-        run { play(channel().copy(title = "Renamed")) }
+        run { play(channel()) }
         pass(1_000)
         assertEquals(listOf("open 1"), player.log)
     }

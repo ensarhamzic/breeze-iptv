@@ -139,18 +139,6 @@ class XtreamLimitsTest {
         assertEquals(listOf(null, address, null, address), items.map { it.logo })
     }
 
-    @Test fun an_embedded_backdrop_is_dropped() {
-        val address = "http://example.test:8080/b.png"
-        fun backdrop(json: String): String? {
-            reply("""{"info":{"plot":"Plot","backdrop_path":$json}}""")
-            return runBlocking { client.movie(login, "1") }.also { assertEquals("Plot", it.plot) }.backdrop
-        }
-
-        assertEquals(null, backdrop(""""data:image/png;base64,AA""""))
-        assertEquals(null, backdrop("""["data:image/png;base64,AA"]"""))
-        assertEquals(address, backdrop("""["data:image/png;base64,AA","$address"]"""))
-    }
-
     @Test fun only_single_values_are_limited() {
         // Quotes and backslashes at the end of a text are where counting could lose its place.
         val names = listOf("""a\"""", """b\\""", """c\\\"""", "", """\u0022""", "[{,:")

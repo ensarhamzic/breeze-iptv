@@ -8,6 +8,7 @@ import java.time.Instant
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -154,7 +155,7 @@ class CatchUpTest {
     }
 
     @Test fun nothing_says_the_login() {
-        val item = Playable(1, ItemType.LIVE, "42", title = "One", url = "$SERVER/live/demo/secret/42.ts", past = Past(start, stop, "News", xtream()))
+        val item = Playable(1, ItemType.LIVE, "42", url = "$SERVER/live/demo/secret/42.ts", past = Past(start, stop, xtream()))
         val texts = listOf(item.toString(), item.past.toString(), xtream().toString(), xtream().link(0, start, stop, now).toString())
         assertTrue(texts.toString(), texts.none { "demo" in it || "secret" in it || "example" in it })
         assertFalse(item.isLive)
@@ -162,9 +163,9 @@ class CatchUpTest {
     }
 
     @Test fun the_same_program_is_the_same_stream() {
-        fun item(from: Long) = Playable(1, ItemType.LIVE, "42", title = "One", url = "u", past = Past(from, stop, "News", xtream()))
-        assertTrue(item(start).isSameStream(item(start)))
-        assertFalse(item(start).isSameStream(item(start + 1)))
-        assertFalse(item(start).isSameStream(item(start).copy(past = null)))
+        fun item(from: Long) = Playable(1, ItemType.LIVE, "42", url = "u", past = Past(from, stop, xtream()))
+        assertEquals(item(start), item(start))
+        assertNotEquals(item(start), item(start + 1))
+        assertNotEquals(item(start), item(start).copy(past = null))
     }
 }

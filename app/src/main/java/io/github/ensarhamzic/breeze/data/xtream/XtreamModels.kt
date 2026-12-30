@@ -38,7 +38,6 @@ data class MovieInfo(
     val genre: String?,
     val year: String?,
     val durationSec: Int?,
-    val backdrop: String?,
     val cast: String? = null,
     /** From 0.1 to 10.0, with one decimal. */
     val rating: String? = null,

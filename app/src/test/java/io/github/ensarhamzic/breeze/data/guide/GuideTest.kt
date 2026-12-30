@@ -552,6 +552,18 @@ class GuideTest {
         assertEquals(emptyList<String>(), titles("StagedProgramme"))
     }
 
+    @Test fun nothing_more_is_downloaded_once_every_channel_has_a_guide() = runBlocking {
+        val id = addM3u("a", "b", guideUrls = listOf("/one", "/two", "/three").map { server.url(it).toString() })
+        reply(guide(programme("a", 0.0, 1.0, "One")), "/one")
+        reply(guide(programme("b", 0.0, 1.0, "Two")), "/two")
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("/one", "/two"), requests.map { it.url.encodedPath })
+        assertEquals(listOf("a One", "b Two"), titles())
+        assertEquals(NOW, row(id).guideUpdatedAt)
+    }
+
     @Test fun an_old_program_that_goes_on_after_a_cut_guide_stays_for_the_rest_of_it() = runBlocking {
         val id = addXtream("a")
         insert(

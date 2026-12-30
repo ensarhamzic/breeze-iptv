@@ -11,14 +11,10 @@ data class Playable(
     val type: ItemType,
     val key: String,
     val episodeKey: String = "",
-    val title: String,
     val url: String,
     val past: Past? = null,
 ) {
     val isLive: Boolean get() = type == ItemType.LIVE && past == null
-
-    /** A new title alone does not make it another stream. */
-    internal fun isSameStream(other: Playable?): Boolean = other != null && copy(title = other.title) == other
 
     override fun toString() = "Playable($type, $playlistId, hidden)"
 }

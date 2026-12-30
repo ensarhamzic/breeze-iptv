@@ -399,7 +399,7 @@ class PlayerViewModel(
             val item = playable(channel, episode, urls)
             if (past != null) {
                 // One that failed goes on from its place.
-                controller.play(item.copy(past = Past(past.start, past.stop, past.title, archiveOf(channel, urls))))
+                controller.play(item.copy(past = Past(past.start, past.stop, archiveOf(channel, urls))))
             } else {
                 controller.play(item, if (item.isLive || fromStart) 0 else tracker.resumeAt(item))
             }
@@ -417,7 +417,6 @@ class PlayerViewModel(
 
     private fun playable(channel: Item, episode: Episode?, urls: StreamUrls) = Playable(
         channel.playlistId, channel.type, channel.key, episode?.key.orEmpty(),
-        title = channel.name,
         url = when {
             episode != null -> episode.url?.let(urls::reveal) ?: urls.xtreamEpisode(episode.key, episode.ext ?: USUAL_EXT)
             channel.url != null -> urls.reveal(channel.url)

@@ -69,7 +69,7 @@ class WatchVodTest {
 
     private fun stored(item: Item, episode: String = ""): Watch? = runBlocking {
         // Asking for the place waits for what is being written.
-        app.tracker.resumeAt(io.github.ensarhamzic.breeze.playback.Playable(id, item.type, item.key, episode, "", ""))
+        app.tracker.resumeAt(io.github.ensarhamzic.breeze.playback.Playable(id, item.type, item.key, episode, ""))
         app.db.libraryDao().watch(id, item.type, item.key, episode)
     }
 
@@ -151,7 +151,7 @@ class WatchVodTest {
         await("the end") { player.channel.value == null }
         assertEquals(PlayState.Idle, player.controller.state.value)
         assertNull(player.screen.fullScreen)
-        assertEquals(0L, runBlocking { app.tracker.resumeAt(io.github.ensarhamzic.breeze.playback.Playable(id, MOVIE, "m", title = "", url = "")) })
+        assertEquals(0L, runBlocking { app.tracker.resumeAt(io.github.ensarhamzic.breeze.playback.Playable(id, MOVIE, "m", url = "")) })
         assertTrue(stored(film)!!.let { it.positionMs >= it.durationMs })
     }
 

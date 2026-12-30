@@ -66,7 +66,7 @@ class VodScreenTest : PlayerTest() {
     private fun awaitStream(count: Int) = await("stream $count") { app.stream.opens.size == count && app.stream.isOpen }
 
     private fun seen(id: Long, type: ItemType, key: String, seconds: Long, episode: String = "") =
-        app.tracker.record(Playable(id, type, key, episode, "", ""), seconds * 1_000, HOUR_MS, canSeek = true)
+        app.tracker.record(Playable(id, type, key, episode, ""), seconds * 1_000, HOUR_MS, canSeek = true)
 
     private val isPlaced = SemanticsMatcher("is placed") { it.layoutInfo.isPlaced }
 
