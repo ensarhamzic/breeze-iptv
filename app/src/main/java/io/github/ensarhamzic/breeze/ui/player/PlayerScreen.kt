@@ -527,7 +527,10 @@ private val FailReason.text: Int
         FailReason.LOST -> R.string.failed_lost
     }
 
-/** Why nothing plays, and what can be done. [next] is null if there is no other channel or episode. While the picture is locked it only says why. With [isNextBetter] trying again hardly helps. */
+/**
+ * Why nothing plays, and what can be done. [next] is null if there is no other channel or episode. While the
+ * picture is locked it only says why. With [isNextBetter] trying again hardly helps.
+ */
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BoxScope.Failure(

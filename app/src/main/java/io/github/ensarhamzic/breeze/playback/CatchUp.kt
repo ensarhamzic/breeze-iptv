@@ -33,7 +33,7 @@ class CatchUpLink(val url: String, val from: Long) {
  * with the login hidden by [urls]. [zone] is that of the times in the links.
  */
 class CatchUpLinks(hidden: String, private val urls: StreamUrls, private val zone: ZoneId) {
-    private val templates = hidden.lines().filter { it.isNotEmpty() }
+    private val templates = hidden.lines().filter { it.isNotEmpty() && it != XTREAM_ARCHIVE }
 
     /** How many ways there are to ask for the same. */
     val forms: Int get() = templates.size
@@ -64,12 +64,22 @@ fun catchUpZone(stored: String?, other: ZoneId): ZoneId = try {
 fun needsZone(templates: String): Boolean = wallTime.containsMatchIn(templates)
 
 /**
+ * How [templates] for an archive of the kind [type] are stored, once their login is hidden. For `xc` a line
+ * says so, because the times in its links are not those of the phone.
+ */
+fun storedCatchUp(type: String?, templates: List<String>): String =
+    (if (kindOf(type) == "xc") templates + XTREAM_ARCHIVE else templates).joinToString("\n")
+
+/** Whether what [storedCatchUp] gave is of the kind `xc`. */
+fun isXtreamArchive(stored: String): Boolean = XTREAM_ARCHIVE in stored.lines()
+
+/**
  * The templates for a channel of a list, from what the list says: [type] is `catchup`, [source] is
  * `catchup-source` and [channel] is the address of the channel. Empty if that is no archive that can be used.
  * They can hold the login.
  */
 fun catchUpTemplates(type: String?, source: String?, channel: String): List<String> {
-    val kind = type?.trim()?.lowercase() ?: "default"
+    val kind = kindOf(type)
     val named = source?.let { if (kind != "append" && address.containsMatchIn(it)) it else joined(channel, it) }
     val templates = when (kind) {
         "default", "append" -> listOfNotNull(named)
@@ -82,7 +92,12 @@ fun catchUpTemplates(type: String?, source: String?, channel: String): List<Stri
     return templates.filter { anyStart.containsMatchIn(it) && "{catchup-id}" !in it && '\n' !in it }
 }
 
+private fun kindOf(type: String?) = type?.trim()?.lowercase() ?: "default"
+
 private const val MINUTE_MS = 60_000L
+
+/** No address looks like this. */
+private const val XTREAM_ARCHIVE = "#xc"
 
 private val address = Regex("""^[A-Za-z][A-Za-z0-9+.-]*://""")
 private val place = Regex("""\$?\{([a-z]+|[YmdHMS])(?::([^{}]+))?\}""")

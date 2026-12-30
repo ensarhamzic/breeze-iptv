@@ -31,7 +31,7 @@ An open source, ad-free Android IPTV player for phones and tablets, because the 
 - Favorites and hidden categories survive a refresh **[proposed]**
 - **Catch-up:** on channels the provider records, play programs from past days, or the current one from its start **[agreed]**
   - A small clock marks these channels. The list of programs opens from the menu of a channel (long press) and from the player, by day and in the phone's time zone. Programs still to come are shown but can't be played.
-  - A past program plays like a movie, with a seek bar, and "Back to live" is always there. At its end the next one is offered. Of a program still on, everything up to 10 s ago can be watched.
+  - A past program plays like a movie, with a seek bar, and "Back to live" is always there. At its end the next one is offered. Of a program still on, everything up to 10 s ago can be watched, and when it catches up, the channel goes on live by itself.
   - If the server can't seek, the app asks it for a later start. Most servers take only whole minutes, so it then moves to the start of a minute.
   - Past programs aren't in Continue watching. The channel is in Recently watched as usual.
   - M3U lists can have archives too: the kinds `default`, `append`, `shift`, `flussonic` and `xc`. A kind the app doesn't know means no archive.

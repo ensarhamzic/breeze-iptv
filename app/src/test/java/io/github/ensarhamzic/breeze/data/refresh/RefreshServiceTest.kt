@@ -28,6 +28,7 @@ import io.github.ensarhamzic.breeze.data.refresh.RefreshState.MuchSmaller
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.XtreamLogin
+import io.github.ensarhamzic.breeze.playback.isXtreamArchive
 import java.io.File
 import java.security.GeneralSecurityException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -916,6 +917,14 @@ class RefreshServiceTest {
         assertEquals(Idle, service.refresh(id))
         assertEquals("Europe/Belgrade", row(id).serverZone)
         assertEquals(listOf(2), archives(id).map { it.second })
+    }
+
+    @Test fun an_xc_archive_is_stored_as_one_of_an_xtream_server() = runBlocking {
+        val id = addM3u()
+        reply("/list", HEADER + withCatchup("catchup=\"xc\"", 1) + withCatchup("catchup=\"append\" catchup-source=\"?at={H}\"", 2))
+        assertEquals(Idle, service.refresh(id))
+        assertEquals(listOf(true, false), archives(id).map { isXtreamArchive(it.third!!) })
+        assertFalse("${archives(id)}", "secret" in archives(id).toString())
     }
 
     @Test fun a_rejected_login_leaves_everything_untouched() = runBlocking {

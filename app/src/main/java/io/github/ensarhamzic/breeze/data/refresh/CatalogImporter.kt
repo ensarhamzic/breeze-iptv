@@ -29,6 +29,7 @@ import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
 import io.github.ensarhamzic.breeze.data.xtream.loginInLink
 import io.github.ensarhamzic.breeze.playback.catchUpTemplates
 import io.github.ensarhamzic.breeze.playback.needsZone
+import io.github.ensarhamzic.breeze.playback.storedCatchUp
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
@@ -305,7 +306,7 @@ class CatalogImporter(
             val templates = if (days > 0) catchUpTemplates(catchup.type, catchup.source, address) else emptyList()
             if (templates.isEmpty()) return null
             if (templates.any(::needsZone)) needsServerZone = true
-            return Archive(days.coerceAtMost(MAX_ARCHIVE_DAYS), templates.joinToString("\n", transform = urls::hide))
+            return Archive(days.coerceAtMost(MAX_ARCHIVE_DAYS), storedCatchUp(catchup.type, templates.map(urls::hide)))
         }
 
         private fun add(

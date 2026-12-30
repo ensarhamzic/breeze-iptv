@@ -36,6 +36,7 @@ import io.github.ensarhamzic.breeze.playback.PlayState
 import io.github.ensarhamzic.breeze.playback.Playable
 import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.playback.catchUpZone
+import io.github.ensarhamzic.breeze.playback.isXtreamArchive
 import io.github.ensarhamzic.breeze.playback.xtreamCatchUp
 import io.github.ensarhamzic.breeze.ui.live.Programs
 import io.github.ensarhamzic.breeze.ui.live.minutes
@@ -305,6 +306,8 @@ class PlayerViewModel(
     private suspend fun ended() {
         val over = past.value
         if (over != null) {
+            // Still on, so it has caught up with the channel.
+            if (clock() < over.stop) return backToLive()
             try {
                 mutablePastEnd.value = PastEnd(channel.value?.let { after(it, over) })
                 awaitCancellation()
@@ -391,9 +394,11 @@ class PlayerViewModel(
 
     private suspend fun archiveOf(channel: Item, urls: StreamUrls): CatchUpLinks {
         val stored = catalog.playlist(channel.playlistId)?.serverZone
-        // A list of links says nothing about its server, and other players take the time of the phone then.
-        return channel.archiveUrl?.let { CatchUpLinks(it, urls, catchUpZone(stored, ZoneId.systemDefault())) }
-            ?: xtreamCatchUp(urls, channel.key, catchUpZone(stored, ZoneOffset.UTC))
+        // A list of links says nothing about its server. Other players take the time of the phone then, but
+        // that of an Xtream server has nothing to do with it.
+        val listed = channel.archiveUrl ?: return xtreamCatchUp(urls, channel.key, catchUpZone(stored, ZoneOffset.UTC))
+        val usual = if (isXtreamArchive(listed)) ZoneOffset.UTC else ZoneId.systemDefault()
+        return CatchUpLinks(listed, urls, catchUpZone(stored, usual))
     }
 
     private fun playable(channel: Item, episode: Episode?, urls: StreamUrls) = Playable(

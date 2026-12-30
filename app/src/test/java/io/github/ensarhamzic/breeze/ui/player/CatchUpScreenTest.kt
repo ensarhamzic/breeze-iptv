@@ -19,6 +19,8 @@ import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.playback.FailReason
 import io.github.ensarhamzic.breeze.playback.PlayState
 import io.github.ensarhamzic.breeze.playback.StreamEvent
+import io.github.ensarhamzic.breeze.playback.catchUpTemplates
+import io.github.ensarhamzic.breeze.playback.storedCatchUp
 import io.github.ensarhamzic.breeze.ui.HOUR
 import io.github.ensarhamzic.breeze.ui.NOW
 import io.github.ensarhamzic.breeze.ui.channel
@@ -148,6 +150,25 @@ class CatchUpScreenTest : PlayerTest() {
         assertEquals(1, app.stream.mostOpen)
     }
 
+    /** The address asked for, of a list whose server never said its time zone, on a phone that is in Tokyo. */
+    private fun askedFor(kind: String, source: String?): String {
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
+        val templates = catchUpTemplates(kind, source, "http://example.test:8080/live/name/word/1.ts")
+        startWithPrograms(archived().copy(archiveUrl = storedCatchUp(kind, templates)))
+        openPrograms()
+        playPast("Show -3")
+        return app.stream.opens.last().item.url
+    }
+
+    @Test fun an_xc_list_without_a_time_zone_is_asked_in_utc() =
+        assertEquals("http://example.test:8080/timeshift/name/word/60/2027-01-15:04-30/1.ts", askedFor("xc", null))
+
+    @Test fun an_xc_list_with_its_own_address_is_asked_in_utc_too() =
+        assertEquals("http://example.test:8080/a/2027-01-15/04-30", askedFor("XC", "http://example.test:8080/a/{Y}-{m}-{d}/{H}-{M}"))
+
+    @Test fun any_other_list_without_a_time_zone_is_asked_in_that_of_the_phone() =
+        assertEquals("http://example.test:8080/a/2027-01-15/13-30", askedFor("default", "http://example.test:8080/a/{Y}-{m}-{d}/{H}-{M}"))
+
     @Test fun the_programs_open_from_full_screen_too() {
         startWithPrograms()
         play()
@@ -178,7 +199,7 @@ class CatchUpScreenTest : PlayerTest() {
         await("the next one") { app.stream.isOpen && app.stream.opens.last().item.past?.title == "Show -2" }
     }
 
-    @Test fun after_the_one_that_is_on_there_is_only_the_channel() {
+    @Test fun what_catches_up_with_the_channel_goes_back_to_it() {
         startWithPrograms()
         openPrograms()
         playPast("Show 0")
@@ -190,10 +211,12 @@ class CatchUpScreenTest : PlayerTest() {
             app.stream.send(StreamEvent.Ended)
             pass(500)
         }
-        awaitText("Back to live")
-        assertFalse(hasButton("Play next"))
-        button("Back to live").performClick()
         await("live again") { app.stream.isOpen && app.stream.opens.last().item.past == null }
+        assertFalse(there(hasText("The program is over.")))
+        pass(500)
+        assertEquals(PlayState.Playing, state())
+        assertEquals("The archive is closed first", 1, app.stream.mostOpen)
+        assertFalse(there(hasText("The program is over.")))
     }
 
     @Test fun a_program_that_is_gone_leads_back_to_the_channel() {

@@ -57,7 +57,8 @@ private const val BEGINNING = 8L * 1024
 
 /**
  * Loads the TV guide of a playlist: the programs of its channels, from three hours ago until two
- * days ahead. On a channel with an archive they go back as far as that, so that they can be watched. The old guide stays until a new one has something for them.
+ * days ahead. On a channel with an archive they go back as far as that, so that they can be watched. The old
+ * guide stays until a new one has something for them.
  *
  * Some servers end the answer after a few seconds, whatever has arrived. So the guide goes to a file in
  * [folder] first, as fast as it comes, and into the database from there. If it is cut all the same, the
