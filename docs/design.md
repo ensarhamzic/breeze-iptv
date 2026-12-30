@@ -111,7 +111,8 @@ Android TV and remotes **[agreed]**, bundled lists or channels, accounts and a c
 | First load | the number of items loaded; with Xtream, channels appear before movies and series |
 | Refresh failed | the old list and a "Not updated since…" row with Retry |
 | Channel doesn't work | a message over the picture, Retry and Next channel |
-| Past program refused by the server | "This program isn't available anymore.", Back to live and Retry |
+| Past program refused by the server | "This program isn't available anymore.", Back to live and Retry. If the server only refuses, and doesn't say that there is no such program, it is asked for about 10 s first, because it can still count the channel closed just before |
+| Archive stops early in a program that is still on | "The connection was lost.", Retry and Back to live, and the place is kept |
 | No guide data | just the channel name; with very large text the row keeps room for a program, so that nothing jumps |
 
 ## How it's built

@@ -16,6 +16,8 @@ data class Problem(
     val tryAs: Container? = null,
     /** The stream can only be read from its beginning. */
     val onlyFromStart: Boolean = false,
+    /** The server says that there is no such thing, and not only that it refuses. */
+    val isMissing: Boolean = false,
 )
 
 sealed interface StreamEvent {

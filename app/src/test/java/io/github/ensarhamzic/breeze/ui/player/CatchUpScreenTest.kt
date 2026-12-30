@@ -203,14 +203,11 @@ class CatchUpScreenTest : PlayerTest() {
         startWithPrograms()
         openPrograms()
         playPast("Show 0")
+        // Half of it has not been sent yet, so this is as far as it goes.
+        rule.runOnUiThread { app.controller.seekTo(HOUR) }
+        pass(1_000)
+        assertTrue("${app.controller.progress.value}", app.controller.progress.value.positionMs > HOUR / 2 - 60_000)
         app.stream.send(StreamEvent.Ended)
-        pass(500)
-        // Half of it has not been sent yet, and that is the end of what there is.
-        if (state() != PlayState.Ended) {
-            pass(2_000)
-            app.stream.send(StreamEvent.Ended)
-            pass(500)
-        }
         await("live again") { app.stream.isOpen && app.stream.opens.last().item.past == null }
         assertFalse(there(hasText("The program is over.")))
         pass(500)
@@ -219,10 +216,47 @@ class CatchUpScreenTest : PlayerTest() {
         assertFalse(there(hasText("The program is over.")))
     }
 
+    @Test fun an_archive_that_breaks_off_does_not_skip_to_the_channel() {
+        startWithPrograms()
+        openPrograms()
+        playPast("Show 0")
+        pass(5_000)
+        app.stream.send(StreamEvent.Ended)
+        pass(2_000)
+        assertBrokenOff { app.stream.send(StreamEvent.Ended) }
+        // Only when it is wanted.
+        button("Back to live").performClick()
+        await("live again") { app.stream.isOpen && app.stream.opens.last().item.past == null }
+    }
+
+    @Test fun an_archive_with_nothing_more_in_it_does_not_skip_to_the_channel() {
+        startWithPrograms()
+        openPrograms()
+        playPast("Show 0")
+        pass(5_000)
+        app.stream.onOpen = { app.stream.send(StreamEvent.Ended) }
+        assertBrokenOff { app.stream.send(StreamEvent.Ended) }
+        val place = app.controller.progress.value.positionMs
+        app.stream.onOpen = { app.stream.ready() }
+        button("Retry").performClick()
+        await("it plays") { state() == PlayState.Playing }
+        assertEquals("Show 0", app.stream.opens.last().item.past?.title)
+        assertTrue("$place", place > 0 && app.controller.progress.value.positionMs >= place)
+    }
+
+    private fun assertBrokenOff(end: () -> Unit) {
+        rule.runOnUiThread { end() }
+        repeat(6) { pass(500) }
+        awaitText("The connection was lost.")
+        assertTrue(hasButton("Retry") && hasButton("Back to live"))
+        assertFalse(app.stream.isOpen)
+        assertEquals("The channel was not opened", "Show 0", app.stream.opens.last().item.past?.title)
+    }
+
     @Test fun a_program_that_is_gone_leads_back_to_the_channel() {
         startWithPrograms()
         openPrograms()
-        app.stream.onOpen = { if (it.item.past != null) app.stream.fail(FailReason.REFUSED) else app.stream.ready() }
+        app.stream.onOpen = { if (it.item.past != null) app.stream.fail(FailReason.REFUSED, isMissing = true) else app.stream.ready() }
         rule.onNode(programs).performScrollToNode(hasText("Show -3"))
         rule.onNode(program("Show -3")).performClick()
         repeat(12) { pass(500) }

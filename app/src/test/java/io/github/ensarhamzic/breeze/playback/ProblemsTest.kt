@@ -43,8 +43,11 @@ class ProblemsTest {
         HttpDataSourceException.createForIOException(IOException(ExecutionException(cause)), spec, HttpDataSourceException.TYPE_OPEN)
 
     @Test fun answers_with_an_error_are_refusals_that_are_retried() {
-        for (code in listOf(401, 403, 404, 429, 500, 503, 512)) {
+        for (code in listOf(401, 403, 429, 500, 503, 512)) {
             assertEquals(Problem(REFUSED), problem(http(code), PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
+        }
+        for (code in listOf(404, 410)) {
+            assertEquals(Problem(REFUSED, isMissing = true), problem(http(code), PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
         }
     }
 

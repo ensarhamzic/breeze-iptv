@@ -179,8 +179,8 @@ class FakePlayer(private val clock: () -> Long) : StreamPlayer {
         send(StreamEvent.Ended)
     }
 
-    fun fail(reason: FailReason, forGood: Boolean = false, tryAs: Container? = null) =
-        send(StreamEvent.Failed(Problem(reason, forGood, tryAs)))
+    fun fail(reason: FailReason, forGood: Boolean = false, tryAs: Container? = null, isMissing: Boolean = false) =
+        send(StreamEvent.Failed(Problem(reason, forGood, tryAs, isMissing = isMissing)))
 }
 
 /** The sound of the phone, which other apps and calls can take. */

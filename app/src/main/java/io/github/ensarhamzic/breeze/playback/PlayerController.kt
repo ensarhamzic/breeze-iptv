@@ -51,8 +51,14 @@ private const val ARCHIVE_EDGE_MS = 10_000L
 /** So much can be missing at the end of an archived program, or of what there is so far of one that is still on. */
 private const val ARCHIVE_GAP_MS = 120_000L
 
-/** How often an archived program that has not played yet is asked for again when the server refuses it. */
+/** How often an archived program that has not played yet is asked for again when the server says it has none. */
 private const val ARCHIVE_RETRIES = 2
+
+/**
+ * How long it is asked for again when the server only refuses it. For some seconds that can be about the
+ * connection of the channel that was closed just before.
+ */
+private const val ARCHIVE_REFUSED_MS = 10_000L
 
 /**
  * Decides what plays, and brings a stream back by itself when it fails, ends or freezes. The app has
@@ -129,14 +135,20 @@ class PlayerController(
     private val goodForms = HashMap<Long, Int>()
     private var hasTriedForm = false
 
+    /** The server does not know the address that was tried first. */
+    private var missedForm = false
+
     /** Where a stream ended too early. */
     private var cutAt: Long? = null
 
     // About the current series of attempts.
     private var failures = 0
 
-    /** Those among them where the server said that it does not have an archived program. */
-    private var refusals = 0
+    /** Those among them where the server said that there is no such archived program. */
+    private var misses = 0
+
+    /** When the server first refused an archived program that has not played yet. */
+    private var refusedSince: Long? = null
     private var reconnecting = false
     private var failedForGood = false
 
@@ -191,7 +203,8 @@ class PlayerController(
         if (item.isSameStream(_current.value)) {
             watchPictureAgain()
             failures = 0
-            refusals = 0
+            misses = 0
+            refusedSince = null
             when (_state.value) {
                 is Failed -> restart(startMs ?: this.startMs)
                 Ended -> restart(startMs ?: 0)
@@ -368,7 +381,8 @@ class PlayerController(
     /** [isAsked] if the person wants another place, and nothing has failed. */
     private fun newSeries(waitMs: Long = 0, isAsked: Boolean = false) {
         failures = 0
-        refusals = 0
+        misses = 0
+        refusedSince = null
         reconnecting = _hasPlayed.value && !isAsked
         failedForGood = false
         container = null
@@ -471,12 +485,20 @@ class PlayerController(
 
     /** Nothing is left of the stream of a movie or program. */
     private fun over() {
+        if (!isCutOff(_progress.value)) return finish()
+        val past = _current.value?.past ?: return cutOff()
         val place = _progress.value.positionMs
         // An archive that ends twice at the same place has no more.
         val endsAgain = cutAt?.let { abs(place - it) < ARCHIVE_EDGE_MS } == true
-        if (!isCutOff(_progress.value) || endsAgain) return finish()
-        if (_current.value?.past != null) cutAt = place
-        cutOff()
+        when {
+            !endsAgain -> {
+                cutAt = place
+                cutOff()
+            }
+            // Ended means for a program that is still on that it has caught up with the channel.
+            isStillOn(past) -> failed(Problem(FailReason.LOST, forGood = true))
+            else -> finish()
+        }
     }
 
     private fun finish() {
@@ -495,7 +517,9 @@ class PlayerController(
 
     /** An archive is written in pieces, and often begins and ends a little beside the program. */
     private fun gap(past: Past): Long =
-        if (reachable(past) < past.lengthMs) ARCHIVE_GAP_MS else minOf(past.lengthMs / 20, ARCHIVE_GAP_MS)
+        if (isStillOn(past)) ARCHIVE_GAP_MS else minOf(past.lengthMs / 20, ARCHIVE_GAP_MS)
+
+    private fun isStillOn(past: Past): Boolean = reachable(past) < past.lengthMs
 
     /** Opened again it goes on there, or starts over if it can't seek, for which nobody asked. */
     private fun cutOff() = failed(Problem(FailReason.LOST, forGood = !_progress.value.canSeek))
@@ -523,16 +547,19 @@ class PlayerController(
             return
         }
         // What has played is there. The server only still counts the connection that was closed.
-        val isGone = past != null && !_hasPlayed.value && isRefusal(problem)
+        val isRefused = past != null && !_hasPlayed.value && isRefusal(problem)
+        if (isRefused && refusedSince == null) refusedSince = clock()
         // Some servers know only the other address for the same.
-        if (isGone && past.links.forms > 1) {
+        if (isRefused && past.links.forms > 1) {
             if (!hasTriedForm) {
                 hasTriedForm = true
+                missedForm = problem.isMissing
                 form = if (form == 0) 1 else 0
                 openIn(0)
                 return
             }
-            form = goodForms[_current.value?.playlistId] ?: 0
+            // The one that the server knows but refuses is the right one.
+            if (!missedForm || problem.isMissing) form = goodForms[_current.value?.playlistId] ?: 0
         }
         // Also from the beginning it is worth a second try, now without a look at the end of the file.
         if (past == null && problem.onlyFromStart && (startMs > 0 || !knowsStart)) {
@@ -551,19 +578,25 @@ class PlayerController(
             onNewNetwork -> newSeries()
             else -> {
                 failures++
-                if (isGone) refusals++
                 reconnecting = true
-                val wait = if (refusals > ARCHIVE_RETRIES) null else retryDelayMs(failures)
+                val wait = if (isRefused) refusedDelayMs(problem) else retryDelayMs(failures)
                 when {
                     wait != null -> openIn(wait, isRetry = true)
-                    isGone -> fail(FailReason.REFUSED)
+                    isRefused -> fail(FailReason.REFUSED)
                     else -> fail(finalReason(problem))
                 }
             }
         }
     }
 
-    /** Whether the server does not have it: it says so, or sends something in which there is nothing to play. */
+    /** The same as [retryDelayMs] for an archived program that has not played yet. */
+    private fun refusedDelayMs(problem: Problem): Long? {
+        if (problem.isMissing) return if (++misses > ARCHIVE_RETRIES) null else retryDelayMs(failures)
+        val left = ARCHIVE_REFUSED_MS - (clock() - (refusedSince ?: clock()))
+        return if (left <= 0) null else retryDelayMs(failures)?.coerceAtMost(left)
+    }
+
+    /** Whether the server does not give it: it says so, or sends something in which there is nothing to play. */
     private fun isRefusal(problem: Problem) = problem.reason == FailReason.REFUSED ||
         (problem.reason == FailReason.UNSUPPORTED && !problem.forGood && player.tracks.value.isEmpty())
 
@@ -599,8 +632,9 @@ class PlayerController(
     }
 
     private fun finalReason(problem: Problem): FailReason {
-        val wasThere = problem.reason == FailReason.UNREACHABLE || (_current.value?.past != null && isRefusal(problem))
-        return if (wasThere && _hasPlayed.value) FailReason.LOST else problem.reason
+        // An archived program that has played is there and can be played, whatever a busy server sends instead.
+        val isLost = _hasPlayed.value && (problem.reason == FailReason.UNREACHABLE || _current.value?.past != null)
+        return if (isLost) FailReason.LOST else problem.reason
     }
 
     private fun hold() {

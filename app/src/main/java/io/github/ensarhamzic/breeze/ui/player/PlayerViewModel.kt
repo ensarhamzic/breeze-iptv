@@ -306,7 +306,7 @@ class PlayerViewModel(
     private suspend fun ended() {
         val over = past.value
         if (over != null) {
-            // Still on, so it has caught up with the channel.
+            // Still on, so it has caught up with the channel. One that broke off before that has failed instead.
             if (clock() < over.stop) return backToLive()
             try {
                 mutablePastEnd.value = PastEnd(channel.value?.let { after(it, over) })

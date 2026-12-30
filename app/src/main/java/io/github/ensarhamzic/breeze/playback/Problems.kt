@@ -34,7 +34,9 @@ internal fun problemOf(error: PlaybackException, container: Container, sawPlayli
         // Where to find its places was at the end, and that is missing. It can still be read from its start.
         return if (pastEnd.canSeek) Problem(FailReason.LOST) else Problem(FailReason.UNREACHABLE, onlyFromStart = true)
     }
-    if (causes.any { it is InvalidResponseCodeException }) return Problem(FailReason.REFUSED)
+    causes.firstNotNullOfOrNull { it as? InvalidResponseCodeException }?.let {
+        return Problem(FailReason.REFUSED, isMissing = it.responseCode == 404 || it.responseCode == 410)
+    }
 
     return when (error.errorCode) {
         PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED -> Problem(FailReason.UNREACHABLE, forGood = true)

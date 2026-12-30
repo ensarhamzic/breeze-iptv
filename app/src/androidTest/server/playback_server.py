@@ -6,6 +6,7 @@ Makes the clips with ffmpeg if they are missing. short, cut and notable are movi
 /set?key=K&refuse=2&silent=6&novideo=6&blind=6&close=6   how streams of channel K behave, each one once
 /set?key=K&fast=1                                sends as fast as it can be taken
 /set?key=K&busy=10                               an archive of K refuses for so long, from the next request on
+/set?key=K&behind=600                            the archive of K has nothing after so many seconds ago, until the next order
 /drop?key=K                                      cuts every open stream of K
 /down?seconds=20                                 nothing listens on 8090 for a while
 /log                                             every stream: key, opened, closed, headers
@@ -254,7 +255,9 @@ class Streams(BaseHTTPRequestHandler):
 
     def archive(self, start, seconds, entry):
         """What was sent from [start] on, which is the clip from that second of the hour."""
-        seconds = max(0, min(seconds, int(time.time()) - start))
+        with lock:
+            last = behavior.get(entry["key"], {}).get("last", time.time())
+        seconds = max(0, min(seconds, int(last) - start))
         entry["start"] = datetime.fromtimestamp(start, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
         path = os.path.join(FOLDER, "archive.ts")
         packets = os.path.getsize(path) // PACKET
@@ -264,7 +267,7 @@ class Streams(BaseHTTPRequestHandler):
         asked = self.headers.get("Range") if has_ranges else None
         skip = int((asked or "bytes=0-")[6:].split("-")[0])
         size = count * PACKET
-        if skip >= size:
+        if skip >= size and has_ranges:
             return self.refuse(416, entry)
         entry["status"] = 206 if asked else 200
         self.send_response(entry["status"])
@@ -417,6 +420,8 @@ class Orders(BaseHTTPRequestHandler):
             key = query.pop("key")
             with lock:
                 behavior[key] = {k: float(v) for k, v in query.items()}
+                if "behind" in query:
+                    behavior[key]["last"] = time.time() - behavior[key].pop("behind")
         elif url.path == "/drop":
             with lock:
                 for entry, connection in sockets:

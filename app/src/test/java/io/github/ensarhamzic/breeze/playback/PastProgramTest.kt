@@ -277,6 +277,35 @@ class PastProgramTest {
         assertEquals("It has caught up with the channel", Ended, state)
     }
 
+    @Test fun an_archive_that_stops_far_behind_the_channel_is_a_lost_connection() = test(sinceStart = 40 * MINUTE) {
+        run { play(program()) }
+        pass(10 * MINUTE)
+        player.send(StreamEvent.Ended)
+        pass(1_000)
+        assertEquals("It is tried once more", Playing, state)
+        player.send(StreamEvent.Ended)
+        assertEquals(Failed(LOST), state)
+        assertEquals(10 * MINUTE, progress.positionMs)
+        assertFalse(player.isOpen)
+        assertFalse(sound.isHeld)
+        run { retry() }
+        pass(1_000)
+        assertEquals(Playing, state)
+        assertEquals("50/2027-01-15:20-10", asked.last())
+    }
+
+    @Test fun an_empty_stream_far_behind_the_channel_is_a_lost_connection() = test(sinceStart = 40 * MINUTE) {
+        run { play(program()) }
+        pass(10 * MINUTE + 30_000)
+        player.onOpen = { player.send(StreamEvent.Ended) }
+        player.fail(UNREACHABLE)
+        pass(60_000)
+        assertEquals(Failed(LOST), state)
+        assertEquals(10 * MINUTE + 30_000, progress.positionMs)
+        assertEquals("Not again and again", 3, player.opens.size)
+        assertEquals(1, player.mostOpen)
+    }
+
     @Test fun it_starts_over_after_the_end() = test {
         run { play(program(minutes = 1)) }
         pass(2 * MINUTE)
@@ -376,6 +405,18 @@ class PastProgramTest {
         assertEquals("50/2027-01-15:20-10", asked.last())
     }
 
+    @Test fun a_page_from_a_busy_server_is_a_lost_connection_for_what_has_played() = test {
+        run { play(program()) }
+        pass(10 * MINUTE)
+        // As in the real player, they are kept for the picture that stays.
+        player.tracks.value = listOf(Track("1", TrackKind.AUDIO, null, null, selected = true, playable = true))
+        player.onOpen = { player.fail(UNSUPPORTED) }
+        player.fail(UNREACHABLE)
+        pass(60_000)
+        assertEquals(Failed(LOST), state)
+        assertEquals(10 * MINUTE, progress.positionMs)
+    }
+
     @Test fun errors_of_the_network_are_no_refusals() = test {
         var attempts = 0
         player.onOpen = { player.fail(if (++attempts <= 3) UNREACHABLE else REFUSED) }
@@ -389,8 +430,49 @@ class PastProgramTest {
         assertEquals(Playing, state)
     }
 
-    @Test fun a_program_that_is_gone_is_refused_soon() = test {
+    /** The server can still count the channel that was closed just before. */
+    @Test fun a_program_right_after_the_channel_waits_for_a_busy_server() = test {
+        run { play(channel) }
+        pass(5_000)
+        val until = scope.currentTime + 6_000
+        player.onOpen = { if (scope.currentTime < until) player.fail(REFUSED) else player.ready() }
+        run { play(program()) }
+        pass(5_900)
+        assertTrue("$state", state is Opening)
+        pass(2_500)
+        assertEquals(Playing, state)
+        assertEquals("The other address is tried once", 1, asked.count { it.startsWith("php") })
+        assertEquals(1, player.mostOpen)
+    }
+
+    @Test fun a_program_that_stays_refused_is_given_up_after_ten_seconds() = test {
         player.onOpen = { player.fail(REFUSED) }
+        run { play(program()) }
+        pass(9_900)
+        assertTrue("$state", state is Opening)
+        pass(300)
+        assertEquals(Failed(REFUSED), state)
+        assertEquals(1, asked.count { it.startsWith("php") })
+        assertFalse(sound.isHeld)
+    }
+
+    @Test fun an_address_the_server_does_not_know_is_not_asked_again_while_the_other_is_busy() = test {
+        val until = scope.currentTime + 6_000
+        player.onOpen = {
+            when {
+                "/timeshift/" in it.item.url -> player.fail(REFUSED, isMissing = true)
+                scope.currentTime < until -> player.fail(REFUSED)
+                else -> player.ready()
+            }
+        }
+        run { play(program()) }
+        pass(8_000)
+        assertEquals(Playing, state)
+        assertEquals(1, asked.count { !it.startsWith("php") })
+    }
+
+    @Test fun a_program_that_is_gone_is_refused_soon() = test {
+        player.onOpen = { player.fail(REFUSED, isMissing = true) }
         run { play(program()) }
         pass(5_000)
         assertEquals(Failed(REFUSED), state)
@@ -408,7 +490,7 @@ class PastProgramTest {
     @Test fun a_page_instead_of_a_program_means_that_it_is_gone_too() = test {
         player.onOpen = { player.fail(UNSUPPORTED) }
         run { play(program()) }
-        pass(5_000)
+        pass(10_500)
         assertEquals(Failed(REFUSED), state)
         assertEquals(1, asked.count { it.startsWith("php") })
     }
