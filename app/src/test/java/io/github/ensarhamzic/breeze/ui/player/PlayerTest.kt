@@ -70,11 +70,11 @@ abstract class PlayerTest {
     }
 
     /** Also for an activity that was made again. */
-    protected fun show() {
+    protected open fun show() {
         rule.activityRule.scenario.onActivity { activity ->
             activity.setContent {
                 BreezeTheme(dark = true) {
-                    BreezeShell(app.playlists, { app.live() }, app::vod, app::detail, { app.search() }, { app.player().also { player = it } }, pictures, {})
+                    BreezeShell(app.playlists, { app.live() }, app::vod, app::detail, { app.search() }, { app.player().also { player = it } }, { app.settingsScreen() }, pictures, {})
                 }
             }
         }

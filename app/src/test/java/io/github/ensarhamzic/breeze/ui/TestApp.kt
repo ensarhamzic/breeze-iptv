@@ -27,6 +27,7 @@ import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
 import io.github.ensarhamzic.breeze.data.playlist.Source
 import io.github.ensarhamzic.breeze.data.refresh.CatalogImporter
 import io.github.ensarhamzic.breeze.data.refresh.CatalogLabels
+import io.github.ensarhamzic.breeze.data.refresh.GuideState
 import io.github.ensarhamzic.breeze.data.refresh.RefreshService
 import io.github.ensarhamzic.breeze.data.searchText
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
@@ -37,6 +38,7 @@ import io.github.ensarhamzic.breeze.playback.FakeSound
 import io.github.ensarhamzic.breeze.playback.PlayerController
 import io.github.ensarhamzic.breeze.ui.live.LiveViewModel
 import io.github.ensarhamzic.breeze.ui.player.PlayerViewModel
+import io.github.ensarhamzic.breeze.ui.playlist.PlaylistViewModel
 import io.github.ensarhamzic.breeze.ui.search.SearchViewModel
 import io.github.ensarhamzic.breeze.ui.vod.DetailViewModel
 import io.github.ensarhamzic.breeze.ui.vod.VodViewModel
@@ -50,6 +52,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -162,6 +165,14 @@ class TestApp(folder: File) : AutoCloseable {
     /** What the Search tab works with. */
     fun search(catalog: CatalogDao = db.catalogDao(), clock: () -> Long = { NOW }) =
         SearchViewModel(playlists, catalog, db.libraryDao(), db.guideDao(), gaps(clock), clock).also { models += it }
+
+    /** What the guide of every playlist says. */
+    val guide = MutableStateFlow(GuideState.IDLE)
+
+    /** What the screen with the playlists and settings works with. */
+    fun settingsScreen(clock: () -> Long = { NOW }) = PlaylistViewModel(
+        playlists, db.libraryDao(), settings, refresh, { guide }, refreshNow = { load(it) }, useNewList = { load(it, true) }, clock,
+    ).also { models += it }
 
     val stream = FakePlayer(SystemClock::uptimeMillis)
 

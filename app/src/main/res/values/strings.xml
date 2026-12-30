@@ -192,6 +192,59 @@
     <string name="use_new_list">Use new list</string>
     <string name="keep_current_list">Keep current list</string>
 
+    <!-- The name of the playlist comes first. Example: Home: playlists and settings -->
+    <string name="open_settings">%1$s: playlists and settings</string>
+    <string name="settings">Playlists and settings</string>
+    <string name="playlist_options">Options for %1$s</string>
+    <string name="edit">Edit</string>
+    <string name="remove">Remove</string>
+    <string name="removing">Removing\u2026</string>
+    <!-- The name of a playlist. -->
+    <string name="remove_title">Remove %1$s?</string>
+    <string name="remove_text">Its channels, favorites and everything you\'ve watched are deleted from this device. This can\'t be undone. Your subscription stays as it is.</string>
+    <string name="expires_on">Expires %1$s</string>
+    <string name="expired_on">Expired %1$s</string>
+    <string name="expires_today">Expires today</string>
+    <string name="expires_tomorrow">Expires tomorrow</string>
+    <plurals name="expires_in">
+        <item quantity="one">Expires in %1$d day</item>
+        <item quantity="other">Expires in %1$d days</item>
+    </plurals>
+    <string name="subscription_expired">Subscription expired</string>
+    <plurals name="connections">
+        <item quantity="one">%1$,d connection</item>
+        <item quantity="other">%1$,d connections</item>
+    </plurals>
+    <string name="refresh_now">Refresh now</string>
+    <string name="refreshing">Refreshing\u2026</string>
+    <string name="tv_guide">TV guide</string>
+    <!-- Example: Today, 08:20 -->
+    <string name="today_at">Today, %1$s</string>
+    <!-- In the list of playlists. Example: Updated 29 Dec, 08:20 -->
+    <string name="updated_at">Updated %1$s</string>
+    <string name="not_loaded">Not loaded</string>
+    <string name="loading_now">Updating\u2026</string>
+    <string name="guide_failed">Couldn\'t load all of it.</string>
+    <string name="hidden_categories_title">Hidden categories</string>
+    <string name="none">None</string>
+    <string name="general">General</string>
+    <string name="refresh_every">Refresh lists</string>
+    <string name="every_hours">Every %1$d h</string>
+    <string name="manually">Manually</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="about">About</string>
+    <string name="source_code">Source code</string>
+    <string name="source_link" translatable="false">https://github.com/ensarhamzic/breeze-iptv</string>
+    <string name="licenses">Licenses</string>
+    <string name="about_onest">Font. Copyright 2021 The Onest Project Authors</string>
+    <string name="about_ffmpeg">Sound decoders, built by Jellyfin under the GPL. FFmpeg itself is under the LGPL 2.1 or later.</string>
+    <string name="about_protobuf">Part of AndroidX DataStore. Copyright 2008 Google Inc.</string>
+    <string name="version">Version</string>
+    <string name="choose_channel">Choose a channel to watch it here.</string>
+
     <string name="add_title">Add your playlist</string>
     <string name="edit_title">Edit playlist</string>
     <string name="add_hint">Use the details from your provider.</string>

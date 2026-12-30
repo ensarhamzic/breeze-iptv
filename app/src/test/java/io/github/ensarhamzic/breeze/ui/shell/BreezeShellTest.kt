@@ -81,7 +81,7 @@ class BreezeShellTest {
             // The control for looking into what is saved.
             rememberSaveable { "saved-control" }
             BreezeTheme(dark = true) {
-                BreezeShell(app.playlists, { app.live() }, app::vod, app::detail, { app.search() }, { app.player() }, pictures, load, navController)
+                BreezeShell(app.playlists, { app.live() }, app::vod, app::detail, { app.search() }, { app.player() }, { app.settingsScreen() }, pictures, load, navController)
             }
         }
     }

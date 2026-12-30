@@ -55,41 +55,38 @@ fun SeriesDetailScreen(
     isWatched: Boolean,
     onPlay: (series: Item, episode: Episode, fromStart: Boolean) -> Unit,
     onBack: () -> Unit,
-) = DetailPage(model, pictures, isWatched, onBack) { state ->
+) = DetailPage(
+    model, pictures, isWatched, onBack,
+    beside = { state ->
+        if (state.seasons.isEmpty()) {
+            item("no episodes") { NoEpisodes(state.asking) }
+            return@DetailPage
+        }
+        item("seasons") { Seasons(state, model::choose) }
+        val shown = state.seasons[state.season].orEmpty()
+        val hasStills = shown.any { it.picture != null }
+        items(shown, { "episode ${it.key}" }, { "episode" }) {
+            EpisodeRow(it, state.item.name, state.watches[it.key], hasStills, model, pictures) { onPlay(state.item, it, false) }
+        }
+    },
+) { state ->
     val main = state.main
     val episode = main?.episode
     if (episode != null || state.asking == Asking.ASKING) {
-        item("play") {
-            val mark = episode?.let { stringResource(R.string.episode_mark, it.season, it.number) }
-            val text = when {
-                mark == null -> stringResource(R.string.play)
-                main.resumeMs > 0 -> stringResource(R.string.resume_episode, mark)
-                else -> stringResource(R.string.play_episode, mark)
-            }
-            MainButton(text, enabled = episode != null) { if (episode != null) onPlay(state.item, episode, false) }
+        val mark = episode?.let { stringResource(R.string.episode_mark, it.season, it.number) }
+        val text = when {
+            mark == null -> stringResource(R.string.play)
+            main.resumeMs > 0 -> stringResource(R.string.resume_episode, mark)
+            else -> stringResource(R.string.play_episode, mark)
         }
+        MainButton(text, enabled = episode != null) { if (episode != null) onPlay(state.item, episode, false) }
     }
-    if (episode != null && main.resumeMs > 0) {
-        item("from the beginning") { FromBeginning { onPlay(state.item, episode, true) } }
-    }
-    val hasEpisodes = state.seasons.isNotEmpty()
+    if (episode != null && main.resumeMs > 0) FromBeginning { onPlay(state.item, episode, true) }
     if (state.asking == Asking.FAILED) {
-        item("failed") {
-            NotLoaded(stringResource(if (hasEpisodes) R.string.details_failed else R.string.episodes_failed), model::load)
-        }
+        NotLoaded(stringResource(if (state.seasons.isNotEmpty()) R.string.details_failed else R.string.episodes_failed), model::load)
     }
-    item("plot") { Plot(state, isShort = true) }
-    item("cast") { Cast(state) }
-    if (!hasEpisodes) {
-        item("no episodes") { NoEpisodes(state.asking) }
-        return@DetailPage
-    }
-    item("seasons") { Seasons(state, model::choose) }
-    val shown = state.seasons[state.season].orEmpty()
-    val hasStills = shown.any { it.picture != null }
-    items(shown, { "episode ${it.key}" }, { "episode" }) {
-        EpisodeRow(it, state.item.name, state.watches[it.key], hasStills, model, pictures) { onPlay(state.item, it, false) }
-    }
+    Plot(state, isShort = true)
+    Cast(state)
 }
 
 @Composable

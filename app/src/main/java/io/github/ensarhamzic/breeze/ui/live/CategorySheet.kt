@@ -271,7 +271,7 @@ private fun TextRow(text: String, state: String, onClick: () -> Unit) = Box(
 }
 
 @Composable
-private fun HiddenRow(category: CategoryCount, onShow: (CategoryCount) -> Unit) = Row(
+internal fun HiddenRow(category: CategoryCount, onShow: (CategoryCount) -> Unit) = Row(
     Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
     Arrangement.spacedBy(12.dp),
     Alignment.CenterVertically,

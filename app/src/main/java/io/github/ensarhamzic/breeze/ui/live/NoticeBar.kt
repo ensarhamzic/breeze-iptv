@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.db.ItemType
@@ -37,12 +38,12 @@ import java.util.Locale
 
 /** Says above a list, which stays usable, that something went wrong with the new one. */
 @Composable
-internal fun NoticeBar(notice: Notice?, now: () -> Long, onRetry: () -> Unit, onUse: () -> Unit, onKeep: () -> Unit) {
+internal fun NoticeBar(notice: Notice?, now: () -> Long, onRetry: () -> Unit, onUse: () -> Unit, onKeep: () -> Unit, side: Dp = 18.dp) {
     val colors = MaterialTheme.colorScheme
     val card = if (notice == null) {
         Modifier
     } else {
-        Modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp)
+        Modifier.padding(start = side, end = side, bottom = 8.dp)
             .background(colors.surface, RoundedCornerShape(14.dp))
             .padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 12.dp)
     }

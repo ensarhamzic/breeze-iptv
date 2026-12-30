@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,7 +53,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.WindowInsetsRulers
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -82,9 +81,8 @@ import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.shell.RowPress
 import io.github.ensarhamzic.breeze.ui.shell.rowShape
 
-/** As in Live: from this window width on the menu is on the left, and the list is a column next to it. */
-private val wideFrom = 840.dp
-private val columnWidth = 400.dp
+/** Wider than this, the end of a row is too far from its beginning. */
+private val widest = 720.dp
 
 private val fieldShape = RoundedCornerShape(14.dp)
 
@@ -104,6 +102,7 @@ fun SearchScreen(
     onOpen: (Item) -> Unit,
     playing: Item? = null,
     isCovered: Boolean = false,
+    settings: @Composable () -> Unit = {},
 ) {
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     val results by model.results.collectAsStateWithLifecycle()
@@ -117,23 +116,28 @@ fun SearchScreen(
     // The keyboard would be over the picture.
     LaunchedEffect(isCovered) { if (isCovered) focus.clearFocus() }
 
-    val wide = LocalWindowInfo.current.containerDpSize.width >= wideFrom
     Column(
         Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
             // Not a padding: the keyboard also covers the menu, which is no part of this.
             .fitInside(WindowInsetsRulers.Ime.current)
-            .then(if (wide) Modifier.wrapContentWidth(Alignment.Start).width(columnWidth) else Modifier),
+            .wrapContentWidth(Alignment.Start).widthIn(max = widest),
     ) {
-        SearchField(
-            field, keyboard,
-            onChange = {
-                field = it
-                model.search(it.text)
-            },
-            onDone = focus::clearFocus,
-        )
+        Row(
+            Modifier.padding(start = 16.dp, top = 8.dp, end = 10.dp, bottom = 10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+        ) {
+            SearchField(
+                field, keyboard,
+                onChange = {
+                    field = it
+                    model.search(it.text)
+                },
+                onDone = focus::clearFocus,
+                Modifier.weight(1f),
+            )
+            settings()
+        }
         Box(Modifier.weight(1f).fillMaxWidth().pointerInput(focus) { detectTapGestures { focus.clearFocus() } }) {
             val found = results
             val nothing = found != null && ItemType.entries.all { found.of(it).isEmpty() }
@@ -163,14 +167,12 @@ fun SearchScreen(
 }
 
 @Composable
-private fun SearchField(value: TextFieldValue, keyboard: FocusRequester, onChange: (TextFieldValue) -> Unit, onDone: () -> Unit) {
+private fun SearchField(value: TextFieldValue, keyboard: FocusRequester, onChange: (TextFieldValue) -> Unit, onDone: () -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val text = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface, fontWeight = FontWeight.SemiBold)
     var isFocused by remember { mutableStateOf(false) }
     Row(
-        Modifier
-            .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 10.dp)
-            .fillMaxWidth()
+        modifier
             .background(colors.surface, fieldShape)
             .border(2.dp, if (isFocused) colors.primary else Color.Transparent, fieldShape),
         verticalAlignment = Alignment.CenterVertically,

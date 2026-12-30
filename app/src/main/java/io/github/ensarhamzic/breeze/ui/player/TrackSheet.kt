@@ -163,7 +163,7 @@ private fun PicturePanel(
 }
 
 @Composable
-private fun ChoiceRow(choice: Choice, onClosed: () -> Unit) {
+internal fun ChoiceRow(choice: Choice, onClosed: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier

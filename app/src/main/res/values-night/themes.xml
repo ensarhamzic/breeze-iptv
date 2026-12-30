@@ -4,5 +4,6 @@
 
     <style name="Theme.Breeze" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:windowDisablePreview">@bool/no_window_before_the_app</item>
     </style>
 </resources>

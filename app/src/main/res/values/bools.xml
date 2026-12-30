@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- It would have the colors of the system, not those of the chosen theme. -->
+    <bool name="no_window_before_the_app">true</bool>
+</resources>

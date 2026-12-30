@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -95,9 +96,9 @@ private val minPinnedHeight = 360.dp
 private val roomyWidth = 600.dp
 private val roomyHeight = 700.dp
 
-/** [onFinished] is called once, after the playlist is saved or turns out to be gone. */
+/** [onFinished] is called once, after the playlist is saved or turns out to be gone. Without [onBack] this is the first screen. */
 @Composable
-fun AddPlaylistScreen(model: AddPlaylistViewModel, onFinished: (FormResult) -> Unit) {
+fun AddPlaylistScreen(model: AddPlaylistViewModel, onBack: (() -> Unit)? = null, onFinished: (FormResult) -> Unit) {
     val state = model.state
     val finish by rememberUpdatedState(onFinished)
     LaunchedEffect(state.result) { state.result?.let { finish(it) } }
@@ -121,8 +122,14 @@ fun AddPlaylistScreen(model: AddPlaylistViewModel, onFinished: (FormResult) -> U
                 Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, top = if (pinned || roomy) 44.dp else 20.dp, end = 20.dp),
+                    .padding(start = 20.dp, top = if (onBack != null) 4.dp else if (pinned || roomy) 44.dp else 20.dp, end = 20.dp),
             ) {
+                if (onBack != null) {
+                    // So that the arrow, not the edge of the button, is above the text.
+                    IconButton({ if (state.checking) model.cancel() else onBack() }, Modifier.offset(x = (-12).dp).size(48.dp)) {
+                        Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back), Modifier.size(24.dp))
+                    }
+                }
                 Form(state, model, submit)
                 if (!pinned) Submit(state, submit)
             }

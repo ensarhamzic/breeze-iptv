@@ -260,7 +260,7 @@ class SearchScreenTest : PlayerTest() {
 
     @Test @Config(qualifiers = "w1280dp-h800dp-land-mdpi") fun it_is_a_column_next_to_the_menu_in_a_wide_window() {
         search(*channels(3), query = "sport", until = "Channels · 3")
-        list().assertWidthIsEqualTo(400.dp)
+        list().assertWidthIsEqualTo(720.dp)
     }
 
     @Test fun what_was_found_is_announced_as_a_heading() {

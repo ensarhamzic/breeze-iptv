@@ -70,15 +70,14 @@ import io.github.ensarhamzic.breeze.ui.shell.lineHeight
 import io.github.ensarhamzic.breeze.ui.shell.progressHeight
 import io.github.ensarhamzic.breeze.ui.shell.rowShape
 
-private val narrowest = 104.dp
 private val besideGap = 10.dp
 private val belowGap = 14.dp
 private val sideSpace = 16.dp
 
 /** The movies or series of the active playlist. [onOpen] gets the one that was tapped. */
 @Composable
-fun PosterGridScreen(model: VodViewModel, pictures: Pictures, onOpen: (Item) -> Unit) =
-    ShelfScreen(model) { state, moving, onChoose ->
+fun PosterGridScreen(model: VodViewModel, pictures: Pictures, settings: @Composable () -> Unit = {}, onOpen: (Item) -> Unit) =
+    ShelfScreen(model, settings = settings) { state, moving, onChoose ->
         val grid = rememberLazyGridState()
         if (moving == null) {
             ShelfContent(state, model) { Posters(state, grid, model, pictures, onOpen, onChoose) }
@@ -126,6 +125,8 @@ private fun Posters(
 
     BoxWithConstraints {
         val room = maxWidth - sideSpace * 2
+        // More posters in a row than on a phone, but larger ones too.
+        val narrowest = if (maxWidth >= 720.dp) 140.dp else 104.dp
         val columns = ((room + besideGap) / (narrowest + besideGap)).toInt().coerceAtLeast(1)
         val width = (room - besideGap * (columns - 1)) / columns
         val size = DpSize(width, width * 3 / 2)

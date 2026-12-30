@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -27,6 +30,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,6 +58,8 @@ import io.github.ensarhamzic.breeze.ui.lengthText
 import io.github.ensarhamzic.breeze.ui.live.QuietButton
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.shell.lineHeight
+import io.github.ensarhamzic.breeze.ui.shell.TwoPane
+import io.github.ensarhamzic.breeze.ui.shell.isWide
 import io.github.ensarhamzic.breeze.ui.shell.rowShape
 
 /** Wider than this, lines get too long to read. */
@@ -64,6 +71,7 @@ private const val SHORT_PLOT = 3
 
 /**
  * The page of a movie or series: a bar with Back and the star, and below it what [content] adds, which scrolls.
+ * [beside] comes under that, or next to it in a wide window, where it scrolls by itself.
  * It leaves when the playlist does not have it any more, but not while [isWatched]: that would stop the player.
  */
 @Composable
@@ -72,8 +80,13 @@ internal fun DetailPage(
     pictures: Pictures,
     isWatched: Boolean,
     onBack: () -> Unit,
-    content: LazyListScope.(DetailState) -> Unit,
+    beside: (LazyListScope.(DetailState) -> Unit)? = null,
+    content: @Composable ColumnScope.(DetailState) -> Unit,
 ) {
+    val isDivided = beside != null && isWide()
+    val list = rememberLazyListState()
+    val besideList = rememberLazyListState()
+    KeepPlace(isDivided, list, besideList)
     val isGone by model.isGone.collectAsStateWithLifecycle()
     LaunchedEffect(isGone, isWatched) { if (isGone && !isWatched) onBack() }
     val state = model.state.collectAsStateWithLifecycle().value
@@ -88,7 +101,7 @@ internal fun DetailPage(
     }
 
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Column(Modifier.align(Alignment.TopCenter).widthIn(max = widest)) {
+        Column(Modifier.align(Alignment.TopCenter).widthIn(max = if (isDivided) Dp.Unspecified else widest)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.SpaceBetween) {
                 IconButton(onBack, Modifier.size(48.dp)) {
                     Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back), Modifier.size(24.dp))
@@ -105,12 +118,37 @@ internal fun DetailPage(
             }
             if (state == null) return@Column
             val logo = remember(state.item.logo, urls) { state.item.logo?.let { urls?.reveal(it) } }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 18.dp)) {
-                item("head") { Head(state, logo, pictures) }
-                content(state)
+            val space = PaddingValues(start = 18.dp, end = 18.dp, bottom = 18.dp)
+            TwoPane(second = if (isDivided) ({ LazyColumn(Modifier.fillMaxSize(), besideList, space) { beside(state) } }) else null) {
+                LazyColumn(Modifier.fillMaxSize(), list, space) {
+                    // One item, so that the place in what comes after it is always one further here.
+                    item("about") {
+                        Column {
+                            Head(state, logo, pictures)
+                            content(state)
+                        }
+                    }
+                    if (!isDivided) beside?.invoke(this, state)
+                }
             }
         }
         SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter)) { Snackbar(it, shape = RoundedCornerShape(14.dp)) }
+    }
+}
+
+/** What is seen of [beside] stays in sight when it moves into [list] or out of it. */
+@Composable
+private fun KeepPlace(isDivided: Boolean, list: LazyListState, beside: LazyListState) {
+    val was = remember { booleanArrayOf(isDivided) }
+    SideEffect {
+        if (was[0] == isDivided) return@SideEffect
+        was[0] = isDivided
+        val (from, to, step) = if (isDivided) Triple(list, beside, -1) else Triple(beside, list, 1)
+        val place = from.firstVisibleItemIndex + step
+        val isAtTop = from.firstVisibleItemIndex == 0 && from.firstVisibleItemScrollOffset == 0
+        if (place < 0 || isAtTop) return@SideEffect
+        to.requestScrollToItem(place, from.firstVisibleItemScrollOffset)
+        if (isDivided) list.requestScrollToItem(0)
     }
 }
 

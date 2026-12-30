@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -63,20 +61,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.ensarhamzic.breeze.R
 import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType
 import io.github.ensarhamzic.breeze.data.db.Shelf
+import io.github.ensarhamzic.breeze.ui.playlist.expiryWarning
 import io.github.ensarhamzic.breeze.ui.shell.ChannelRow
 import io.github.ensarhamzic.breeze.ui.shell.Pictures
 import io.github.ensarhamzic.breeze.ui.shell.rowShape
 import io.github.ensarhamzic.breeze.ui.text
-
-/** From this window width on the menu is on the left, and a list is a column next to it. */
-private val wideFrom = 840.dp
 
 /** What a tab says that depends on what it lists. */
 internal class ShelfTexts(
@@ -100,15 +95,16 @@ internal val ItemType.texts: ShelfTexts
 /**
  * A tab with the channels, movies or series of the active playlist: the title that opens the categories,
  * what there is to say about the list, and [content]. That gets the favorites while they are being put in
- * another order, and what to call when an item was held. In a wide window it is not wider than [columnWidth].
- * [onPrograms] shows what is on a channel, and is null for what has no programs.
+ * another order, and what to call when an item was held.
+ * [onPrograms] shows what is on a channel, and is null for what has no programs. [settings] is the button that
+ * leads to the playlists.
  */
 @Composable
 internal fun ShelfScreen(
     model: ShelfViewModel,
     hasTitle: Boolean = true,
     isCovered: Boolean = false,
-    columnWidth: Dp = Dp.Unspecified,
+    settings: @Composable () -> Unit = {},
     onPrograms: ((Item, Shelf) -> Unit)? = null,
     content: @Composable (state: ShelfState, moving: List<Item>?, onChoose: (Item) -> Unit) -> Unit,
 ) {
@@ -128,10 +124,9 @@ internal fun ShelfScreen(
     SayNotSaved(snackbars, model)
     BackHandler(enabled = reordering != null, model::finishReordering)
 
-    val wide = LocalWindowInfo.current.containerDpSize.width >= wideFrom
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Column(if (wide) Modifier.widthIn(max = columnWidth) else Modifier) {
-            if (hasTitle) Header(state, reordering != null, model) { panelOpen = true }
+        Column {
+            if (hasTitle) Header(state, reordering != null, model, settings) { panelOpen = true }
             // Without items the reason is in the middle. A question is asked here all the same.
             val notice = state.notice.takeIf { state.hasItems || it is Notice.Smaller }
             NoticeBar(notice, model.clock, model::refresh, model::useNewList, model::keepCurrentList)
@@ -206,7 +201,7 @@ private fun shelfName(state: ShelfState): String = when (val shelf = state.shelf
 
 /** The title opens the categories. While favorites are being moved it only says what they are. */
 @Composable
-private fun Header(state: ShelfState, reordering: Boolean, model: ShelfViewModel, onOpen: () -> Unit) {
+private fun Header(state: ShelfState, reordering: Boolean, model: ShelfViewModel, settings: @Composable () -> Unit, onOpen: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val refresh = stringResource(R.string.refresh)
     Column {
@@ -247,6 +242,8 @@ private fun Header(state: ShelfState, reordering: Boolean, model: ShelfViewModel
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                    val warning = if (state.type == ItemType.LIVE) expiryWarning(state.playlist.expiresAt, model.clock()) else null
+                    if (warning != null) Text(warning, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (reordering) {
@@ -254,6 +251,7 @@ private fun Header(state: ShelfState, reordering: Boolean, model: ShelfViewModel
             } else if (state.shelf == Shelf.Favorites && state.count > 1) {
                 HeaderButton(stringResource(R.string.reorder), model::startReordering)
             }
+            if (!reordering) settings()
         }
         // It has its room all the time, so that the list does not move when a refresh begins.
         Box(Modifier.fillMaxWidth().height(9.dp).padding(start = 18.dp, end = 18.dp, bottom = 6.dp)) {

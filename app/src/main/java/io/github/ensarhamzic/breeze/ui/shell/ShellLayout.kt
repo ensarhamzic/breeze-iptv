@@ -9,7 +9,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 
 /** Where the picture is. */
 enum class PicturePlace {
@@ -25,9 +24,6 @@ enum class PicturePlace {
     /** Over everything. The rest keeps its size and place, and cannot be seen or reached. */
     WHOLE,
 }
-
-/** How wide the list is next to a picture, if that leaves the picture at least as much. */
-private val listWidth = 400.dp
 
 /**
  * The menu, the screen of a tab, and the picture with what is said about it. The picture is measured
@@ -62,6 +58,7 @@ internal fun ShellLayout(
 
         if (shown.place == PicturePlace.SIDE) {
             val right = insets.getRight(this, layoutDirection)
+            // Only if that leaves the picture at least as much.
             val listPart = minOf(listWidth.roundToPx(), (size.width - left) / 2)
             val rest = size.width - left - listPart
             val pictureSize = wide(rest - right, height * 3 / 5)
