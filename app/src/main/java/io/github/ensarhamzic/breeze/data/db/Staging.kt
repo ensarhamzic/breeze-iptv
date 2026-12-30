@@ -60,6 +60,9 @@ data class StagedProgramme(
     val title: String,
 )
 
+/** How many days of past programs can be watched on the channels with this guide id. */
+data class GuideArchive(val epgId: String, val days: Int)
+
 /**
  * The steps of a refresh. The caller puts them in transactions. Android 8 has SQLite 3.18, so there
  * is no `ON CONFLICT DO UPDATE` and there are no window functions here.
@@ -105,8 +108,9 @@ interface StagingDao {
     suspend fun deleteItems(playlistId: Long, type: ItemType)
 
     @Query(
-        "INSERT INTO Item (playlistId, type, `key`, name, searchName, logo, categoryKey, position, epgId, ext, url) " +
-            "SELECT playlistId, type, `key`, name, searchName, logo, categoryKey, position, epgId, ext, url " +
+        "INSERT INTO Item (playlistId, type, `key`, name, searchName, logo, categoryKey, position, epgId, ext, url, " +
+            "archiveDays, archiveUrl) " +
+            "SELECT playlistId, type, `key`, name, searchName, logo, categoryKey, position, epgId, ext, url, archiveDays, archiveUrl " +
             "FROM StagedItem WHERE playlistId = :playlistId AND type = :type ORDER BY rowid",
     )
     suspend fun publishItems(playlistId: Long, type: ItemType)
@@ -178,12 +182,31 @@ interface StagingDao {
     )
     suspend fun fillMissingStops(playlistId: Long, source: Int)
 
-    /** Leaves only programs to publish: not [StagedProgramme.endOnly], with a stop, and not over at [from]. */
+    /** The channels whose past programs can be watched, with the days that is possible for. */
     @Query(
-        "DELETE FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source " +
-            "AND (endOnly OR stop IS NULL OR stop <= :from)",
+        "SELECT epgId, MAX(archiveDays) AS days FROM Item WHERE playlistId = :playlistId AND type = 'LIVE' " +
+            "AND epgId IS NOT NULL AND archiveDays > 0 GROUP BY epgId",
     )
-    suspend fun deleteUnusedProgrammes(playlistId: Long, source: Int, from: Long)
+    suspend fun archives(playlistId: Long): List<GuideArchive>
+
+    /** Leaves only programs to publish: not [StagedProgramme.endOnly] and with a stop. */
+    @Query("DELETE FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source AND (endOnly OR stop IS NULL)")
+    suspend fun deleteUnusedProgrammes(playlistId: Long, source: Int)
+
+    /** What is over at [before], except on channels with an archive of more than [days]. */
+    @Query(
+        "DELETE FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source AND stop <= :before " +
+            "AND epgId NOT IN (SELECT epgId FROM Item WHERE playlistId = :playlistId AND type = 'LIVE' " +
+            "AND epgId IS NOT NULL AND archiveDays > :days)",
+    )
+    suspend fun deleteEndedStaged(playlistId: Long, source: Int, before: Long, days: Int)
+
+    /** A channel about which the guide has nothing after [from] is not in it: the guide is out of date. */
+    @Query(
+        "DELETE FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source AND epgId NOT IN " +
+            "(SELECT epgId FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source AND stop > :from)",
+    )
+    suspend fun deleteOutdated(playlistId: Long, source: Int, from: Long)
 
     @Query("SELECT DISTINCT epgId FROM StagedProgramme WHERE playlistId = :playlistId AND source = :source")
     suspend fun stagedGuideIds(playlistId: Long, source: Int): List<String>
@@ -191,9 +214,18 @@ interface StagingDao {
     @Query("SELECT EXISTS (SELECT 1 FROM StagedProgramme WHERE playlistId = :playlistId)")
     suspend fun hasProgrammes(playlistId: Long): Boolean
 
-    /** The whole guide, but not what was asked for one channel: a guide often has nothing about those. */
-    @Query("DELETE FROM Programme WHERE playlistId = :playlistId AND NOT $IS_OF_STREAM")
-    suspend fun deleteProgrammes(playlistId: Long)
+    /**
+     * The whole guide, but not what was asked for one channel: a guide often has nothing about those. On a
+     * channel with an archive also not what was over before the new guide begins, or at [now] if it has nothing
+     * about it, because many guides begin with today.
+     */
+    @Query(
+        "DELETE FROM Programme WHERE playlistId = :playlistId AND NOT $IS_OF_STREAM AND (epgId NOT IN " +
+            "(SELECT epgId FROM Item WHERE playlistId = :playlistId AND type = 'LIVE' AND epgId IS NOT NULL AND archiveDays > 0) " +
+            "OR stop > IFNULL((SELECT MIN(staged.start) FROM StagedProgramme AS staged " +
+            "WHERE staged.playlistId = :playlistId AND staged.epgId = Programme.epgId), :now))",
+    )
+    suspend fun deleteProgrammes(playlistId: Long, now: Long)
 
     // Until all addresses are loaded, the programs from a cut one are kept under another id, because a
     // later address can have the whole channel. No real id has capital letters.
@@ -247,8 +279,18 @@ interface StagingDao {
     )
     suspend fun deleteReplacedProgrammes(playlistId: Long)
 
-    @Query("DELETE FROM Programme WHERE playlistId = :playlistId AND stop <= :before")
-    suspend fun deleteEndedProgrammes(playlistId: Long, before: Long)
+    /** What is over at [before], except on channels with an archive of more than [days]. */
+    @Query(
+        "DELETE FROM Programme WHERE playlistId = :playlistId AND stop <= :before AND epgId NOT IN " +
+            "(SELECT epgId FROM Item WHERE playlistId = :playlistId AND type = 'LIVE' AND epgId IS NOT NULL " +
+            "AND archiveDays > :days UNION ALL SELECT '$STREAM_PREFIX' || `key` FROM Item " +
+            "WHERE playlistId = :playlistId AND type = 'LIVE' AND archiveDays > :days)",
+    )
+    suspend fun deleteEndedProgrammes(playlistId: Long, before: Long, days: Int)
+
+    /** The different lengths of the archives in a playlist, in days. */
+    @Query("SELECT DISTINCT archiveDays FROM Item WHERE playlistId = :playlistId AND type = 'LIVE' AND archiveDays > 0")
+    suspend fun archiveLengths(playlistId: Long): List<Int>
 
     @Query(
         "INSERT INTO Programme (playlistId, epgId, start, stop, title) " +

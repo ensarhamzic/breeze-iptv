@@ -91,6 +91,56 @@ class XtreamClientTest {
         )
     }
 
+    @Test fun an_archive_can_be_written_in_many_ways() {
+        fun days(fields: String): Int? {
+            reply("""[{"stream_id":7,"name":"One"$fields}]""")
+            return items().single().archiveDays
+        }
+        assertEquals(3, days(""","tv_archive":1,"tv_archive_duration":3"""))
+        assertEquals(3, days(""","tv_archive":"1","tv_archive_duration":"3""""))
+        assertEquals(1, days(""","tv_archive":true,"tv_archive_duration":"1""""))
+        // It has one, but does not say for how long.
+        for (unknown in listOf("null", "\"\"", "0", "\"0\"", "\"x\"", "[]")) {
+            assertEquals(1, days(""","tv_archive":1,"tv_archive_duration":$unknown"""))
+        }
+        for (none in listOf("0", "\"0\"", "\"\"", "null", "false", "{}")) {
+            assertNull(days(""","tv_archive":$none,"tv_archive_duration":3"""))
+        }
+        assertNull(days(""","tv_archive_duration":3"""))
+        assertNull(days(""))
+        assertEquals("No longer than makes sense", 31, days(""","tv_archive":1,"tv_archive_duration":9999"""))
+    }
+
+    @Test fun the_account_says_the_time_zone_of_the_server() {
+        fun zone(serverInfo: String): String? {
+            reply("""{"server_info":$serverInfo,"user_info":{"auth":1}}""")
+            return runBlocking { client.account(login) }.timeZone
+        }
+        assertEquals("Europe/Belgrade", zone("""{"timezone":"Europe/Belgrade","timestamp_now":1800000000,"time_now":"2027-01-15 08:00:00"}"""))
+        // Without a name that is known, the two clocks tell. This is 2027-01-15 08:00 in UTC.
+        assertEquals("+02:00", zone("""{"timezone":"","timestamp_now":"1800000000","time_now":"2027-01-15 10:00:03"}"""))
+        assertEquals("-03:30", zone("""{"timezone":"Mars/Base","timestamp_now":1800000000,"time_now":"2027-01-15 04:29:58"}"""))
+        assertEquals("Z", zone("""{"timestamp_now":1800000000,"time_now":"2027-01-15 08:00:00"}"""))
+        for (nothing in listOf("{}", "null", "[]", """{"timezone":null,"timestamp_now":0,"time_now":""}""", """{"timestamp_now":1800000000,"time_now":"2020-01-01 00:00:00"}""")) {
+            assertNull(zone(nothing))
+        }
+    }
+
+    @Test fun reads_the_whole_guide_of_a_channel() {
+        val long = "x".repeat(4_000)
+        reply(
+            (1..500).joinToString(",", "{\"epg_listings\":[", "]}") {
+                listing(base64("Show $it"), 1800000000 + it * 3600, 1800003600 + it * 3600, ",\"description\":\"$long\",\"has_archive\":1")
+            },
+        )
+        val found = runBlocking { client.wholeGuide(login, "7") }
+        assertEquals(500, found.size)
+        assertEquals(ShortProgramme(1800003600000, 1800007200000, "Show 1"), found.first())
+        val request = server.takeRequest()
+        assertEquals("get_simple_data_table", request.url.queryParameter("action"))
+        assertEquals("7", request.url.queryParameter("stream_id"))
+    }
+
     // The short guide
 
     private fun shortGuide(body: String): List<ShortProgramme> {

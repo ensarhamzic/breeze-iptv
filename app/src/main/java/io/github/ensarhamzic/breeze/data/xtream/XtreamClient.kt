@@ -14,9 +14,13 @@ import java.nio.charset.CharacterCodingException
 import java.time.DateTimeException
 import java.time.Duration as JavaDuration
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -132,6 +136,7 @@ class XtreamClient(
                     categoryKey = fields["category_id"],
                     epgId = fields["epg_channel_id"],
                     ext = fields["container_extension"],
+                    archiveDays = archiveDays(fields["tv_archive"], fields["tv_archive_duration"]),
                 )
                 try {
                     onItem(item)
@@ -154,6 +159,13 @@ class XtreamClient(
         call(
             login, "get_short_epg", listOf("stream_id" to key, "limit" to "4"),
             badLoginCodes = setOf(401, 403, 512), whenNull = { emptyList() }, onRead = AnswerLimit()::check,
+        ) { readShortGuide(it) }
+
+    /** All programs that the server knows of the channel with [key], those that are over too. */
+    suspend fun wholeGuide(login: XtreamLogin, key: String): List<ShortProgramme> =
+        call(
+            login, "get_simple_data_table", listOf("stream_id" to key),
+            badLoginCodes = setOf(401, 403, 512), whenNull = { emptyList() }, onRead = AnswerLimit(MAX_GUIDE)::check,
         ) { readShortGuide(it) }
 
     /** [whenNull] gives the result for a response that is just `null`, which is otherwise an error. */
@@ -200,7 +212,12 @@ class XtreamClient(
     private suspend fun readAccount(json: JsonReader): Account {
         var user: Map<String, String?>? = null
         var formats = emptyList<String>()
+        var server = emptyMap<String, String?>()
         json.forEachField { name ->
+            if (name == "server_info") {
+                json.scalarFields()?.let { server = it }
+                return@forEachField
+            }
             if (name != "user_info" || json.peek() != JsonReader.Token.BEGIN_OBJECT) {
                 json.skipValue()
                 return@forEachField
@@ -225,6 +242,7 @@ class XtreamClient(
             expiresAt = expiresAt,
             maxConnections = fields["max_connections"]?.toIntOrNull(),
             liveExt = if ("ts" !in formats && "m3u8" in formats) "m3u8" else "ts",
+            timeZone = timeZone(server["timezone"], server["timestamp_now"], server["time_now"]),
         )
     }
 
@@ -262,7 +280,7 @@ class XtreamClient(
 
     private suspend fun readListings(json: JsonReader): List<ShortProgramme> {
         val listings = buildList {
-            json.forEachElement { _ -> json.scalarFields()?.let(::add) }
+            json.forEachElement { _ -> json.scalarFields(listingFields)?.let(::add) }
         }.filter { it["title"] != null && seconds(it["start_timestamp"]) != null }.sortedBy { seconds(it["start_timestamp"]) }
         val titles = decoded(listings.map { it["title"].orEmpty().trim() })
         return listings.mapIndexedNotNull { i, fields ->
@@ -384,6 +402,44 @@ private fun ratingOf(info: Map<String, String?>): String? =
 
 private const val MAX_TITLE = 1_000
 
+/** Many days of one channel, with all the descriptions. */
+private const val MAX_GUIDE = 8L * 1024 * 1024
+
+/** What is needed of a program. The descriptions can be long. */
+private val listingFields = setOf("title", "start_timestamp", "stop_timestamp", "end_timestamp", "start", "end", "stop")
+
+/** More is a mistake, and would keep the guide of a month and more. */
+const val MAX_ARCHIVE_DAYS = 31
+
+/** Some servers say that there is an archive, but not for how long. */
+private fun archiveDays(archive: String?, days: String?): Int? {
+    val hasOne = archive.equals("true", ignoreCase = true) || (archive?.toDoubleOrNull() ?: 0.0) > 0
+    return if (hasOne) (days?.toDoubleOrNull()?.toInt() ?: 1).coerceIn(1, MAX_ARCHIVE_DAYS) else null
+}
+
+/**
+ * The name of the time zone of a server: the one it says, or else what its clock is ahead of UTC. That has
+ * no summer time, but it is asked for again with every refresh.
+ */
+private fun timeZone(name: String?, timestampNow: String?, timeNow: String?): String? {
+    try {
+        if (name != null) return ZoneId.of(name.trim()).id
+    } catch (e: DateTimeException) {
+        // Not one that is known here.
+    }
+    val now = seconds(timestampNow) ?: return null
+    return try {
+        val ahead = LocalDateTime.parse(timeNow.orEmpty().trim(), listingTime).toEpochSecond(ZoneOffset.UTC) - now
+        // Every time zone is some quarters of an hour away. The two clocks were read one after the other.
+        val quarters = (ahead / QUARTER_SECONDS.toDouble()).roundToInt()
+        if (abs(ahead - quarters * QUARTER_SECONDS) > 60) null else ZoneOffset.ofTotalSeconds(quarters * QUARTER_SECONDS).id
+    } catch (e: DateTimeException) {
+        null
+    }
+}
+
+private const val QUARTER_SECONDS = 900
+
 /** A time in seconds that also fits in milliseconds. */
 private fun seconds(text: String?): Long? = text?.toLongOrNull()?.takeIf { it in 1..Long.MAX_VALUE / 1_000 }
 
@@ -454,14 +510,14 @@ private fun JsonReader.scalar(): String? = when (peek()) {
     }
 }
 
-/** The plain fields of an object, or null for any other value, which is skipped. */
-private suspend fun JsonReader.scalarFields(): Map<String, String?>? {
+/** The plain fields of an object, or only the [wanted] ones. Null for any other value, which is skipped. */
+private suspend fun JsonReader.scalarFields(wanted: Set<String>? = null): Map<String, String?>? {
     if (peek() != JsonReader.Token.BEGIN_OBJECT) {
         skipValue()
         return null
     }
     val fields = HashMap<String, String?>()
-    forEachField { fields[it] = scalar() }
+    forEachField { if (wanted == null || it in wanted) fields[it] = scalar() else skipValue() }
     return fields
 }
 

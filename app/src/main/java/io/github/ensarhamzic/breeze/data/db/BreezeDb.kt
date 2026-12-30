@@ -12,18 +12,20 @@ import androidx.room.RoomDatabase
         StagedItem::class, StagedCategory::class, StagedEpisode::class, StagedProgramme::class,
         Favorite::class, HiddenCategory::class, Watch::class,
     ],
-    version = 6,
+    version = 7,
     // 2: the staging tables and Playlist.guideUrl.
     // 3: the TV guide.
     // 4: Playlist.triedAt and guideTriedAt.
     // 5: favorites, hidden categories and what was watched; indexes for the lists.
     // 6: length and picture of episodes, the series in their key, and Watch.inContinue.
+    // 7: catch-up: Item.archiveDays and archiveUrl, and Playlist.serverZone.
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
+        AutoMigration(from = 6, to = 7),
     ],
 )
 abstract class BreezeDb : RoomDatabase() {

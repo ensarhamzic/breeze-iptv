@@ -2,7 +2,10 @@ package io.github.ensarhamzic.breeze.playback
 
 import io.github.ensarhamzic.breeze.data.db.ItemType
 
-/** One thing to watch. [url] holds the login, so it must never be shown, stored or logged. */
+/**
+ * One thing to watch. [url] holds the login, so it must never be shown, stored or logged. With [past] it is
+ * a program from the archive of that channel, which plays like a movie, and [url] is still that of the channel.
+ */
 data class Playable(
     val playlistId: Long,
     val type: ItemType,
@@ -10,8 +13,9 @@ data class Playable(
     val episodeKey: String = "",
     val title: String,
     val url: String,
+    val past: Past? = null,
 ) {
-    val isLive: Boolean get() = type == ItemType.LIVE
+    val isLive: Boolean get() = type == ItemType.LIVE && past == null
 
     /** A new title alone does not make it another stream. */
     internal fun isSameStream(other: Playable?): Boolean = other != null && copy(title = other.title) == other

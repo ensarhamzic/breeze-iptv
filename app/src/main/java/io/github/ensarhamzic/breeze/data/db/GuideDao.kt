@@ -19,7 +19,7 @@ data class NowNext(val now: Programme?, val next: Programme?)
 /** The same with more than one program that comes after it. */
 data class NowLater(val now: Programme?, val later: List<Programme>)
 
-private const val STREAM_PREFIX = "Stream:"
+internal const val STREAM_PREFIX = "Stream:"
 
 /** Picks what is stored under a [streamGuideId]. Unlike LIKE, GLOB tells capital letters apart. */
 internal const val IS_OF_STREAM = "epgId GLOB '$STREAM_PREFIX*'"
@@ -59,16 +59,27 @@ interface GuideDao {
     )
     fun after(playlistId: Long, epgId: String, at: Long, count: Int): Flow<List<Programme>>
 
+    @Query(
+        "SELECT * FROM Programme WHERE playlistId = :playlistId AND epgId = :epgId AND start < :to AND stop > :from " +
+            "ORDER BY start",
+    )
+    fun between(playlistId: Long, epgId: String, from: Long, to: Long): Flow<List<Programme>>
+
     // What was asked for one channel. The caller puts these in a transaction.
 
     @Insert
     suspend fun addProgrammes(programmes: List<Programme>)
 
-    /** Those with [epgId], a [streamGuideId], and what is over on the other channels that were asked about. */
+    /**
+     * What goes on after [from] on [epgId], a [streamGuideId], and what is over at [at] for longer than [kept]
+     * on every channel that was asked about, or than its archive goes back.
+     */
     @Query(
-        "DELETE FROM Programme WHERE playlistId = :playlistId AND $IS_OF_STREAM AND (epgId = :epgId OR stop <= :before)",
+        "DELETE FROM Programme WHERE playlistId = :playlistId AND $IS_OF_STREAM AND ((epgId = :epgId AND stop > :from) " +
+            "OR (stop <= :at - :kept AND stop <= :at - 86400000 * IFNULL((SELECT archiveDays FROM Item " +
+            "WHERE Item.playlistId = :playlistId AND type = 'LIVE' AND `key` = substr(Programme.epgId, 8)), 0)))",
     )
-    suspend fun deleteAsked(playlistId: Long, epgId: String, before: Long)
+    suspend fun deleteAsked(playlistId: Long, epgId: String, from: Long, at: Long, kept: Long)
 }
 
 /**
@@ -123,3 +134,11 @@ private fun together(parts: List<List<Programme>>, now: Programme?): List<Progra
             (now == null || program.start >= now.stop) && better.none { it.start < program.stop && program.start < it.stop }
         }
     }.orEmpty().sortedBy { it.start }
+
+/** Everything on [channel] that is on at some time from [from] until [to], in order. */
+fun GuideDao.programsOn(channel: Item, from: Long, to: Long): Flow<List<Programme>> {
+    val ids = channel.guideIds()
+    if (ids.isEmpty()) return flowOf(emptyList())
+    return combine(ids.map { between(channel.playlistId, storedId(it), from, to) }) { together(it.toList(), null) }
+        .distinctUntilChanged()
+}

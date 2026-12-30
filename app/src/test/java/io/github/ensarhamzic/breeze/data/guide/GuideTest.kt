@@ -318,6 +318,93 @@ class GuideTest {
         assertEquals("after", found.next?.title)
     }
 
+    // Channels with an archive
+
+    /** "a" can be watched for three days, "b" for one and "c" not at all. */
+    private suspend fun addWithArchives(): Long {
+        val id = add(login())
+        db.catalogDao().insertItems(
+            listOf("a" to 3, "b" to 1, "c" to null).mapIndexed { index, (epgId, days) ->
+                Item(id, ItemType.LIVE, "$index", "One", "one", null, "", index, epgId, null, null, days)
+            },
+        )
+        return id
+    }
+
+    private fun days(vararg days: Double, channel: String) =
+        days.map { programme(channel, -24 * it, -24 * it + 1, "$it") }.toTypedArray()
+
+    @Test fun past_programs_are_kept_for_as_long_as_the_archive_of_their_channel() = runBlocking {
+        val id = addWithArchives()
+        val old = doubleArrayOf(3.2, 2.9, 1.2, 0.9, 0.0)
+        reply(guide(*days(*old, channel = "a"), *days(*old, channel = "b"), *days(*old, channel = "c")))
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a 2.9", "a 1.2", "a 0.9", "a 0.0", "b 0.9", "b 0.0", "c 0.0"), titles())
+        assertEquals(NOW, row(id).guideUpdatedAt)
+    }
+
+    @Test fun two_channels_with_one_guide_id_keep_the_longer_archive() = runBlocking {
+        val id = addWithArchives()
+        db.catalogDao().insertItems(
+            listOf(Item(id, ItemType.LIVE, "9", "One HD", "one hd", null, "", 9, "c", null, null, 2)),
+        )
+        reply(guide(*days(2.1, 1.9, 0.0, channel = "c")))
+        importer.refresh(id)
+        assertEquals(listOf("c 1.9", "c 0.0"), titles())
+    }
+
+    @Test fun a_program_without_an_end_is_kept_in_the_archive_too() = runBlocking {
+        val id = addWithArchives()
+        reply(
+            guide(
+                programme("a", -73.0, null, "over"), programme("a", -71.9, null, "first"), programme("a", -48.0, null, "second"),
+                programme("a", 0.0, null, "now"), programme("a", 1.0, null, "last"),
+            ),
+        )
+        importer.refresh(id)
+        assertEquals(listOf("a over", "a first", "a second", "a now"), titles())
+        assertEquals(listOf(-71.9, -48.0, 0.0, 1.0), stops())
+    }
+
+    @Test fun a_new_guide_that_begins_today_does_not_take_the_past_away() = runBlocking {
+        val id = addWithArchives()
+        insert(
+            Programme(id, "a", at(-80.0), at(-79.0), "Too old"), Programme(id, "a", at(-50.0), at(-49.0), "Old"),
+            Programme(id, "a", at(-2.0), at(0.5), "Replaced"), Programme(id, "a", at(30.0), at(31.0), "Old later"),
+            Programme(id, "b", at(-20.0), at(-19.0), "Old"), Programme(id, "b", at(-1.0), at(1.0), "Not in the new one"),
+            Programme(id, "c", at(-2.0), at(-1.0), "Old"),
+        )
+        reply(guide(programme("a", -1.0, 1.0, "New"), programme("c", 0.0, 1.0, "New")))
+
+        assertTrue(importer.refresh(id))
+
+        assertEquals(listOf("a Old", "a New", "b Old", "c New"), titles())
+        assertEquals(NOW, row(id).guideUpdatedAt)
+    }
+
+    @Test fun a_guide_about_the_past_alone_changes_nothing() = runBlocking {
+        val id = addWithArchives()
+        insertOld(id)
+        reply(guide(*days(2.0, 1.0, channel = "a")))
+        assertFalse(importer.refresh(id))
+        assertOldKept(id)
+    }
+
+    @Test fun a_cut_guide_keeps_the_past_and_cleans_it_by_channel() = runBlocking {
+        val id = addWithArchives()
+        insert(
+            Programme(id, "a", at(-80.0), at(-79.0), "Too old"), Programme(id, "a", at(-50.0), at(-49.0), "Old"),
+            Programme(id, "b", at(-50.0), at(-49.0), "Too old"), Programme(id, "b", at(-20.0), at(-19.0), "Old"),
+            Programme(id, "c", at(-5.0), at(-4.0), "Too old"),
+        )
+        reply(guide(programme("a", -1.0, 1.0, "New")).substringBefore("</tv>"))
+        assertTrue(importer.refresh(id))
+        assertEquals(listOf("a Old", "a New", "b Old"), titles())
+        assertNull(row(id).guideUpdatedAt)
+    }
+
     // A guide that is cut off
 
     /** What there is before a guide is cut: "a" and "b" are in it, "c" is not. */

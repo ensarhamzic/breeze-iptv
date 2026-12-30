@@ -288,4 +288,33 @@ class M3uParserTest {
         assertEquals("One", (entries.next() as M3uEntry.Media).name)
         assertSame(dropped, assertThrows(IOException::class.java) { entries.forEach {} })
     }
+
+    @Test
+    fun a_channel_says_how_to_watch_what_is_over() {
+        val item = entry("-1 catchup=\"append\" catchup-days=\"3\" catchup-source=\"?utc={utc}&lutc={lutc}\",One")
+        assertEquals(M3uCatchup("append", "3", "?utc={utc}&lutc={lutc}"), item.catchup)
+        assertEquals("One", item.name)
+        assertEquals(M3uCatchup("shift", null, null), entry("-1 catchup-type=\"shift\",One").catchup)
+        assertEquals(M3uCatchup("fs", "2", null), entry("-1 catchup=fs catchup-days=2,One").catchup)
+        assertNull(entry("-1 catchup-days=\"3\",One").catchup)
+        assertNull(entry("-1 catchup=\"shift\",Film", "http://example.test:8080/movie/demo/secret/1.mkv").catchup)
+    }
+
+    @Test
+    fun the_list_can_say_it_for_all_channels() {
+        fun first(header: String, info: String) = media("#EXTM3U $header\n#EXTINF:-1 $info,One\n$LIVE_URL\n").single().catchup
+        val all = "catchup=\"append\" catchup-days=\"7\" catchup-source=\"?utc={utc}\""
+        assertEquals(M3uCatchup("append", "7", "?utc={utc}"), first(all, ""))
+        assertEquals(M3uCatchup("append", "2", "?utc={utc}"), first(all, "catchup-days=\"2\""))
+        assertEquals(M3uCatchup("append", "7", "&t={utc}"), first(all, "catchup-source=\"&t={utc}\""))
+        // The address of another kind says nothing about this one.
+        assertEquals(M3uCatchup("shift", "7", null), first(all, "catchup=\"shift\""))
+        assertNull(first("url-tvg=\"http://example.test/g.xml\"", ""))
+    }
+
+    @Test
+    fun catch_up_is_never_said_aloud() {
+        val text = entry("-1 catchup=\"default\" catchup-source=\"http://example.test/demo/secret/{utc}\",One")
+        assertEquals(false, "secret" in text.toString() || "secret" in text.catchup.toString())
+    }
 }

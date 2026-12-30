@@ -19,9 +19,16 @@ sealed interface M3uEntry {
         val epgId: String?,
         val url: String,
         val series: SeriesPart?,
+        /** For a channel, also if the list says it for all of them. */
+        val catchup: M3uCatchup? = null,
     ) : M3uEntry {
         override fun toString() = "M3uEntry.Media($type, hidden)"
     }
+}
+
+/** What a list says about past programs, as it is written there. [source] can hold the login. */
+data class M3uCatchup(val type: String?, val days: String?, val source: String?) {
+    override fun toString() = "M3uCatchup(hidden)"
 }
 
 data class SeriesPart(val title: String, val season: Int, val number: Int)
@@ -40,6 +47,7 @@ class NotAPlaylistException : Exception("Not a playlist")
 fun parseM3u(source: BufferedSource): Sequence<M3uEntry> = sequence {
     skipToContent(source)
     var info: Info? = null
+    var forAll: M3uCatchup? = null
     while (true) {
         val read = readLine(source) ?: break
         val line = read.text
@@ -49,10 +57,14 @@ fun parseM3u(source: BufferedSource): Sequence<M3uEntry> = sequence {
             line.startsWith(GROUP, ignoreCase = true) -> info?.let {
                 if (it.group == null) info = it.copy(group = read.textFrom(GROUP.length))
             }
-            line.startsWith(HEADER, ignoreCase = true) -> yield(readHeader(read))
+            line.startsWith(HEADER, ignoreCase = true) -> {
+                val attributes = headerAttributes(read)
+                forAll = catchup(attributes)
+                yield(M3uEntry.Header(attributes["url-tvg"] ?: attributes["x-tvg-url"]))
+            }
             line.startsWith('#') -> {}
             else -> {
-                if (read.gap < 0) info?.let { yield(media(it, line)) }
+                if (read.gap < 0) info?.let { yield(media(it, line, forAll)) }
                 info = null
             }
         }
@@ -138,10 +150,19 @@ private fun readInfo(line: Line): Info {
     return Info(attributes, name, attributes["group-title"])
 }
 
-private fun readHeader(line: Line): M3uEntry.Header {
-    val attributes = HashMap<String, String>()
-    readAttributes(line, HEADER.length, attributes)
-    return M3uEntry.Header(attributes["url-tvg"] ?: attributes["x-tvg-url"])
+private fun headerAttributes(line: Line): Map<String, String> =
+    HashMap<String, String>().also { readAttributes(line, HEADER.length, it) }
+
+private fun catchup(attributes: Map<String, String>) =
+    M3uCatchup(attributes["catchup"] ?: attributes["catchup-type"], attributes["catchup-days"], attributes["catchup-source"])
+
+/** What a channel says itself, and the rest from what the list says [forAll]. Null if there is no archive. */
+private fun catchup(attributes: Map<String, String>, forAll: M3uCatchup?): M3uCatchup? {
+    val own = catchup(attributes)
+    // An address for all belongs to the kind that is for all.
+    val common = forAll?.source?.takeIf { own.type == null || own.type.equals(forAll.type, ignoreCase = true) }
+    return M3uCatchup(own.type ?: forAll?.type, own.days ?: forAll?.days, own.source ?: common)
+        .takeIf { it.type != null || it.source != null }
 }
 
 /**
@@ -222,7 +243,7 @@ private fun urlName(url: String): String {
     return if ('@' !in last && fileOrId.matches(last)) last else ""
 }
 
-private fun media(info: Info, url: String): M3uEntry.Media {
+private fun media(info: Info, url: String, forAll: M3uCatchup?): M3uEntry.Media {
     // Without the query, which can hold the login.
     val address = url.substringBefore('?').substringBefore('#')
     // Without the host, which can hold it too.
@@ -248,6 +269,7 @@ private fun media(info: Info, url: String): M3uEntry.Media {
         epgId = info.attributes["tvg-id"],
         url = url,
         series = series,
+        catchup = if (type == ItemType.LIVE) catchup(info.attributes, forAll) else null,
     )
 }
 

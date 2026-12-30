@@ -7,6 +7,7 @@ import io.github.ensarhamzic.breeze.data.db.Item
 import io.github.ensarhamzic.breeze.data.db.ItemType.LIVE
 import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.data.db.nowLaterOn
+import io.github.ensarhamzic.breeze.data.db.programsOn
 import io.github.ensarhamzic.breeze.data.db.streamGuideId
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
 import io.github.ensarhamzic.breeze.data.playlist.SecretLostException
@@ -37,6 +38,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val MOST_AT_ONCE = 2
 private const val MOST_FAILURES = 3
+
+/** Asking for the past of a channel is another question than asking what is on. */
+private const val PAST_PREFIX = "Past:"
 private val askAgainAfter = 30.minutes.inWholeMilliseconds
 private val longestAnswer = 15.seconds
 
@@ -115,13 +119,27 @@ class GuideGaps(
     /** The same for the channel that plays, which also needs something that comes next. It goes first. */
     suspend fun fillPlaying(channel: Item) = inTurn(isUrgent = true) { ask(channel, isPlaying = true) }
 
-    private suspend fun ask(channel: Item, isPlaying: Boolean) {
+    /** Asks for the past programs of [channel] if it has an archive and little of it is known. */
+    suspend fun fillPast(channel: Item) = inTurn(isUrgent = true) {
+        ask(channel, PAST_PREFIX + channel.key, { isPastWanted(channel) }) { xtream.wholeGuide(it, channel.key) }
+    }
+
+    private suspend fun ask(channel: Item, isPlaying: Boolean) =
+        ask(channel, channel.key, { isWanted(channel, isPlaying) }) { xtream.shortGuide(it, channel.key) }
+
+    /** [question] is what is not asked again for a while. */
+    private suspend fun ask(
+        channel: Item,
+        question: String,
+        isWanted: suspend () -> Boolean,
+        request: suspend (XtreamLogin) -> List<ShortProgramme>,
+    ) {
         if (channel.type != LIVE || channel.url != null) return
         try {
             val server = server(channel.playlistId) ?: return
-            if (!isWanted(server, channel, isPlaying)) return
+            if (!server.mayAsk(question, clock()) || !online() || !isWanted()) return
             // An answer that is on its way is not thrown away, or the channel would be asked about again.
-            withContext(NonCancellable + Dispatchers.IO) { load(server, channel) }
+            withContext(NonCancellable + Dispatchers.IO) { load(server, channel, question, request) }
         } catch (e: SQLException) {
             // The storage can be full. Then there is just no program.
         } catch (e: SourceChangedException) {
@@ -142,11 +160,17 @@ class GuideGaps(
         Server(playlist.secret, source.login).also { servers[playlistId] = it }
     }
 
-    private suspend fun isWanted(server: Server, channel: Item, isPlaying: Boolean): Boolean {
-        val now = clock()
-        if (!server.mayAsk(channel.key, now) || !online()) return false
-        val known = guide.nowLaterOn(channel, now, 1).first()
+    private suspend fun isWanted(channel: Item, isPlaying: Boolean): Boolean {
+        val known = guide.nowLaterOn(channel, clock(), 1).first()
         return known.now == null || (isPlaying && known.later.isEmpty())
+    }
+
+    /** Not if the guide goes back at least half as far as the archive does. */
+    private suspend fun isPastWanted(channel: Item): Boolean {
+        val archive = (channel.archiveDays ?: return false) * dayMs
+        val now = clock()
+        val known = guide.programsOn(channel, now - archive, now).first()
+        return known.isEmpty() || known.first().start > now - archive / 2
     }
 
     private suspend fun inTurn(isUrgent: Boolean, block: suspend () -> Unit) {
@@ -166,11 +190,16 @@ class GuideGaps(
         }
     }
 
-    private suspend fun load(server: Server, channel: Item) {
-        server.asked(channel.key, clock())
+    private suspend fun load(
+        server: Server,
+        channel: Item,
+        question: String,
+        request: suspend (XtreamLogin) -> List<ShortProgramme>,
+    ) {
+        server.asked(question, clock())
         var error: LoadError? = LoadError.UNREACHABLE
         val programmes = try {
-            withTimeoutOrNull(longestAnswer) { xtream.shortGuide(server.login, channel.key) }
+            withTimeoutOrNull(longestAnswer) { request(server.login) }
         } catch (e: LoadException) {
             error = e.error
             null
@@ -179,23 +208,25 @@ class GuideGaps(
             server.answered()
             store(server, channel, programmes)
         } else if (online()) {
-            server.failed(isRefused = error == LoadError.BAD_LOGIN)
+            // Not every server knows about the past. That says nothing about the other question.
+            if (question == channel.key) server.failed(isRefused = error == LoadError.BAD_LOGIN)
         } else {
-            server.forget(channel.key)
+            server.forget(question)
         }
     }
 
     private suspend fun store(server: Server, channel: Item, programmes: List<ShortProgramme>) {
         val id = channel.playlistId
         val epgId = streamGuideId(channel.key)
-        val from = clock() - keptBefore
-        val to = clock() + keptAfter
+        val now = clock()
+        val from = now - maxOf(keptBefore, (channel.archiveDays ?: 0) * dayMs)
+        val to = now + keptAfter
         val rows = programmes.filter { it.stop > from && it.start < to }.distinctBy { it.start }
             .map { Programme(id, epgId, it.start, it.stop, it.title) }
         if (rows.isEmpty()) return
         db.withTransaction {
             catalog.checkSource(id, server.secret)
-            guide.deleteAsked(id, epgId, from)
+            guide.deleteAsked(id, epgId, rows.minOf { it.start }, now, keptBefore)
             guide.addProgrammes(rows)
         }
     }

@@ -8,6 +8,7 @@ import io.github.ensarhamzic.breeze.data.db.PlaylistKind
 import io.github.ensarhamzic.breeze.data.db.Programme
 import io.github.ensarhamzic.breeze.data.db.nowLaterOn
 import io.github.ensarhamzic.breeze.data.db.nowNextOn
+import io.github.ensarhamzic.breeze.data.db.programsOn
 import io.github.ensarhamzic.breeze.data.db.openBreezeDb
 import io.github.ensarhamzic.breeze.data.db.streamGuideId
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
@@ -65,6 +66,9 @@ class GuideGapsTest {
     /** The channels that the server was asked about. */
     private val asked = CopyOnWriteArrayList<String>()
 
+    /** How the last one was asked. */
+    @Volatile private var action: String? = null
+
     @Volatile private var now = START
     @Volatile private var online = true
     @Volatile private var reply: (String) -> MockResponse = { listings("On $it") }
@@ -80,6 +84,7 @@ class GuideGapsTest {
                 if (request.url.queryParameter("action") == null) return body("""{"user_info":{"auth":1}}""")
                 val key = request.url.queryParameter("stream_id")!!
                 asked += key
+                action = request.url.queryParameter("action")
                 return reply(key)
             }
         }
@@ -125,6 +130,95 @@ class GuideGapsTest {
     private suspend fun shown(channel: Item, count: Int = 2): NowLater = db.guideDao().nowLaterOn(channel, now, count).first()
 
     private suspend fun title(channel: Item) = db.guideDao().nowNextOn(listOf(channel), now).first().getValue(channel.key).now?.title
+
+    // Past programs
+
+    /** Channels with an archive of [days], as the list says it. */
+    private suspend fun archived(vararg keys: String, days: Int, epgId: String? = null): List<Item> =
+        on(*keys, epgId = epgId).map { it.copy(archiveDays = days) }.also { db.catalogDao().insertItems(it) }
+
+    /** What the server has about the last [hours], an hour each and ending with the one that is on. */
+    private fun table(hours: Int): MockResponse = body(
+        (hours downTo 0).joinToString(",", "{\"epg_listings\":[", "]}") {
+            val start = (START - 30 * MINUTE - it * HOUR) / 1_000
+            """{"title":"$it ago","start_timestamp":"$start","stop_timestamp":"${start + 3_600}","description":"Long"}"""
+        },
+    )
+
+    private suspend fun programs(channel: Item, days: Int) =
+        db.guideDao().programsOn(channel, now - days * 24 * HOUR, now + 48 * HOUR).first()
+
+    @Test fun the_past_of_a_channel_is_asked_for_once() = runBlocking {
+        val (channel) = archived("1", days = 2)
+        reply = { table(60) }
+
+        gaps.fillPast(channel)
+        gaps.fillPast(channel)
+
+        assertEquals(listOf("1"), asked)
+        assertEquals("get_simple_data_table", action)
+        val found = programs(channel, days = 2)
+        // 48 hours ago is in the middle of one.
+        assertEquals("48 ago", found.first().title)
+        assertEquals(49, found.size)
+        assertEquals("0 ago", title(channel))
+    }
+
+    @Test fun the_past_is_not_asked_for_without_an_archive_or_if_it_is_known() = runBlocking {
+        val (without) = on("1")
+        gaps.fillPast(without)
+        val (m3u) = on("2").map { it.copy(archiveDays = 2, url = "http://example.test/2") }
+        gaps.fillPast(m3u)
+        val (known) = archived("3", days = 2, epgId = "three")
+        insert("three", from = -30 * 60, to = -29 * 60, title = "Known")
+        gaps.fillPast(known)
+        assertEquals(emptyList<String>(), asked)
+
+        // A guide that begins this morning knows nothing about yesterday.
+        val (short) = archived("4", days = 2, epgId = "four")
+        insert("four", from = -120, to = -60, title = "Known")
+        gaps.fillPast(short)
+        assertEquals(listOf("4"), asked)
+    }
+
+    @Test fun what_is_asked_about_now_does_not_take_the_past_away() = runBlocking {
+        val (channel) = archived("1", days = 2)
+        val (other) = archived("2", days = 1)
+        val (plain) = on("3").also { db.catalogDao().insertItems(it) }
+        reply = { table(20) }
+        gaps.fillPast(channel)
+        gaps.fillPast(other)
+        reply = { listings("Plain") }
+        gaps.fill(listOf(plain))
+
+        now += 24 * HOUR
+        reply = { listings("New", "Next") }
+        gaps.fill(listOf(channel))
+
+        assertEquals("New", title(channel))
+        // Of the first one 44 hours ago is still kept, of the second one only 24.
+        assertEquals("20 ago", programs(channel, days = 2).first().title)
+        assertEquals(listOf("0 ago"), programs(other, days = 9).map { it.title })
+        assertEquals(emptyList<String>(), programs(plain, days = 9).map { it.title })
+    }
+
+    @Test fun a_server_without_past_programs_is_still_asked_what_is_on() = runBlocking {
+        val (channel) = archived("1", days = 1)
+        reply = { body("", code = 403) }
+        gaps.fillPast(channel)
+        reply = { listings("Now") }
+        gaps.fill(listOf(channel))
+        assertEquals("Now", title(channel))
+    }
+
+    @Test fun the_guide_counts_more_in_the_list_of_programs() = runBlocking {
+        val (channel) = archived("1", days = 1, epgId = "one")
+        reply = { table(4) }
+        gaps.fillPast(channel)
+        insert("one", from = -100, to = -20, title = "Guide")
+        // -270 to -210 to -150 to -90 to -30 to 30 is what was asked for.
+        assertEquals(listOf("4 ago", "3 ago", "Guide"), programs(channel, days = 1).map { it.title })
+    }
 
     // What is asked and kept
 

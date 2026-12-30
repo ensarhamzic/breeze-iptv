@@ -26,6 +26,8 @@ data class Playlist(
     val triedAt: Long? = null,
     /** The same for the TV guide. */
     val guideTriedAt: Long? = null,
+    /** The time zone the server gives its times in, by a name that [java.time.ZoneId] knows. */
+    val serverZone: String? = null,
 )
 
 @Entity(
@@ -52,6 +54,13 @@ data class Item(
     val ext: String?,
     /** Set only for M3U playlists. */
     val url: String?,
+    /** For how many days past programs of a channel can be watched. Null if they can't be. */
+    val archiveDays: Int? = null,
+    /**
+     * Set only for M3U playlists: the addresses of those, one per line, with places for the time and without
+     * the login like stored links.
+     */
+    val archiveUrl: String? = null,
 )
 
 @Entity(

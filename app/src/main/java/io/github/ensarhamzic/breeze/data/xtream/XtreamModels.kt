@@ -8,7 +8,13 @@ data class XtreamLogin(val server: String, val username: String, val password: S
 }
 
 /** [expiresAt] is in epoch milliseconds, null if the account does not expire. */
-data class Account(val expiresAt: Long?, val maxConnections: Int?, val liveExt: String)
+data class Account(
+    val expiresAt: Long?,
+    val maxConnections: Int?,
+    val liveExt: String,
+    /** The time zone the server gives its times in, by a name that [java.time.ZoneId] knows, or null if that is not known. */
+    val timeZone: String? = null,
+)
 
 /** A channel, movie or series. [name] is empty if the server sent none. */
 data class XtreamItem(
@@ -18,6 +24,8 @@ data class XtreamItem(
     val categoryKey: String?,
     val epgId: String?,
     val ext: String?,
+    /** For how many days past programs can be watched. Null if they can't be. */
+    val archiveDays: Int? = null,
 )
 
 data class XtreamCategory(val key: String, val name: String)

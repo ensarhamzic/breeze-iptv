@@ -117,7 +117,7 @@ class PlaylistRepository(
             }
         }
         val updated = dao.updateAccount(
-            playlist.id, playlist.secret, secret, account.expiresAt, account.maxConnections,
+            playlist.id, playlist.secret, secret, account.expiresAt, account.maxConnections, account.timeZone,
         )
         return secret.takeIf { updated > 0 }
     }
@@ -170,6 +170,7 @@ class PlaylistRepository(
             updatedAt = null,
             guideUpdatedAt = null,
             lastError = null,
+            serverZone = account?.timeZone,
         )
 }
 

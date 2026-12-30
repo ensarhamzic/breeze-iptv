@@ -857,6 +857,67 @@ class RefreshServiceTest {
         assertEquals(NOW, row(id).updatedAt)
     }
 
+    private fun archives(id: Long) =
+        read("SELECT name, archiveDays, archiveUrl FROM Item WHERE playlistId = $id ORDER BY position") {
+            Triple(it.getString(0), if (it.isNull(1)) null else it.getInt(1), it.getString(2))
+        }
+
+    @Test fun an_xtream_refresh_brings_the_archives_and_the_time_zone() = runBlocking {
+        val id = addXtream()
+        reply(
+            "/player_api.php",
+            """{"user_info":{"auth":1},"server_info":{"timezone":"Europe/Belgrade"}}""",
+        )
+        reply("get_live_streams", """[{"stream_id":1,"name":"One","tv_archive":1,"tv_archive_duration":"3"},{"stream_id":2,"name":"Two","tv_archive":0}]""")
+
+        assertEquals(Idle, service.refresh(id))
+
+        assertEquals(listOf(Triple("One", 3, null), Triple("Two", null, null)), archives(id))
+        assertEquals("Europe/Belgrade", row(id).serverZone)
+        // A server that stops saying it has not moved.
+        replyAccount()
+        service.refresh(id)
+        assertEquals("Europe/Belgrade", row(id).serverZone)
+    }
+
+    private fun withCatchup(attributes: String, number: Int) =
+        "#EXTINF:-1 $attributes,New $number\nhttp://example.test:8080/demo/secret/$number.ts\n"
+
+    @Test fun an_m3u_refresh_stores_archives_without_the_login() = runBlocking {
+        val id = addM3u()
+        reply(
+            "/list",
+            HEADER + withCatchup("catchup=\"default\" catchup-days=\"4\" catchup-source=\"http://example.test/demo/secret/{utc}?p=secret\"", 1) +
+                withCatchup("catchup=\"shift\"", 2) + withCatchup("catchup=\"xc\" catchup-days=\"0\"", 3) +
+                withCatchup("catchup=\"unknown\" catchup-days=\"4\"", 4) + withCatchup("", 5),
+        )
+
+        assertEquals(Idle, service.refresh(id))
+
+        val found = archives(id)
+        assertEquals(listOf(4, 5, null, null, null), found.map { it.second })
+        assertTrue(found.drop(2).all { it.third == null })
+        assertFalse(found.toString(), "demo" in found.toString() || "secret" in found.toString())
+        val urls = playlists.streamUrls(id)
+        assertEquals("http://example.test/demo/secret/{utc}?p=secret", urls.reveal(found[0].third!!))
+        assertEquals("http://example.test:8080/demo/secret/2.ts?utc={utc}&lutc={lutc}", urls.reveal(found[1].third!!))
+        assertEquals("Nothing needs the time zone", listOf("/list"), requests)
+    }
+
+    @Test fun the_server_of_an_m3u_list_is_asked_for_its_time_zone_if_a_link_needs_it() = runBlocking {
+        val id = addM3u(m3uSource(path = "/get.php"))
+        reply("/get.php", HEADER + withCatchup("catchup=\"xc\" catchup-days=\"2\"", 1))
+        reply("/player_api.php", """{"user_info":{"auth":1},"server_info":{"timezone":"Europe/Belgrade"}}""")
+        assertEquals(Idle, service.refresh(id))
+        assertEquals("Europe/Belgrade", row(id).serverZone)
+
+        // It does not matter for the list whether that works.
+        reply("/player_api.php", "", 500)
+        assertEquals(Idle, service.refresh(id))
+        assertEquals("Europe/Belgrade", row(id).serverZone)
+        assertEquals(listOf(2), archives(id).map { it.second })
+    }
+
     @Test fun a_rejected_login_leaves_everything_untouched() = runBlocking {
         replyAccount(expires = "4000000000", connections = 3)
         val id = addXtream()

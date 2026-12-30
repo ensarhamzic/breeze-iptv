@@ -13,6 +13,7 @@ import io.github.ensarhamzic.breeze.data.db.StagedEpisode
 import io.github.ensarhamzic.breeze.data.db.StagedItem
 import io.github.ensarhamzic.breeze.data.db.guideId
 import io.github.ensarhamzic.breeze.data.m3u.M3uClient
+import io.github.ensarhamzic.breeze.data.m3u.M3uCatchup
 import io.github.ensarhamzic.breeze.data.m3u.M3uEntry
 import io.github.ensarhamzic.breeze.data.m3u.SeriesPart
 import io.github.ensarhamzic.breeze.data.playlist.PlaylistRepository
@@ -23,7 +24,11 @@ import io.github.ensarhamzic.breeze.data.playlist.withoutSpelling
 import io.github.ensarhamzic.breeze.data.searchText
 import io.github.ensarhamzic.breeze.data.xtream.LoadError
 import io.github.ensarhamzic.breeze.data.xtream.LoadException
+import io.github.ensarhamzic.breeze.data.xtream.MAX_ARCHIVE_DAYS
 import io.github.ensarhamzic.breeze.data.xtream.XtreamClient
+import io.github.ensarhamzic.breeze.data.xtream.loginInLink
+import io.github.ensarhamzic.breeze.playback.catchUpTemplates
+import io.github.ensarhamzic.breeze.playback.needsZone
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
@@ -147,6 +152,9 @@ class CatalogImporter(
         /** Every write first checks that this is still what is stored. */
         private var secret = playlist.secret
 
+        /** A link into an archive of an M3U list has the time as the clock of the server shows it. */
+        private var needsServerZone = false
+
         private var batch = Batch()
         private lateinit var fullBatches: SendChannel<Batch>
 
@@ -200,6 +208,7 @@ class CatalogImporter(
                         epgId = entry.epgId,
                         ext = entry.ext,
                         url = null,
+                        archive = entry.archiveDays?.let { Archive(it, null) },
                     )
                     countEntry()
                 }
@@ -223,15 +232,27 @@ class CatalogImporter(
                 }
             }
             val hiddenGuide = guideUrl?.let { hideGuide(it, urls) }
+            val zone = if (needsServerZone) serverZone(source) else null
             onClosing()
             // All in one step, so that a list that is in place is never reported as failed.
             val smaller = db.withTransaction {
                 val smaller = replace(source, types)
                 clear(id)
+                if (zone != null) catalog.setServerZone(id, secret, zone)
                 record(smaller, hiddenGuide)
                 smaller
             }
             return result(source, smaller)
+        }
+
+        /** For a list of an Xtream server, which is asked besides. Null if it does not say. */
+        private suspend fun serverZone(source: Source.M3u): String? {
+            val login = loginInLink(source.url) ?: return null
+            return try {
+                xtream.account(login).timeZone
+            } catch (e: LoadException) {
+                null
+            }
         }
 
         /** Writes the batches that [load] fills while it goes on loading. */
@@ -273,8 +294,18 @@ class CatalogImporter(
                     epgId = entry.epgId,
                     ext = extensionOf(url),
                     url = url,
+                    archive = entry.catchup?.let { archiveOf(it, entry.url, urls) },
                 )
             }
+        }
+
+        private fun archiveOf(catchup: M3uCatchup, address: String, urls: StreamUrls): Archive? {
+            // Without a number the list only does not say it.
+            val days = catchup.days?.let { it.toDoubleOrNull()?.toInt() } ?: USUAL_ARCHIVE_DAYS
+            val templates = if (days > 0) catchUpTemplates(catchup.type, catchup.source, address) else emptyList()
+            if (templates.isEmpty()) return null
+            if (templates.any(::needsZone)) needsServerZone = true
+            return Archive(days.coerceAtMost(MAX_ARCHIVE_DAYS), templates.joinToString("\n", transform = urls::hide))
         }
 
         private fun add(
@@ -286,8 +317,9 @@ class CatalogImporter(
             epgId: String?,
             ext: String?,
             url: String?,
+            archive: Archive?,
         ) {
-            batch.items += StagedItem(item(type, key, name, logo, categoryKey, epgId, ext, url))
+            batch.items += StagedItem(item(type, key, name, logo, categoryKey, epgId, ext, url, archive))
         }
 
         private fun item(
@@ -299,6 +331,7 @@ class CatalogImporter(
             epgId: String?,
             ext: String?,
             url: String?,
+            archive: Archive? = null,
         ): Item {
             val shown = name.ifBlank { labels.untitled }
             return Item(
@@ -313,6 +346,8 @@ class CatalogImporter(
                 epgId = epgId?.let(::guideId),
                 ext = ext,
                 url = url,
+                archiveDays = archive?.days,
+                archiveUrl = archive?.url,
             )
         }
 
@@ -443,6 +478,12 @@ private class Smaller(val before: Map<ItemType, Int>, val after: Map<ItemType, I
 
     fun types(): List<Shrunk> = before.map { (type, count) -> Shrunk(type, count, after.getValue(type)) }
 }
+
+/** [url] is [Item.archiveUrl]. */
+private class Archive(val days: Int, val url: String?)
+
+/** For a list that names an archive but not how long it is. */
+private const val USUAL_ARCHIVE_DAYS = 5
 
 /** What is written in one transaction. */
 private class Batch {

@@ -36,7 +36,9 @@ interface CatalogDao {
     suspend fun hasSecret(id: Long, secret: ByteArray): Boolean
 
     @Query(
-        "UPDATE Playlist SET secret = :newSecret, expiresAt = :expiresAt, maxConnections = :maxConnections " +
+        "UPDATE Playlist SET secret = :newSecret, expiresAt = :expiresAt, maxConnections = :maxConnections, " +
+            // A server that does not say it this time has not moved.
+            "serverZone = IFNULL(:serverZone, serverZone) " +
             "WHERE id = :id AND secret = :secret",
     )
     suspend fun updateAccount(
@@ -45,7 +47,11 @@ interface CatalogDao {
         newSecret: ByteArray,
         expiresAt: Long?,
         maxConnections: Int?,
+        serverZone: String? = null,
     ): Int
+
+    @Query("UPDATE Playlist SET serverZone = :serverZone WHERE id = :id AND secret = :secret")
+    suspend fun setServerZone(id: Long, secret: ByteArray, serverZone: String): Int
 
     @Query(
         "UPDATE Playlist SET updatedAt = :updatedAt, guideUrl = :guideUrl, lastError = NULL " +

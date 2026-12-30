@@ -8,12 +8,12 @@ private const val QUOTE = '"'.code.toByte()
 private const val BACKSLASH = '\\'.code.toByte()
 
 /** Stops an answer that should be small, whatever is in it. */
-internal class AnswerLimit {
+internal class AnswerLimit(private val limit: Long = LIMIT) {
     private var total = 0L
 
     fun check(@Suppress("UNUSED_PARAMETER") buffer: Buffer, added: Long) {
         total += added
-        if (total > LIMIT) throw LoadException(LoadError.NOT_A_PLAYLIST)
+        if (total > limit) throw LoadException(LoadError.NOT_A_PLAYLIST)
     }
 }
 

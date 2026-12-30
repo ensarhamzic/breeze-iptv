@@ -40,6 +40,7 @@ import okio.source
 /** How long programs are kept after their end, and how far ahead. */
 internal val keptBefore = 3.hours.inWholeMilliseconds
 internal val keptAfter = 48.hours.inWholeMilliseconds
+internal val dayMs = 24.hours.inWholeMilliseconds
 
 /** How much of a guide is loaded. The largest one seen has 74 MB. */
 private const val MAX_SIZE = 512L * 1024 * 1024
@@ -56,7 +57,7 @@ private const val BEGINNING = 8L * 1024
 
 /**
  * Loads the TV guide of a playlist: the programs of its channels, from three hours ago until two
- * days ahead. The old guide stays until a new one has something for them.
+ * days ahead. On a channel with an archive they go back as far as that, so that they can be watched. The old guide stays until a new one has something for them.
  *
  * Some servers end the answer after a few seconds, whatever has arrived. So the guide goes to a file in
  * [folder] first, as fast as it comes, and into the database from there. If it is cut all the same, the
@@ -151,6 +152,12 @@ class GuideImporter(
         private val from = now - keptBefore
         private val to = now + keptAfter
 
+        /** From when programs are kept on the channels with an archive. */
+        private lateinit var archives: Map<String, Long>
+
+        /** Programs that were over then are not kept, by the days of the archive that a channel has at most. */
+        private lateinit var limits: Map<Int, Long>
+
         /** The guide ids of the channels that no complete guide had programs for yet. */
         private lateinit var missing: MutableSet<String>
 
@@ -159,6 +166,8 @@ class GuideImporter(
             missing = staging.guideIds(id).toHashSet()
             // A guide can be large, and without channels to look up all of it would be thrown away.
             if (addresses.isEmpty() || missing.isEmpty()) return false
+            archives = staging.archives(id).associate { it.epgId to minOf(from, now - it.days * dayMs) }
+            limits = mapOf(0 to from) + staging.archiveLengths(id).associateWith { minOf(from, now - it * dayMs) }
             var isComplete = true
             addresses.forEachIndexed { source, address ->
                 if (!load(source, address, hasOthers = addresses.size > 1)) isComplete = false
@@ -174,12 +183,12 @@ class GuideImporter(
                 val usable = staging.hasProgrammes(id)
                 if (usable) {
                     if (isComplete) {
-                        staging.deleteProgrammes(id)
+                        staging.deleteProgrammes(id, now)
                     } else {
                         staging.shortenReplacedProgrammes(id)
                         staging.deleteReplacedProgrammes(id)
-                        staging.deleteEndedProgrammes(id, from)
                     }
+                    for ((days, before) in limits) staging.deleteEndedProgrammes(id, before, days)
                     staging.publishProgrammes(id)
                     // An incomplete one is still due, so it is tried again soon.
                     if (isComplete && catalog.setGuideUpdated(id, playlist.secret, clock()) == 0) {
@@ -287,7 +296,9 @@ class GuideImporter(
                 catalog.checkSource(id, playlist.secret)
                 staging.addProgrammes(neighbors.rows(source))
                 staging.fillMissingStops(id, source)
-                staging.deleteUnusedProgrammes(id, source, from)
+                staging.deleteUnusedProgrammes(id, source)
+                for ((days, before) in limits) staging.deleteEndedStaged(id, source, before, days)
+                staging.deleteOutdated(id, source, from)
                 if (guide.isBroken && hasOthers) {
                     staging.deleteAlreadyCut(id, source)
                     staging.setCutAside(id, source)
@@ -300,11 +311,13 @@ class GuideImporter(
         private fun isImpossible(entry: GuideEntry) =
             entry.title != null && entry.stop != null && entry.stop <= entry.start
 
+        private fun from(channel: String): Long = archives[channel] ?: from
+
         /** Null if the program is outside of the kept time. */
         private fun row(source: Int, entry: GuideEntry): StagedProgramme? = when {
             entry.start >= to -> null
-            entry.title == null -> if (entry.start > from) endOnly(source, entry.channel, entry.start) else null
-            entry.stop != null && entry.stop <= from -> null
+            entry.title == null -> if (entry.start > from(entry.channel)) endOnly(source, entry.channel, entry.start) else null
+            entry.stop != null && entry.stop <= from(entry.channel) -> null
             else -> StagedProgramme(id, source, entry.channel, entry.start, false, entry.stop, entry.title)
         }
 
@@ -325,7 +338,7 @@ class GuideImporter(
             private val after = HashMap<String, Long>()
 
             fun add(entry: GuideEntry) {
-                if (entry.start <= from) before.merge(entry.channel, entry.start, ::maxOf)
+                if (entry.start <= from(entry.channel)) before.merge(entry.channel, entry.start, ::maxOf)
                 if (entry.start >= to) after.merge(entry.channel, entry.start, ::minOf)
             }
 

@@ -148,6 +148,36 @@ class MigrationTest {
         }
     }
 
+    @Test fun from_6_keeps_everything_and_knows_no_archive_yet() = runBlocking {
+        val file = File(folder.root, "test.db")
+        create(file, version = 6).use {
+            it.execSQL("INSERT INTO Playlist VALUES (5, 'Demo', 'XTREAM', x'0102', 1, 2, 3, 4, NULL, NULL, 6, 7)")
+            it.execSQL("INSERT INTO Item VALUES (5, 'LIVE', 'k', 'One', 'one', NULL, 'c', 0, 'one.hr', NULL, NULL)")
+            it.execSQL("INSERT INTO Category VALUES (5, 'LIVE', 'c', 'News', 0)")
+            it.execSQL("INSERT INTO Programme VALUES (5, 'one.hr', 0, 10, 'News')")
+            it.execSQL("INSERT INTO Favorite VALUES (5, 'LIVE', 'k', 0)")
+            it.execSQL("INSERT INTO Watch VALUES (5, 'LIVE', 'k', '', 0, 0, 9, 1, 0)")
+            it.execSQL("INSERT INTO Episode VALUES (5, 's', 'e', 1, 2, 'Two', 'mkv', NULL, 60, 'http://example.test/p')")
+        }
+
+        val db = openBreezeDb(RuntimeEnvironment.getApplication(), file.path)
+        try {
+            val playlist = db.catalogDao().playlist(5)!!
+            assertEquals(7L, playlist.guideTriedAt)
+            assertNull(playlist.serverZone)
+            val item = db.catalogDao().search(5, ItemType.LIVE, "one").single()
+            assertEquals(Item(5, ItemType.LIVE, "k", "One", "one", null, "c", 0, "one.hr", null, null), item)
+            assertNull(item.archiveDays)
+            assertNull(item.archiveUrl)
+            val shelves = db.libraryDao().shelves(5, ItemType.LIVE).first()
+            assertEquals(Shelves(listOf(CategoryCount("c", "News", 1, false)), emptyList(), 1, 1), shelves)
+            assertEquals("News", db.guideDao().nowNext(5, listOf("one.hr"), 0).first().getValue("one.hr").now?.title)
+            assertEquals(60, db.catalogDao().episodes(5, "s").first().single().durationSec)
+        } finally {
+            db.close()
+        }
+    }
+
     /** The database as an app with that [version] left it, made from the exported schema. */
     private fun create(file: File, version: Int): SQLiteDatabase {
         val schema = File("schemas/${BreezeDb::class.java.name}/$version.json").readText()
